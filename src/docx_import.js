@@ -201,9 +201,11 @@
     };
   }
 
-  function restoreFieldTokens(importedText, originalSection, fields) {
-    const origSlots = C.slots(originalSection?.text || '');
-    if (!origSlots.length) return { text: importedText, preserved: [], lost: [] };
+  function restoreFieldTokens(importedText, originalSection, fields, allSections = []) {
+    const origText = originalSection?.text || '';
+    const origSlots = C.slots(origText);
+    const origRefs = typeof C.clauseRefs === 'function' ? C.clauseRefs(origText) : [];
+    if (!origSlots.length && !origRefs.length) return { text: importedText, preserved: [], lost: [] };
     const dict = new Map((fields || []).map((f) => [f.id, f]));
     let text = importedText;
     const preserved = [];
@@ -219,6 +221,18 @@
         preserved.push(key);
       } else {
         lost.push(key);
+      }
+    }
+    const secIdx = new Map((allSections || []).map((s, idx) => [s.id, idx]));
+    const seenRefs = [...new Set(origRefs.map((r) => r.targetId))];
+    for (const targetId of seenRefs) {
+      const idx = secIdx.get(targetId);
+      if (idx === undefined) continue;
+      const renderedRef = C.prefix(idx);
+      const token = `{{ref.${targetId}}}`;
+      if (text.split(renderedRef).length - 1 === 1 && origText.split(token).length - 1 === 1) {
+        text = text.split(renderedRef).join(token);
+        preserved.push('ref.' + targetId);
       }
     }
     return { text, preserved, lost };
@@ -251,7 +265,7 @@
       }
 
       usedOld.add(match.id);
-      const restored = restoreFieldTokens(inc.text, match, doc.fields);
+      const restored = restoreFieldTokens(inc.text, match, doc.fields, oldSecs);
       const status =
         C.label(match.title) === normTitle && restored.text === match.text ? 'unchanged' : 'modified';
       diffs.push({

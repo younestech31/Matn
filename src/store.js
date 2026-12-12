@@ -14,9 +14,9 @@
         } else v?.close();
       }
       try {
-        const q = indexedDB.open('Matn_Studio_v1', 2);
+        const q = indexedDB.open('Matn_Studio_v1', 3);
         q.onupgradeneeded = () => {
-          for (const s of ['drafts', 'templates', 'parties', 'artifacts']) {
+          for (const s of ['drafts', 'templates', 'parties', 'artifacts', 'exportJobs']) {
             if (!q.result.objectStoreNames.contains(s)) q.result.createObjectStore(s, { keyPath: 'id' });
           }
         };
@@ -27,9 +27,21 @@
       }
     });
   }
+  function artifactKey(key, rev, type, layoutVersion, copyRole = 'standard') {
+    const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
+    return role === 'standard'
+      ? `${key}:${rev}:${type}:${layoutVersion}`
+      : `${key}:${rev}:${type}:${layoutVersion}:${role}`;
+  }
   async function create() {
     const db = await open();
-    const ram = { drafts: new Map(), templates: new Map(), parties: new Map(), artifacts: new Map() };
+    const ram = {
+      drafts: new Map(),
+      templates: new Map(),
+      parties: new Map(),
+      artifacts: new Map(),
+      exportJobs: new Map(),
+    };
     function update(store, id, f) {
       if (!db) {
         try {
@@ -102,12 +114,69 @@
       };
       return update('templates', t.id, () => t);
     }
+    async function clearAndPutAll(store, items) {
+      if (!db) {
+        ram[store].clear();
+        for (const it of items) ram[store].set(it.id, C.clone(it));
+        return true;
+      }
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readwrite');
+        const table = tx.objectStore(store);
+        table.clear();
+        for (const it of items) table.put(it);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر استعادة المخزن المحلي'));
+      });
+    }
+    async function restoreBackup(verifiedPayload, mode = 'merge') {
+      const records = verifiedPayload?.records || {};
+      const drafts = Array.isArray(records.drafts) ? records.drafts : [];
+      const templates = Array.isArray(records.templates) ? records.templates : [];
+      const parties = Array.isArray(records.parties) ? records.parties : [];
+      const artifacts = Array.isArray(records.artifacts) ? records.artifacts : [];
+      if (mode === 'replace') {
+        await clearAndPutAll('drafts', drafts);
+        await clearAndPutAll('templates', templates);
+        await clearAndPutAll('parties', parties);
+        await clearAndPutAll('artifacts', artifacts);
+        await clearAndPutAll('exportJobs', []);
+        return { mode: 'replace', restoredDrafts: drafts.length, restoredParties: parties.length, restoredTemplates: templates.length };
+      }
+      const existingDrafts = new Map((await getAll('drafts')).map((d) => [d.id, d]));
+      const existingTemplates = new Map((await getAll('templates')).map((t) => [t.id, t]));
+      const existingParties = new Map((await getAll('parties')).map((p) => [p.id, p]));
+      const existingArtifacts = new Map((await getAll('artifacts')).map((a) => [a.id, a]));
+      let addedDrafts = 0;
+      for (const d of drafts) {
+        const cloneDraft = C.clone(d);
+        if (!existingDrafts.has(cloneDraft.id)) {
+          await update('drafts', cloneDraft.id, () => cloneDraft);
+          addedDrafts++;
+        } else if (JSON.stringify(existingDrafts.get(cloneDraft.id)) !== JSON.stringify(cloneDraft)) {
+          const newId = 'restored-' + C.id();
+          await update('drafts', newId, () => ({ ...cloneDraft, id: newId }));
+          addedDrafts++;
+        }
+      }
+      for (const t of templates) {
+        if (!existingTemplates.has(t.id)) await update('templates', t.id, () => C.clone(t));
+      }
+      for (const p of parties) {
+        if (!existingParties.has(p.id)) await update('parties', p.id, () => C.clone(p));
+      }
+      for (const a of artifacts) {
+        if (!existingArtifacts.has(a.id)) await update('artifacts', a.id, () => C.clone(a));
+      }
+      return { mode: 'merge', restoredDrafts: addedDrafts, restoredParties: parties.length, restoredTemplates: templates.length };
+    }
     return {
       persistent: !!db,
       all: async () => (await getAll('drafts')).sort((a, b) => b.time - a.time),
       templates: async () => (await getAll('templates')).sort((a, b) => b.time - a.time),
       addTemplate: (title, d, familyId = '') => saveTemplateVersion(title, d, familyId),
       saveTemplateVersion,
+      deleteTemplate: (id) => remove('templates', id),
       parties: async () => (await getAll('parties')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
       saveParty: (party) => update('parties', party.id, () => C.clone(party)),
       deleteParty: (id) => remove('parties', id),
@@ -142,17 +211,72 @@
           });
           return { ...old, approvals };
         }),
-      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '') =>
+      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') =>
         update('drafts', key, (old) => {
           if (!old || old.rev !== rev) throw new Error('STALE');
-          let events = [{ rev, type, layoutVersion, sha256, time: Date.now() }, ...old.events].slice(0, 60);
+          const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
+          const ev = { rev, type, layoutVersion, sha256, copyRole: role, time: Date.now() };
+          let events = [ev, ...old.events].slice(0, 60);
           return { ...old, events };
         }),
-      recordArtifact: async (key, rev, type, layoutVersion, sha256) => {
-        const aid = `${key}:${rev}:${type}:${layoutVersion}`;
-        return update('artifacts', aid, (old) => old || { id: aid, key, rev, type, layoutVersion, sha256, at: Date.now() });
+      recordArtifact: async (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') => {
+        const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
+        const aid = artifactKey(key, rev, type, layoutVersion, role);
+        return update('artifacts', aid, (old) =>
+          old || { id: aid, key, rev, type, layoutVersion, copyRole: role, sha256, at: Date.now() },
+        );
       },
+      enqueueExportJob: async (key, rev, type, layoutVersion = 'matn-a4-v1', copyRole = 'standard') => {
+        const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
+        const jid = artifactKey(key, rev, type, layoutVersion, role);
+        return update('exportJobs', jid, (old) => {
+          if (old && old.status === 'completed') return old;
+          return {
+            id: jid,
+            key,
+            rev,
+            type,
+            layoutVersion,
+            copyRole: role,
+            status: 'pending',
+            startedAt: Date.now(),
+            sha256: '',
+            error: '',
+          };
+        });
+      },
+      completeExportJob: async (jid, sha256 = '') => {
+        const completed = await update('exportJobs', jid, (old) => {
+          if (!old) return null;
+          return { ...old, status: 'completed', sha256, completedAt: Date.now(), error: '' };
+        });
+        if (completed && sha256) {
+          await update('artifacts', completed.id, (old) =>
+            old || {
+              id: completed.id,
+              key: completed.key,
+              rev: completed.rev,
+              type: completed.type,
+              layoutVersion: completed.layoutVersion,
+              copyRole: completed.copyRole,
+              sha256,
+              at: Date.now(),
+            },
+          );
+        }
+        return completed;
+      },
+      failExportJob: (jid, message = '') =>
+        update('exportJobs', jid, (old) =>
+          old ? { ...old, status: 'failed', error: String(message || 'تعذر الإخراج'), failedAt: Date.now() } : null,
+        ),
+      pendingExportJobs: async () =>
+        (await getAll('exportJobs'))
+          .filter((j) => j.status !== 'completed')
+          .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)),
+      dismissExportJob: (jid) => remove('exportJobs', jid),
       artifacts: () => getAll('artifacts'),
+      restoreBackup,
     };
   }
   global.MatnStore = { create };

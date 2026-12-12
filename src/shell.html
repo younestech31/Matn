@@ -125,6 +125,14 @@
                 <i data-ic="grid"></i>
                 حفظ كقالب
               </button>
+              <button data-act="backupCenter">
+                <i data-ic="save"></i>
+                النسخ الاحتياطي والاستعادة
+              </button>
+              <button data-act="linguistReview">
+                <i data-ic="scales"></i>
+                المساعد اللغوي المحلي
+              </button>
             </div>
           </div>
           <div class="railFoot">
@@ -269,6 +277,7 @@
       accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       hidden
     />
+    <input type="file" id="importBackupInput" accept=".json,application/json" hidden />
     <div id="toaster" aria-live="polite"></div>
     <div id="printRoot"></div>
     <script>

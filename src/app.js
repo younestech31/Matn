@@ -6,7 +6,9 @@
     S = MatnSurface,
     G = MatnGrammar,
     P = MatnParties,
-    DI = MatnDocxImport;
+    DI = MatnDocxImport,
+    BK = MatnBackup,
+    R = MatnReviewer;
   const { esc } = S;
   const {
     $,
@@ -43,7 +45,14 @@
     templateChoices = [],
     switches = 0,
     pendingDocxDiff = null,
-    editingPartyId = '';
+    pendingBackup = null,
+    cachedParties = [],
+    editingPartyId = '',
+    activeCopyRole = 'standard',
+    reviewReport = null,
+    reviewTargetRev = 0,
+    reviewDecisions = {},
+    reviewSensConfirms = {};
   const doc = () => session.doc;
   const docRules = () => session.record?.meta?.sectionRules || {};
   const docPartyRoles = () => session.record?.meta?.partyRoles || {};
@@ -81,8 +90,10 @@
     C.norm(name)
       .replace(/[/\\:*?"<>|\x00-\x1F]/g, '-')
       .slice(0, 65) || 'Matn';
-  const currentName = (ext, rev = session.record.rev) =>
-    `${cleanName(doc().ref || doc().title)}-r${rev}.${ext}`;
+  const currentName = (ext, rev = session.record.rev, copyRole = '') => {
+    const tag = copyRole === 'original' ? '-orig' : copyRole === 'extract' ? '-ext' : '';
+    return `${cleanName(doc().ref || doc().title)}${tag}-r${rev}.${ext}`;
+  };
   function lastFile(id) {
     try {
       if (id) localStorage.setItem('matn-last-doc-v1', id);
@@ -200,10 +211,12 @@
     active: () => activeId,
     change: changeSection,
     pick: pickField,
+    pickRef: (sid) => gotoSection(sid),
     alert: (s) => toast(s, true),
     select: setActive,
     undo: (forward) => undo(forward),
     fields: () => doc()?.fields || [],
+    sections: () => doc()?.sections || [],
   });
   function showRail(which) {
     if (!media.matches) return;
@@ -305,7 +318,7 @@
     }
   }
   function auditItem(t) {
-    const act = t.fid ? 'pick' : t.sid ? 'fixSection' : 'meta',
+    const act = t.act || (t.fid ? 'pick' : t.sid ? 'fixSection' : 'meta'),
       key = t.fid || t.sid || '';
     return `<button class="issue" data-act="${act}" data-v="${esc(key)}">${ic('warn', 16)}<span>${esc(t.message)}</span></button>`;
   }
@@ -313,6 +326,17 @@
     const bundle = effectiveBundle();
     const d = bundle.doc;
     assessment = bundle.assess;
+    const partyNotes = [];
+    for (const [, rb] of Object.entries(docPartyRoles())) {
+      const cur = cachedParties.find((x) => x.id === rb.partyId);
+      if (P.isStaleRole(rb, cur)) {
+        partyNotes.push({
+          message: `تغيّر «${cur.name}» في سجل الأطراف إلى v${cur.version} (لقطة المسودة v${rb.partyVersion})`,
+          act: 'parties',
+        });
+      }
+    }
+    if (partyNotes.length) assessment.notes = [...assessment.notes, ...partyNotes];
     const a = assessment,
       ready = a.ready,
       n = a.errors.length,
@@ -491,10 +515,15 @@
     gotoSection(activeId);
   }
   function metaDialog() {
+    const tMeta = session.record?.meta?.templateMeta;
+    const tplNote = tMeta
+      ? `<div class="notice" style="margin-bottom:12px">أُنشئت هذه المسودة من القالب «${esc(tMeta.title)}» (الإصدار المجمد v${tMeta.version || 1}) ولا تتأثر بإصدارات القالب اللاحقة.</div>`
+      : '';
     modalOpen({
       title: 'بيانات المستند',
       icon: 'pen',
       body:
+        tplNote +
         input('docTitle', 'عنوان العقد', doc().title) +
         input('docRef', 'المرجع المحلي', doc().ref, {
           max: 60,
@@ -558,10 +587,95 @@
           item('insertRef', s.title || C.prefix(i), 'link', s.id, C.prefix(i)),
         ),
         null,
+        item('grammarTool', 'تصريف صفة أو عدد عربي', 'scales'),
         item('fieldNew', 'تعريف حقل جديد', 'plus'),
       ],
       true,
     );
+  }
+  function grammarCompute() {
+    const mode = $('#gramMode')?.value || 'role';
+    if (mode === 'count') {
+      const n = Number($('#gramNum')?.value || 1);
+      const presets = {
+        clause: { sg: 'بند', du: 'بندان', pl: 'بنود', acc: 'بندًا', gender: 'm' },
+        month: { sg: 'شهر', du: 'شهران', pl: 'أشهر', acc: 'شهرًا', gender: 'm' },
+        day: { sg: 'يوم', du: 'يومان', pl: 'أيام', acc: 'يومًا', gender: 'm' },
+        year: { sg: 'سنة', du: 'سنتان', pl: 'سنوات', acc: 'سنةً', gender: 'f' },
+        copy: { sg: 'نسخة', du: 'نسختان', pl: 'نسخ', acc: 'نسخةً', gender: 'f' },
+      };
+      const p = presets[$('#gramUnit')?.value || 'clause'] || presets.clause;
+      return G.countPhrase(n, p);
+    }
+    const gramOpts = {
+      gender: $('#gramGender')?.value || 'm',
+      count: $('#gramCount')?.value || 'singular',
+      grammaticalCase: $('#gramCase')?.value || 'nom',
+      definite: $('#gramDef')?.checked ?? true,
+    };
+    return $('#gramAgree')?.checked
+      ? G.agreePhrase($('#gramRole')?.value || 'seller', gramOpts)
+      : G.inflect($('#gramRole')?.value || 'seller', gramOpts);
+  }
+  function updateGrammarPreview() {
+    const out = $('#gramOut');
+    if (out) out.textContent = grammarCompute();
+  }
+  function grammarDialog() {
+    surface.capture();
+    const roleLabels = {
+      seller: 'بائع',
+      buyer: 'مشترٍ',
+      owner: 'مؤجر',
+      tenant: 'مستأجر',
+      debtor: 'مدين',
+      lender: 'دائن',
+      guarantor: 'كفيل',
+      party: 'طرف',
+      agent: 'وكيل',
+      present: 'حاضر',
+    };
+    const roleOpts = Object.entries(roleLabels)
+      .map(([k, v]) => `<option value="${k}">${v}</option>`)
+      .join('');
+    modalOpen({
+      title: 'أداة الصياغة والتصريف العربي',
+      icon: 'scales',
+      body:
+        `<label class="formlabel">نوع العبارة<select id="gramMode"><option value="role">تصريف صفة أو طرف عقدي</option><option value="count">تمييز العدد والمعدود</option></select></label>` +
+        `<div id="gramRoleBox">` +
+        `<div class="pair"><label class="formlabel">الصفة<select id="gramRole">${roleOpts}</select></label>` +
+        `<label class="formlabel">الجنس<select id="gramGender"><option value="m">مذكر</option><option value="f">مؤنث</option></select></label></div>` +
+        `<div class="pair"><label class="formlabel">العدد<select id="gramCount"><option value="singular">مفرد</option><option value="dual">مثنى</option><option value="plural">جمع</option></select></label>` +
+        `<label class="formlabel">الحالة الإعرابية<select id="gramCase"><option value="nom">مرفوع (بائعان/بائعون)</option><option value="acc">منصوب أو مجرور (بائعين)</option></select></label></div>` +
+        `<label class="checkbox" style="margin-bottom:8px"><input id="gramDef" type="checkbox" checked> إضافة «ال» التعريف</label>` +
+        `<label class="checkbox"><input id="gramAgree" type="checkbox"> تضمين النعت والإشارة (المذكور المشار إليه…)</label>` +
+        `</div>` +
+        `<div id="gramCountBox" hidden>` +
+        `<div class="pair">` +
+        input('gramNum', 'العدد الصحيح', '2', { type: 'number', dir: 'ltr' }) +
+        `<label class="formlabel">المعدود<select id="gramUnit"><option value="clause">بند</option><option value="month">شهر</option><option value="day">يوم</option><option value="year">سنة</option><option value="copy">نسخة</option></select></label>` +
+        `</div></div>` +
+        `<div class="gram-preview" id="gramOut" aria-live="polite"></div>` +
+        '<p class="tiny">قواعد صرفية حتمية لإدراج سريع في البند الحالي؛ راجع الصياغة النهائية مهنيًا قبل الاعتماد.</p>',
+      foot: btn('insertGrammarText', 'إدراج في البند الحالي', 'plus', 'primary') + cancel(),
+    });
+    updateGrammarPreview();
+  }
+  function insertGrammarText() {
+    const phrase = grammarCompute();
+    if (!phrase) return;
+    const x = surface.insertPlain(phrase);
+    commitChange((d) => {
+      d.sections.find((s) => s.id === x.sid).text = x.text;
+    }, 'إدراج صياغة مصرّفة');
+    closeDialog();
+    renderAll();
+    gotoSection(x.sid);
+    const nextSel = { sid: x.sid, isTitle: false, from: x.from, to: x.to };
+    selectionByDoc.set(doc(), nextSel);
+    surface.restoreSelection(nextSel);
+    toast(`أُدرجت «${phrase}».`);
   }
   function fieldDialog(id = '') {
     const f = findField(id),
@@ -701,7 +815,10 @@
     if (!o) return;
     closeRails();
     setActive(o.sid);
-    const n = $$('#paper [data-token]')[Number(pos)];
+    const secSpots = assessment.spots.filter((s) => s.sid === o.sid);
+    const localIdx = secSpots.indexOf(o);
+    const secEl = surface.section(o.sid);
+    const n = secEl ? $$('[data-token]', secEl)[localIdx] : null;
     if (n) {
       n.scrollIntoView({ block: 'center' });
       markUse(n);
@@ -827,9 +944,21 @@
     if (alreadyOpen && !modal.open) return;
     const receipts = mode === 'receipts';
     const apps = r.approvals || [];
+    const roleLabel = (role) =>
+      role === 'original' ? 'نسخة أصل' : role === 'extract' ? 'مستخرج' : 'قياسية';
+    const pendingJobs = receipts && store.pendingExportJobs ? await store.pendingExportJobs() : [];
+    const pendingHtml = pendingJobs.length
+      ? `<div class="job-banner"><strong>مهام إخراج متوقفة (${pendingJobs.length})</strong><p class="tiny" style="margin:4px 0 8px">يمكن استئنافها من مراجعتها المثبتة فقط دون خلط مع أي مراجعة أحدث.</p>${pendingJobs
+          .map(
+            (j) =>
+              `<div class="inline" style="justify-content:space-between;gap:8px;margin-top:6px"><span class="tiny">${j.type === 'docx' ? 'Word' : 'PDF'} · ${roleLabel(j.copyRole)} · مراجعة ${j.rev}${j.error ? ' · ' + esc(j.error) : ''}</span><span class="inline" style="gap:6px">${btn('resumeJob', 'استكمال', 'play', 'small primary', j.id)}${btn('dismissJob', 'إلغاء', 'close', 'small redText', j.id)}</span></div>`,
+          )
+          .join('')}</div>`
+      : '';
     const head = `<div class="subtab"><button class="${receipts ? '' : 'on'}" data-act="history">المراجعات (${r.history.length})</button><button class="${receipts ? 'on' : ''}" data-act="receipts">طلبات الإخراج (${r.events.length})</button></div>`;
     const body = receipts
-      ? `<p class="explain">آخر 60 طلب إخراج محلي. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت حفظ ملف على القرص أو نجاح الطباعة.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'}${e.layoutVersion ? ' · ' + esc(e.layoutVersion) : ''}</b><small>${esc(stamp(e.time))}${e.sha256 ? ' · بصمة ' + esc(e.sha256.slice(0, 12)) + '…' : ''}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
+      ? pendingHtml +
+        `<p class="explain">آخر 60 طلب إخراج محلي. تُفصل آثار «نسخة الأصل» عن «المستخرج» بالكامل. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت تسليم ملف خارجي.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'} · ${roleLabel(e.copyRole)}${e.layoutVersion ? ' · ' + esc(e.layoutVersion) : ''}</b><small>${esc(stamp(e.time))}${e.sha256 ? ' · بصمة ' + esc(e.sha256.slice(0, 12)) + '…' : ''}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
       : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'قاعدة المتصفح المحلية' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها أو اعتمادها داخليًا. الاستعادة أو أي تعديل لاحق ينشئ مراجعة جديدة ولا يغيّر المراجعات المثبتة.</p><div class="stack">${r.history
           .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1], apps.find((a) => a.rev === x.rev)))
           .reverse()
@@ -862,7 +991,7 @@
       size: 'previewDlg',
       body: notice + `<article class="paper">${S.paperHTML(C.render(r.doc), { rev: r.rev })}</article>`,
       foot:
-        (!approval ? btn('approvePrompt', 'اعتماد داخلي للمراجعة', 'checkCircle', 'primary') : '') +
+        (!approval ? btn('approvePrompt', 'اعتماد داخلي للمراجعة', 'checkCircle', 'primary') : btn('linguistReview', 'مراجعة لغوية محلية (اختيارية)', 'scales', 'outline')) +
         (old && changes.length ? btn('restoreRevision', 'استعادة كمراجعة جديدة', 'clock') : '') +
         btn('history', 'عودة للسجل', 'prev'),
     });
@@ -920,6 +1049,7 @@
       body: `<p class="explain">${localNote()} استورد ملف مشروع مَتْن لإضافة نسخة جديدة دون استبدال المسودات.</p><div class="stack">${rows.map((x) => `<button class="rowitem" data-act="openFile" data-v="${esc(x.id)}"><span class="badgeIcon">${ic('doc', 19)}</span><span class="itemText"><b>${esc(x.doc.title || 'بلا عنوان')}</b><small><bdi>${esc(x.doc.ref)}</bdi> · المراجعة ${x.rev} · ${esc(stamp(x.time))}</small></span>${x.id === session.record.id ? '<span class="current">الحالي</span>' : ''}${ic('next', 16)}</button>`).join('')}</div>`,
       foot:
         btn('new', 'مستند جديد', 'plus', 'primary') +
+        btn('backupCenter', 'نسخة احتياطية مكتبية', 'save') +
         btn('import', 'استيراد مشروع', 'upload') +
         btn('help', 'الدليل', 'help', 'ghost'),
     });
@@ -966,7 +1096,39 @@
               .join('') +
             '</div>'
           : ''),
-      foot: btn('import', 'استيراد مشروع JSON', 'upload') + cancel(),
+      foot:
+        btn('import', 'استيراد مشروع JSON', 'upload') +
+        (templateChoices.length ? btn('manageTemplates', 'إدارة القوالب', 'settings') : '') +
+        cancel(),
+    });
+  }
+  async function manageTemplatesDialog() {
+    templateChoices = await store.templates();
+    const grouped = new Map();
+    for (const t of templateChoices) {
+      const fid = t.familyId || t.id;
+      if (!grouped.has(fid)) grouped.set(fid, []);
+      grouped.get(fid).push(t);
+    }
+    const html = [...grouped.values()]
+      .map((versions) => {
+        versions.sort((a, b) => (b.version || 1) - (a.version || 1));
+        return versions
+          .map(
+            (t) =>
+              `<div class="rowitem"><span class="badgeIcon">${ic('grid', 17)}</span><span class="itemText"><b>${esc(t.title)} · إصدار v${t.version || 1}</b><small>${t.doc.sections.length} بنود · ${t.doc.fields.length} حقول · ${esc(stamp(t.time))}</small></span>${btn('deleteTpl', 'حذف', 'trash', 'small redText', t.id)}</div>`,
+          )
+          .join('');
+      })
+      .join('');
+    modalOpen({
+      title: 'إدارة إصدارات القوالب المحلية',
+      icon: 'grid',
+      size: 'wide',
+      body:
+        '<p class="explain">حذف إصدار قالب لا يمسّ أي مسودة سبق إنشاؤها منه. تبقى المسودات محتفظة بنسختها المجمدة.</p>' +
+        `<div class="stack">${html || '<div class="zero-state">لا توجد قوالب مخصّصة بعد.</div>'}</div>`,
+      foot: btn('new', 'عودة لمستند جديد', 'prev'),
     });
   }
   async function startFrom(k) {
@@ -1071,19 +1233,29 @@
         item('word', 'مستند Word', 'doc', '', 'DOCX'),
         item('print', 'طباعة أو حفظ PDF', 'print', '', 'A4'),
         null,
+        'فصل الأصل عن المستخرج',
+        item('wordOriginal', 'Word · نسخة أصلية', 'doc', '', 'أصل'),
+        item('wordExtract', 'Word · مستخرج مطابق', 'doc', '', 'مستخرج'),
+        item('printOriginal', 'طباعة · نسخة أصلية', 'print', '', 'أصل'),
+        item('printExtract', 'طباعة · مستخرج', 'print', '', 'مستخرج'),
+        null,
         item('backup', 'مشروع قابل للتحرير', 'download', '', 'JSON'),
-        item('receipts', 'سجلّ طلبات الإخراج', 'clock'),
+        item('receipts', 'سجلّ الإخراج والمهام المتوقفة', 'clock'),
       ],
       true,
     );
   }
-  async function previewDialog() {
+  async function previewDialog(copyRole = activeCopyRole) {
+    activeCopyRole = ['standard', 'original', 'extract'].includes(copyRole) ? copyRole : 'standard';
     const r = await session.verified();
     const bundle = effectiveBundle(r.doc, r);
     const a = bundle.assess;
     const pinnedRecord = { ...r, doc: bundle.doc };
     previewPin = a.ready ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion) : null;
-    const tmp = a.ready ? previewPin.view : C.render(bundle.doc);
+    const rawView = a.ready ? previewPin.view : C.render(bundle.doc);
+    const profileBanner = MatnDocx.COPY_PROFILES?.[activeCopyRole]?.banner || '';
+    const tmp = profileBanner ? { ...rawView, notice: `${profileBanner}   •   ${rawView.notice}` } : rawView;
+    const roleTabs = `<div class="subtab"><button class="${activeCopyRole === 'standard' ? 'on' : ''}" data-act="previewRole" data-v="standard">قياسية</button><button class="${activeCopyRole === 'original' ? 'on' : ''}" data-act="previewRole" data-v="original">نسخة أصلية</button><button class="${activeCopyRole === 'extract' ? 'on' : ''}" data-act="previewRole" data-v="extract">مستخرج مطابق</button></div>`;
     const hiddenNote = bundle.hiddenIds.size
       ? `<div class="notice">أُخفي ${bundle.hiddenIds.size} بند/بنود مؤقتًا وفق شروط الظهور المحددة.</div>`
       : '';
@@ -1092,24 +1264,30 @@
       : !store.persistent
         ? '<div class="blocked-note">هذا العرض مؤقت. للتنزيل والطباعة افتح ملف المحرّر في نافذة متصفح مستقلة.</div>'
         : '';
+    const wordLabel =
+      activeCopyRole === 'original' ? 'تنزيل Word (أصل)' : activeCopyRole === 'extract' ? 'تنزيل Word (مستخرج)' : 'تنزيل Word';
+    const printLabel =
+      activeCopyRole === 'original' ? 'طباعة أصل / PDF' : activeCopyRole === 'extract' ? 'طباعة مستخرج / PDF' : 'طباعة / PDF';
+    const roleLabelText =
+      activeCopyRole === 'original' ? 'مسار الأصل' : activeCopyRole === 'extract' ? 'مسار المستخرج' : 'يتطابق المحتوى';
     const controls = !a.ready
       ? btn('openAudit', 'معالجة الأخطاء', 'listCheck', 'primary')
-      : btn('previewWord', 'تنزيل Word', 'download', 'primary') +
-        btn('previewPrint', 'طباعة / PDF', 'print');
+      : btn('previewWord', wordLabel, 'download', 'primary') + btn('previewPrint', printLabel, 'print');
     modalOpen({
-      title: 'معاينة المراجعة ' + r.rev,
+      title: 'معاينة المراجعة ' + r.rev + (activeCopyRole === 'original' ? ' · نسخة أصل' : activeCopyRole === 'extract' ? ' · مستخرج' : ''),
       icon: 'eye',
       size: 'previewDlg',
-      body: hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
+      body: roleTabs + hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
       foot:
         controls +
         btn('close', 'عودة للتحرير') +
         (a.ready
-          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · يتطابق المحتوى.</span>`
+          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · ${roleLabelText}.</span>`
           : ''),
     });
   }
-  async function output(type, fromPreview = false) {
+  async function output(type, fromPreview = false, copyRole = 'standard') {
+    const role = ['standard', 'original', 'extract'].includes(copyRole) ? copyRole : 'standard';
     const r = await session.verified();
     const bundle = effectiveBundle(r.doc, r);
     if (!bundle.assess.ready) {
@@ -1122,27 +1300,62 @@
     const pin = fromPreview ? previewPin : C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion);
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
-    // Generate before the receipt; record dispatch request + deterministic SHA-256 fingerprint.
-    const bytes = type === 'docx' ? MatnDocx.make(pin) : null;
+    const job = await session.beginExport(pin, type, role);
+    try {
+      const bytes = type === 'docx' ? MatnDocx.make(pin, { copyRole: role }) : null;
+      const sha256 = bytes ? await sha256Hex(bytes) : '';
+      const name = currentName('docx', pin.revision, role);
+      await session.receipt(pin, type, sha256, role, job?.id || '');
+      if (type === 'docx') {
+        saveAs(bytes, MatnDocx.mime, name);
+        const tag = role === 'extract' ? ' (مستخرج)' : role === 'original' ? ' (نسخة أصل)' : '';
+        toast(
+          store.persistent
+            ? `طُلب تنزيل Word${tag} للمراجعة ${pin.revision}`
+            : 'قد يحظر العارض التنزيل. افتح المحرّر في متصفح مستقل.',
+          !store.persistent,
+        );
+      } else {
+        closeDialog();
+        closeRails();
+        const banner = MatnDocx.COPY_PROFILES?.[role]?.banner || '';
+        const view = banner ? { ...pin.view, notice: `${banner}   •   ${pin.view.notice}` } : pin.view;
+        $('#printRoot').innerHTML =
+          `<article class="paper">${S.paperHTML(view, { rev: pin.revision })}</article>`;
+        if (document.fonts) await document.fonts.ready;
+        window.print();
+      }
+    } catch (err) {
+      if (job?.id && store.failExportJob) await store.failExportJob(job.id, err.message);
+      throw err;
+    }
+  }
+  async function resumeExportJob(jid) {
+    const jobs = store.pendingExportJobs ? await store.pendingExportJobs() : [];
+    const job = jobs.find((j) => j.id === jid);
+    if (!job) throw new Error('المهمة لم تعد معلّقة.');
+    const rec = await store.load(job.key);
+    if (!rec) throw new Error('المستند المرتبط بالمهمة غير موجود.');
+    const revEntry = rec.history?.find((h) => h.rev === job.rev);
+    if (!revEntry) throw new Error(`المراجعة المثبتة (${job.rev}) غير متوفرة للاستعادة.`);
+    const bundle = effectiveBundle(revEntry.doc, rec);
+    const pin = C.snap({ ...rec, rev: revEntry.rev, doc: bundle.doc }, revEntry.rev, job.layoutVersion);
+    const bytes = job.type === 'docx' ? MatnDocx.make(pin, { copyRole: job.copyRole }) : null;
     const sha256 = bytes ? await sha256Hex(bytes) : '';
-    const name = currentName('docx', pin.revision);
-    await session.receipt(pin, type, sha256);
-    if (type === 'docx') {
+    await store.completeExportJob(job.id, sha256);
+    if (bytes) {
+      const name = `${cleanName(revEntry.doc.ref || revEntry.doc.title)}${job.copyRole === 'extract' ? '-ext' : job.copyRole === 'original' ? '-orig' : ''}-r${pin.revision}.docx`;
       saveAs(bytes, MatnDocx.mime, name);
-      toast(
-        store.persistent
-          ? 'طُلب تنزيل Word للمراجعة ' + pin.revision
-          : 'قد يحظر العارض التنزيل. افتح المحرّر في متصفح مستقل.',
-        !store.persistent,
-      );
     } else {
       closeDialog();
       closeRails();
-      $('#printRoot').innerHTML =
-        `<article class="paper">${S.paperHTML(pin.view, { rev: pin.revision })}</article>`;
-      if (document.fonts) await document.fonts.ready;
+      const banner = MatnDocx.COPY_PROFILES?.[job.copyRole]?.banner || '';
+      const view = banner ? { ...pin.view, notice: `${banner}   •   ${pin.view.notice}` } : pin.view;
+      $('#printRoot').innerHTML = `<article class="paper">${S.paperHTML(view, { rev: pin.revision })}</article>`;
       window.print();
     }
+    toast(`اكتمل استئناف مهمة الإخراج للمراجعة المثبتة ${job.rev}.`);
+    if (modal.open) await historyDialog('receipts');
   }
   function approvePrompt() {
     modalOpen({
@@ -1207,7 +1420,7 @@
     toast(op ? 'حُفظ شرط ظهور البند.' : 'أُزيل شرط الظهور.');
   }
   async function partiesDialog() {
-    const list = await store.parties();
+    const list = (cachedParties = await store.parties());
     const roles = docPartyRoles();
     const roleEntries = Object.entries(roles);
     const sameNameCounts = new Map();
@@ -1227,7 +1440,7 @@
         const cur = list.find((x) => x.id === rb.partyId);
         const stale = P.isStaleRole(rb, cur);
         const f = findField(fid);
-        return `<div class="party-card"><div class="party-head"><b>${esc(f?.label || fid)}</b><span class="${stale ? 'badge-warn' : 'badge-soft'}">${stale ? `لقطة v${rb.partyVersion} (السجل v${cur.version})` : `لقطة مثبّتة v${rb.partyVersion}`}</span></div><p class="tiny">${esc(rb.displayValue)}</p>${stale ? `<div style="margin-top:6px">${btn('refreshPartyRole', 'تحديث اللقطة من السجل', 'swap', 'small outline', fid)}</div>` : ''}</div>`;
+        return `<div class="party-card"><div class="party-head"><b>${esc(f?.label || fid)}</b><span class="${stale ? 'badge-warn' : 'badge-soft'}">${stale ? `لقطة v${rb.partyVersion} (السجل v${cur.version})` : `لقطة مثبّتة v${rb.partyVersion}`}</span></div><p class="tiny">${esc(rb.displayValue)}</p><div class="inline" style="margin-top:6px;gap:6px">${stale ? btn('refreshPartyRole', 'تحديث اللقطة من السجل', 'swap', 'small outline', fid) : ''}${btn('unbindPartyRole', 'فك ارتباط اللقطة', 'close', 'small redText', fid)}</div></div>`;
       })
       .join('');
     modalOpen({
@@ -1294,6 +1507,8 @@
     const existing = editingPartyId ? (await store.parties()).find((x) => x.id === editingPartyId) : null;
     const saved = existing ? P.updateParty(existing, payload) : P.createParty(payload);
     await store.saveParty(saved);
+    cachedParties = await store.parties();
+    stats();
     toast(existing ? `حُفظ الإصدار ${saved.version} من الطرف دون تعديل العقود السابقة.` : 'أُضيف الطرف إلى السجل المحلي.');
     await partiesDialog();
   }
@@ -1348,6 +1563,88 @@
     toast(`حُدّثت اللقطة إلى الإصدار ${latest.version}.`);
     await partiesDialog();
   }
+  async function unbindPartyRole(fid) {
+    await session.updateMeta((meta) => {
+      const next = { ...(meta.partyRoles || {}) };
+      delete next[fid];
+      return { ...meta, partyRoles: next };
+    });
+    renderAll();
+    toast('فُكّ ارتباط اللقطة وبقيت القيمة النصية كما هي.');
+    await partiesDialog();
+  }
+  async function backupDialog() {
+    await session.flush();
+    const [drafts, templates, parties, artifacts] = await Promise.all([
+      store.all(),
+      store.templates(),
+      store.parties(),
+      store.artifacts(),
+    ]);
+    cachedParties = parties;
+    const sum = BK.summarizeRecords({ drafts, templates, parties, artifacts });
+    const stat = (n, lbl) => `<div class="backup-stat"><b>${n}</b><span>${lbl}</span></div>`;
+    let previewHtml = '';
+    if (pendingBackup) {
+      const s = pendingBackup.summary;
+      previewHtml =
+        `<hr><h3 class="sub">نسخة جاهزة للاستعادة (تم التحقق من بصمة SHA-256)</h3>` +
+        `<div class="notice">تطابقت بصمة الحزمة (<bdi dir="ltr">${esc(s.bundleSha256.slice(0, 16))}…</bdi>): ${s.drafts} مسودة · ${s.revisions} مراجعة · ${s.events} إيصال إخراج · ${s.approvals} اعتماد داخلي · ${s.parties} طرف · ${s.templates} قالب.</div>` +
+        `<div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap">${btn('applyBackupMerge', 'دمج آمن مع المحفوظ حاليًا', 'check', 'primary')}${btn('applyBackupReplace', 'استعادة مطابقة (استبدال المخزن المحلي)', 'warn', 'outline')}</div>`;
+    }
+    modalOpen({
+      title: 'النسخ الاحتياطي والاستعادة المكتبية',
+      icon: 'save',
+      size: 'wide',
+      body:
+        '<p class="explain">تُصدّر النسخة الاحتياطية الكاملة كل المسودات بتاريخ مراجعاتها وإيصالاتها واعتماداتها وسجل الأطراف والقوالب مع بصمات SHA-256 للتحقق عند الاستعادة.</p>' +
+        `<div class="backup-grid">${stat(sum.drafts, 'مسودة')}${stat(sum.revisions, 'مراجعة محفوظة')}${stat(sum.events, 'طلب إخراج')}${stat(sum.approvals, 'اعتماد داخلي')}${stat(sum.parties, 'طرف مسجّل')}${stat(sum.templates, 'قالب')}</div>` +
+        previewHtml,
+      foot:
+        btn('exportFullBackup', 'تنزيل نسخة احتياطية شاملة', 'download', 'primary') +
+        btn('pickBackupFile', 'فحص واستعادة نسخة…', 'upload') +
+        cancel(),
+    });
+  }
+  async function exportFullBackup() {
+    await session.flush();
+    const [drafts, templates, parties, artifacts] = await Promise.all([
+      store.all(),
+      store.templates(),
+      store.parties(),
+      store.artifacts(),
+    ]);
+    const archive = await BK.buildWorkspaceBackup({ drafts, templates, parties, artifacts });
+    saveAs(JSON.stringify(archive, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.json`);
+    toast(`أُعدّت نسخة احتياطية كاملة (${archive.counts.drafts} مسودات، ${archive.counts.revisions} مراجعة) وبصمة SHA-256.`);
+  }
+  async function handleBackupImport(file) {
+    if (!file) return;
+    try {
+      if (file.size > 15000000) throw new Error('حجم ملف النسخة الاحتياطية يتجاوز الحدّ المحلي (15 ميغابايت).');
+      pendingBackup = await BK.verifyWorkspaceBackup(await file.text());
+      await backupDialog();
+    } catch (e) {
+      pendingBackup = null;
+      if (e instanceof SyntaxError) dialogError('ملف النسخة الاحتياطية ليس JSON صالحًا.');
+      else failure(e);
+    }
+  }
+  async function applyBackupRestore(mode) {
+    if (!pendingBackup) return;
+    const summary = pendingBackup.summary;
+    const res = await store.restoreBackup(pendingBackup.payload, mode);
+    pendingBackup = null;
+    cachedParties = await store.parties();
+    const records = await store.all();
+    if (records.length) session.open(records[0]);
+    else await session.start(T.sale(), 'بداية بعد الاستعادة');
+    closeDialog();
+    resetView();
+    toast(
+      `تمت الاستعادة (${res.mode === 'replace' ? 'مطابقة كاملة' : 'دمج آمن'}): ${summary.drafts} مسودة، ${summary.revisions} مراجعة، ${summary.events} إيصال.`,
+    );
+  }
   async function handleDocxImport(file) {
     if (!file) return;
     try {
@@ -1361,10 +1658,18 @@
         : '<div class="notice">لم تُكتشف عناصر غير مدعومة (جداول أو حواشٍ أو رسومات) في ملف Word.</div>';
       const statusAr = { unchanged: 'مطابق', modified: 'معدّل', added: 'مضاف', removed: 'محذوف' };
       const diffHtml = report.diffs
-        .map(
-          (d) =>
-            `<div class="diff-box ${d.status}"><div class="diff-meta"><b>${esc(d.title)}</b><span>${statusAr[d.status]}${d.preservedFields.length ? ` · حُفظ ${d.preservedFields.length} رابط حقل` : ''}${d.lostFields.length ? ` · ⚠ فقدان محتمل لـ ${d.lostFields.length} حقل` : ''}</span></div>${d.status !== 'removed' ? `<p class="tiny lineitem">${esc(d.newText.slice(0, 220))}${d.newText.length > 220 ? '…' : ''}</p>` : '<p class="tiny">سيُحذف هذا البند إن اعتمدت الفروق.</p>'}</div>`,
-        )
+        .map((d) => {
+          const badge = `${statusAr[d.status]}${d.preservedFields.length ? ` · حُفظ ${d.preservedFields.length} رابط` : ''}${d.lostFields.length ? ` · ⚠ فقدان محتمل لـ ${d.lostFields.length}` : ''}`;
+          let body = '';
+          if (d.status === 'modified') {
+            body = `<div class="diff-compare"><div class="diff-col"><strong>الحالي في المسودة</strong><p class="tiny lineitem">${esc(d.oldText.slice(0, 180))}${d.oldText.length > 180 ? '…' : ''}</p></div><div class="diff-col"><strong>المستورد (بعد استعادة الحقول)</strong><p class="tiny lineitem">${esc(d.newText.slice(0, 180))}${d.newText.length > 180 ? '…' : ''}</p></div></div>`;
+          } else if (d.status !== 'removed') {
+            body = `<p class="tiny lineitem">${esc(d.newText.slice(0, 220))}${d.newText.length > 220 ? '…' : ''}</p>`;
+          } else {
+            body = '<p class="tiny">سيُحذف هذا البند إن اعتمدت الفروق.</p>';
+          }
+          return `<div class="diff-box ${d.status}"><div class="diff-meta"><b>${esc(d.title)}</b><span>${badge}</span></div>${body}</div>`;
+        })
         .join('');
       modalOpen({
         title: 'مراجعة فروق استيراد Word',
@@ -1391,6 +1696,72 @@
     renderAll();
     closeRails();
     toast('طُبّقت الفروق المعتمدة مع الحفاظ على روابط الحقول المستعادة.');
+  }
+  function renderLinguistDialog() {
+    const suggestions = reviewReport?.suggestions || [];
+    const approvedCount = docApprovals().length;
+    const acceptedCount = suggestions.filter((s) => reviewDecisions[s.id] === 'accept' && typeof s.after === 'string').length;
+    const privacyBanner =
+      `<div class="notice">فحص لغوي محلي حتمي بالكامل داخل جهازك (لا اتصال شبكي ولا إرسال أي بيانات). ` +
+      (approvedCount
+        ? `توجد ${approvedCount} مراجعة/مراجعات معتمدة داخليًا؛ أي تطبيق سيفتح مراجعة جديدة ولن يمس النسخ المعتمدة.`
+        : 'لا يُطبَّق أي اقتراح تلقائيًا؛ كل اقتراح قابل للقبول أو الرفض.') +
+      '</div>';
+    const cardsHtml = suggestions.length
+      ? suggestions
+          .map((s) => {
+            const acc = reviewDecisions[s.id] === 'accept';
+            const canApply = typeof s.after === 'string';
+            const sensCheckbox =
+              s.sensitive && canApply
+                ? `<label class="sens-confirm"><input type="checkbox" data-sens-confirm="${esc(s.id)}"${reviewSensConfirms[s.id] ? ' checked' : ''}><span>قرار صريح: هذا البند يتضمن حقولًا حساسة (${esc(s.sensitiveLabels.join('، '))})، وأؤكد تعديل صياغته يدويًا.</span></label>`
+                : '';
+            const compareHtml = canApply
+              ? `<div class="diff-compare"><div class="diff-col"><strong>الحالي</strong><p class="tiny lineitem">${esc(s.before.slice(0, 150))}${s.before.length > 150 ? '…' : ''}</p></div><div class="diff-col"><strong>المقترح</strong><p class="tiny lineitem">${esc(s.after.slice(0, 150))}${s.after.length > 150 ? '…' : ''}</p></div></div>`
+              : `<p class="tiny muted" style="margin-top:4px">${esc(s.before)}</p>`;
+            const controls = canApply
+              ? `<div class="sugg-actions">${btn('acceptSugg', acc ? 'مقبول ✓' : 'قبول الاقتراح', 'check', acc ? 'small primary' : 'small outline', s.id)}${btn('rejectSugg', !acc ? 'متجاهَل' : 'رفض', 'close', !acc ? 'small ghost' : 'small outline', s.id)}</div>`
+              : '';
+            return `<div class="sugg-card${s.sensitive ? ' sensitive' : ''}${acc ? ' accepted' : ''}"><div class="sugg-head"><b>${esc(s.sectionTitle)} · ${esc(s.title)}</b><span class="${s.sensitive ? 'badge-warn' : 'badge-soft'}">${s.sensitive ? 'يمس حقولًا حساسة' : 'تحسين أسلوبي'}</span></div><p class="tiny">${esc(s.reason)}</p>${compareHtml}${sensCheckbox}${controls}</div>`;
+          })
+          .join('')
+      : '<div class="zero-state">لم تُرصد ملاحظات لغوية أو عدم توافق إضافية في الصياغة الحالية.</div>';
+    modalOpen({
+      title: 'المساعد اللغوي المحلي الاختياري',
+      icon: 'scales',
+      size: 'wide',
+      body: privacyBanner + `<div style="margin-top:12px">${cardsHtml}</div>`,
+      foot:
+        (acceptedCount
+          ? btn('applyLinguist', `تطبيق المقبول (${acceptedCount}) في مراجعة جديدة`, 'check', 'primary')
+          : '') + cancel(),
+    });
+  }
+  function linguistDialog() {
+    reviewTargetRev = session.record.rev;
+    reviewReport = R.analyze(doc(), session.record?.meta || {});
+    reviewDecisions = {};
+    reviewSensConfirms = {};
+    renderLinguistDialog();
+  }
+  function applyLinguistSuggestions() {
+    if (!reviewReport) return;
+    if (session.record.rev !== reviewTargetRev) {
+      toast('تغيّرت المراجعة بعد التحليل؛ أعد فتح المساعد اللغوي.', true);
+      linguistDialog();
+      return;
+    }
+    const res = R.applySuggestions(doc(), reviewReport.suggestions, reviewDecisions, reviewSensConfirms);
+    if (!res.appliedIds.length) {
+      toast('لم يُحدَّد أي اقتراح مقبول للتطبيق.', true);
+      return;
+    }
+    commitChange(() => res.doc, 'تطبيق اقتراحات المساعد اللغوي المحلي');
+    reviewReport = null;
+    reviewTargetRev = 0;
+    closeDialog();
+    renderAll();
+    toast(`طُبّق ${res.appliedIds.length} اقتراح لغوي في مراجعة جديدة دون المساس بالمراجعات السابقة.`);
   }
   function helpDialog() {
     const body = `<div class="guide"><div class="notice ${store.persistent ? '' : 'warm'}">${localNote()} نموذج هندسي تجريبي. لا تُدخل معلومات شخصية أو وثائق عملاء. لا ينتج عقودًا معتمدة أو صالحة للتوقيع.</div>
@@ -1443,16 +1814,52 @@
     savePartyForm,
     deleteParty: async (id) => {
       await store.deleteParty(id);
+      cachedParties = await store.parties();
       toast('أُزيل الطرف من السجل المحلي (بقيت لقطات العقود السابقة محفوظة).');
       await partiesDialog();
     },
     bindPartyPrompt,
     doBindParty,
     refreshPartyRole,
+    unbindPartyRole,
+    grammarTool: grammarDialog,
+    insertGrammarText,
+    manageTemplates: manageTemplatesDialog,
+    deleteTpl: async (id) => {
+      await store.deleteTemplate(id);
+      toast('أُزيل إصدار القالب (بقيت المسودات القديمة سليمة).');
+      await manageTemplatesDialog();
+    },
+    backupCenter: () => {
+      pendingBackup = null;
+      return backupDialog();
+    },
+    exportFullBackup,
+    pickBackupFile: () => {
+      $('#importBackupInput').value = '';
+      $('#importBackupInput').click();
+    },
+    applyBackupMerge: () => applyBackupRestore('merge'),
+    applyBackupReplace: () => applyBackupRestore('replace'),
+    linguistReview: linguistDialog,
+    acceptSugg: (id) => {
+      reviewDecisions[id] = 'accept';
+      renderLinguistDialog();
+    },
+    rejectSugg: (id) => {
+      reviewDecisions[id] = 'reject';
+      renderLinguistDialog();
+    },
+    applyLinguist: applyLinguistSuggestions,
     meta: metaDialog,
     saveMeta,
     history: () => historyDialog(),
     receipts: () => historyDialog('receipts'),
+    resumeJob: resumeExportJob,
+    dismissJob: async (jid) => {
+      if (store.dismissExportJob) await store.dismissExportJob(jid);
+      await historyDialog('receipts');
+    },
     seeRevision: revisionDialog,
     approvePrompt,
     doApprove,
@@ -1520,12 +1927,17 @@
     zoomIn: () => zoomTo(zoom + 10),
     zoomOut: () => zoomTo(zoom - 10),
     zoomReset: () => zoomTo(100),
-    preview: previewDialog,
+    preview: () => previewDialog(),
+    previewRole: (role) => previewDialog(role),
     export: (_, b) => exportMenu(b),
-    word: () => output('docx'),
-    print: () => output('print'),
-    previewWord: () => output('docx', true),
-    previewPrint: () => output('print', true),
+    word: () => output('docx', false, 'standard'),
+    print: () => output('print', false, 'standard'),
+    wordOriginal: () => output('docx', false, 'original'),
+    printOriginal: () => output('print', false, 'original'),
+    wordExtract: () => output('docx', false, 'extract'),
+    printExtract: () => output('print', false, 'extract'),
+    previewWord: () => output('docx', true, activeCopyRole),
+    previewPrint: () => output('print', true, activeCopyRole),
     backup,
   };
   async function run(action, key = '', button = null) {
@@ -1570,10 +1982,24 @@
     });
     $('#import').addEventListener('change', (e) => importFile(e.target.files[0]));
     $('#importDocxInput').addEventListener('change', (e) => handleDocxImport(e.target.files[0]));
-    $('#dlg').addEventListener('input', (e) => {
+    $('#importBackupInput').addEventListener('change', (e) => handleBackupImport(e.target.files[0]));
+    const onDialogChange = (e) => {
       if (e.target.hasAttribute('data-prop')) refreshProposals();
-      else if ($('#dialogError')) dialogError('');
-    });
+      else if (e.target.hasAttribute('data-sens-confirm')) {
+        reviewSensConfirms[e.target.dataset.sensConfirm] = !!e.target.checked;
+        if ($('#dialogError')) dialogError('');
+      } else {
+        if (e.target.id === 'gramMode') {
+          const isCount = e.target.value === 'count';
+          $('#gramRoleBox').hidden = isCount;
+          $('#gramCountBox').hidden = !isCount;
+        }
+        if (e.target.id?.startsWith('gram')) updateGrammarPreview();
+        if ($('#dialogError')) dialogError('');
+      }
+    };
+    $('#dlg').addEventListener('input', onDialogChange);
+    $('#dlg').addEventListener('change', onDialogChange);
     $('#toolbar').addEventListener('pointerdown', () => surface.capture());
     document.addEventListener('keydown', (e) => {
       const key = e.key.toLowerCase();
@@ -1650,6 +2076,7 @@
   async function boot() {
     hydrate();
     store = await MatnStore.create();
+    cachedParties = await store.parties();
     session = MatnSession.create(store, { status: setStatus, failure });
     const records = await store.all(),
       chosen = lastFile(),
@@ -1658,6 +2085,10 @@
     else await session.start(T.sale(), 'مثال تجريبي');
     connect();
     resetView();
+    const unfinishedJobs = store.pendingExportJobs ? await store.pendingExportJobs() : [];
+    if (unfinishedJobs.length) {
+      toast(`توجد ${unfinishedJobs.length} مهمة إخراج غير مكتملة — افتح سجل الإخراج لاستئنافها.`, true);
+    }
     document.documentElement.dataset.ready = 'true';
     document.documentElement.dataset.storage = store.persistent ? 'indexeddb' : 'memory';
   }

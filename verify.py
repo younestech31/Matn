@@ -51,6 +51,7 @@ def main():
             "tests/features.test.js",
         )
         run(sys.executable, "tests/test_engine.py")
+        run(sys.executable, "tests/ooxml_check.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if args.full:
             run(sys.executable, "tests/spec_check.py")

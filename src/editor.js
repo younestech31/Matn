@@ -27,7 +27,7 @@
     let s;
     if (editable && run.key) s = token(dict.get(run.key), run.key, run.text);
     else if (editable && run.refTarget) {
-      s = `<span class="chip refchip" data-ref="${esc(run.refTarget)}" contenteditable="false" title="إحالة ديناميكية إلى بند">${esc(run.text)}</span>`;
+      s = `<span class="chip refchip" data-ref="${esc(run.refTarget)}" contenteditable="false" role="button" tabindex="0" title="إحالة ديناميكية: اضغط للانتقال إلى البند" aria-label="إحالة ديناميكية إلى ${esc(run.text)}، اضغط للانتقال">${esc(run.text)}</span>`;
     } else s = esc(run.text);
     return run.bold ? `<strong>${s}</strong>` : s;
   }
@@ -233,7 +233,7 @@
     walk(el);
     return found || { node: el, offset: el.childNodes.length };
   }
-  function create({ root, active, change, pick, alert, select, undo, fields }) {
+  function create({ root, active, change, pick, pickRef, alert, select, undo, fields, sections }) {
     let last = null;
     let cachedFields = [];
     let cachedSections = [];
@@ -242,6 +242,7 @@
       const list = typeof fields === 'function' ? fields() : cachedFields;
       return new Map((list || []).map((f) => [f.id, f]));
     };
+    const sectionList = () => (typeof sections === 'function' ? sections() : cachedSections) || [];
     const section = (sid) => [...root.querySelectorAll('.clause')].find((n) => n.dataset.sid === sid);
     function render(doc) {
       last = null;
@@ -338,7 +339,7 @@
     function renderBodyTree(body, tree) {
       const dict = dictMap();
       const text = Tree.serialize(tree);
-      const runs = C.marked({ fields: [...dict.values()], sections: cachedSections }, { text });
+      const runs = C.marked({ fields: [...dict.values()], sections: sectionList() }, { text });
       body.innerHTML = runs.map((v) => runHtml(v, true, dict)).join('');
       if (text.endsWith('\n') && !body.querySelector('br[data-tail]')) {
         const br = document.createElement('br');
@@ -405,6 +406,28 @@
       last = null;
       return { sid, text, from: res.from, to: res.to };
     }
+    function insertPlain(rawText) {
+      const sid = active(),
+        body = section(sid)?.querySelector('.bodyText');
+      if (!body) throw new Error('اختر بندًا أولًا');
+      let tree = Tree.parse(extract(body));
+      let from, to;
+      if (last && last.body === body && body.contains(last.range.commonAncestorContainer)) {
+        from = Tree.clampOffset(tree, last.from);
+        to = Tree.clampOffset(tree, last.to);
+      } else {
+        const raw = Tree.serialize(tree);
+        if (C.norm(raw) && !/[\s]$/.test(raw)) {
+          const endPos = Tree.length(tree);
+          tree = Tree.insertText(tree, endPos, endPos, ' ').tree;
+        }
+        from = to = Tree.length(tree);
+      }
+      const res = Tree.insertText(tree, from, to, rawText);
+      const text = Tree.serialize(res.tree);
+      last = null;
+      return { sid, text, from: res.from, to: res.to };
+    }
     function bold() {
       capture();
       const t = last;
@@ -430,7 +453,7 @@
     }
     function formatFieldPlain(key) {
       if (key.startsWith('ref.')) {
-        const idx = cachedSections.findIndex((s) => s.id === key.slice(4));
+        const idx = sectionList().findIndex((s) => s.id === key.slice(4));
         return idx >= 0 ? C.prefix(idx) : '[إحالة مفقودة]';
       }
       const f = dictMap().get(key);
@@ -451,11 +474,38 @@
       const isAtom = frag.paragraphs.length > 1 || frag.paragraphs[0].some((n) => n.type === 'field');
       return isAtom ? { tree, from, to } : null;
     }
+    function selectionSpansAtom(body) {
+      const s = document.getSelection();
+      if (!s?.rangeCount) return false;
+      const r = s.getRangeAt(0);
+      if (r.collapsed || !body.contains(r.commonAncestorContainer)) return false;
+      const tree = Tree.parse(extract(body));
+      const { from, to } = bodyTreeRange(body, r);
+      if (from >= to) return false;
+      const frag = Tree.slice(tree, from, to);
+      return frag.paragraphs.length > 1 || frag.paragraphs[0].some((n) => n.type === 'field');
+    }
     root.addEventListener('compositionstart', () => {
       composing = true;
     });
     root.addEventListener('compositionend', (e) => {
       composing = false;
+      const h = e.target.closest?.('.hText');
+      if (h) {
+        const cleaned = Tree.cleanHeading(h.textContent);
+        if (h.innerHTML !== esc(cleaned) || h.textContent !== cleaned) {
+          const sel = selection();
+          h.textContent = cleaned;
+          const pos = sel?.isTitle ? Math.min(sel.to, cleaned.length) : cleaned.length;
+          setDomRange(h, pos, pos, true);
+        }
+        emit(h);
+        return;
+      }
+      const n = e.target.closest?.('.bodyText');
+      if (n && !n.textContent.endsWith('\n')) {
+        n.querySelectorAll('br[data-tail]').forEach((el) => el.remove());
+      }
       emit(e.target);
     });
     root.addEventListener('focusin', (e) => {
@@ -464,11 +514,15 @@
     });
     root.addEventListener('click', (e) => {
       const field = e.target.closest('[data-token]'),
+        refChip = e.target.closest('[data-ref]'),
         id = e.target.closest('.clause')?.dataset.sid;
       if (id) select(id);
       if (field) {
         e.preventDefault();
         pick(field.dataset.token);
+      } else if (refChip && typeof pickRef === 'function') {
+        e.preventDefault();
+        pickRef(refChip.dataset.ref);
       }
     });
     root.addEventListener('input', (e) => {
@@ -527,6 +581,19 @@
         !composing &&
         !e.isComposing &&
         n.classList.contains('bodyText') &&
+        e.inputType === 'insertText' &&
+        typeof e.data === 'string' &&
+        e.data.length > 0 &&
+        selectionSpansAtom(n)
+      ) {
+        e.preventDefault();
+        insertText(n, e.data);
+        return;
+      }
+      if (
+        !composing &&
+        !e.isComposing &&
+        n.classList.contains('bodyText') &&
         (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward')
       ) {
         const dir = e.inputType === 'deleteContentForward' ? 'forward' : 'backward';
@@ -541,6 +608,9 @@
       if (e.target.closest('[data-token]') && ['Enter', ' '].includes(e.key)) {
         e.preventDefault();
         pick(e.target.closest('[data-token]').dataset.token);
+      } else if (e.target.closest('[data-ref]') && ['Enter', ' '].includes(e.key) && typeof pickRef === 'function') {
+        e.preventDefault();
+        pickRef(e.target.closest('[data-ref]').dataset.ref);
       }
     });
     function handleCopyCut(e) {
@@ -602,7 +672,7 @@
             const { from, to } = bodyTreeRange(node, r);
             const allowed = new Set([
               ...dictMap().keys(),
-              ...cachedSections.map((sec) => 'ref.' + sec.id),
+              ...sectionList().map((sec) => 'ref.' + sec.id),
             ]);
             const res = Tree.insertFragment(tree, from, to, frag, allowed);
             if (Tree.serialize(res.tree).length > 30000) {
@@ -631,6 +701,7 @@
       highlight,
       focusSection,
       insert,
+      insertPlain,
       capture,
       bold,
       selection,

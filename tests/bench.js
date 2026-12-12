@@ -5,6 +5,8 @@ const T = require('../src/templates.js');
 const Tree = require('../src/tree.js');
 const Word = require('../src/docx.js');
 const Session = require('../src/session.js');
+const G = require('../src/grammar.js');
+const R = require('../src/reviewer.js');
 globalThis.MatnCore = C;
 require('../src/store.js');
 const { performance } = require('node:perf_hooks');
@@ -100,6 +102,11 @@ async function bench(n) {
       C.assess(v);
       C.render(v);
     }),
+    applyRulesAndAssess: measure(() => {
+      const res = G.applyRules(d, {});
+      C.assess(res.doc);
+    }),
+    linguistAnalyze: measure(() => R.analyze(d, {})),
     resolveBatch: measure(() => C.reconcile(d, entries)),
     emitDocx: measure(() => Word.make(pin)),
   };

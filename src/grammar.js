@@ -67,6 +67,36 @@
     return def ? 'ال' + form : form;
   }
 
+  function agreePhrase(roleKey, opts = {}) {
+    const noun = inflect(roleKey, opts);
+    if (!noun) return '';
+    const gender = opts.gender === 'f' ? 'f' : 'm';
+    const count = opts.count || 'singular';
+    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
+    const adjForms = {
+      m: { sg: 'المذكور', duNom: 'المذكوران', duAcc: 'المذكورين', plNom: 'المذكورون', plAcc: 'المذكورين' },
+      f: { sg: 'المذكورة', duNom: 'المذكورتان', duAcc: 'المذكورتين', plNom: 'المذكورات', plAcc: 'المذكورات' },
+    };
+    const pronForms = {
+      m: { sg: 'إليه', du: 'إليهما', pl: 'إليهم' },
+      f: { sg: 'إليها', du: 'إليهما', pl: 'إليهن' },
+    };
+    const ag = adjForms[gender];
+    const adj =
+      count === 'dual'
+        ? gramCase === 'acc'
+          ? ag.duAcc
+          : ag.duNom
+        : count === 'plural'
+          ? gramCase === 'acc'
+            ? ag.plAcc
+            : ag.plNom
+          : ag.sg;
+    const pg = pronForms[gender];
+    const pron = count === 'dual' ? pg.du : count === 'plural' ? pg.pl : pg.sg;
+    return `${noun} ${adj} المشار ${pron}`;
+  }
+
   function countPhrase(rawCount, forms = {}) {
     const n = Number(rawCount);
     if (!Number.isInteger(n) || n < 0) return String(rawCount ?? '');
@@ -125,14 +155,23 @@
   function applyRules(doc, rulesBySection = {}) {
     const hiddenIds = new Set();
     const visibleSections = [];
-    for (const s of doc.sections || []) {
+    const errors = [];
+    const fieldIds = new Set((doc.fields || []).map((f) => f.id));
+    for (const [idx, s] of (doc.sections || []).entries()) {
       const cond = rulesBySection[s.id];
+      if (cond && cond.fieldId && !fieldIds.has(cond.fieldId)) {
+        errors.push({
+          sid: s.id,
+          message: `شرط ظهور «${s.title || C.prefix(idx)}» يشير إلى حقل محذوف (${cond.fieldId})`,
+        });
+        visibleSections.push(C.clone(s));
+        continue;
+      }
       if (evalCondition(cond, doc)) visibleSections.push(C.clone(s));
       else hiddenIds.add(s.id);
     }
     const visibleIndex = new Map(visibleSections.map((s, idx) => [s.id, idx]));
     const allIds = new Set((doc.sections || []).map((s) => s.id));
-    const errors = [];
     const resolvedSections = visibleSections.map((s, idx) => {
       const text = s.text.replace(CLAUSE_REF, (_, targetId) => {
         if (!allIds.has(targetId)) {
@@ -158,6 +197,7 @@
   return {
     ROLE_FORMS,
     inflect,
+    agreePhrase,
     countPhrase,
     evalCondition,
     applyRules,

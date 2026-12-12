@@ -45,6 +45,8 @@ def build(path):
         "tree",
         "grammar",
         "parties",
+        "reviewer",
+        "backup",
         "docx_import",
         "editor",
         "components",

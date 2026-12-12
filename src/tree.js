@@ -327,14 +327,21 @@
 
   function insertText(tree, from, to, rawText) {
     const normTree = normalize(tree);
-    const pos = clampOffset(normTree, Math.min(from, to));
-    const inherit = inlineStyleAt(normTree, pos).bold;
+    const a = clampOffset(normTree, Math.min(from, to));
+    const b = clampOffset(normTree, Math.max(from, to));
+    let inherit = inlineStyleAt(normTree, a).bold;
+    if (a < b) {
+      const { spans } = paragraphSpans(normTree);
+      const loc = locate(spans, a);
+      const { right } = splitInlinesAt(loc.span.node.children, loc.local);
+      if (right.length) inherit = !!right[0].bold;
+    }
     const cleaned = sanitizeText(rawText);
     const lines = cleaned.split('\n');
     const paragraphs = lines.map((line, i) =>
       line ? [{ type: 'text', text: line, bold: i === 0 ? inherit : false }] : [],
     );
-    return insertFragment(normTree, from, to, { type: 'fragment', paragraphs });
+    return insertFragment(normTree, a, b, { type: 'fragment', paragraphs });
   }
 
   function insertField(tree, from, to, key) {

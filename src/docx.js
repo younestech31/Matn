@@ -78,10 +78,35 @@
     return `<w:p><w:pPr>${heading ? '<w:keepNext/><w:keepLines/>' : ''}<w:widowControl/><w:bidi/><w:spacing w:before="${before}" w:after="${after}" w:line="370" w:lineRule="auto"/><w:jc w:val="${jc}"/>${heading ? '<w:outlineLvl w:val="0"/>' : ''}</w:pPr>${content}</w:p>`;
   }
   const LAYOUT_VERSION = 'matn-a4-v1';
-  function make(snap) {
+  const COPY_PROFILES = {
+    standard: {
+      id: 'standard',
+      label: 'نسخة قياسية',
+      banner: '',
+      mar: { top: 1134, right: 1191, bottom: 1247, left: 1191 },
+    },
+    original: {
+      id: 'original',
+      label: 'نسخة أصلية',
+      banner: 'نسخة أصلية للمراجعة',
+      mar: { top: 1134, right: 1304, bottom: 1247, left: 1304 },
+    },
+    extract: {
+      id: 'extract',
+      label: 'مستخرج مطابق',
+      banner: 'مستخرج مطابق للمراجعة',
+      mar: { top: 1020, right: 1020, bottom: 1134, left: 1020 },
+    },
+  };
+  function make(snap, options = {}) {
     if (snap.layoutVersion && snap.layoutVersion !== LAYOUT_VERSION) {
       throw new Error('إصدار التخطيط غير مدعوم: ' + snap.layoutVersion);
     }
+    const copyRole = options.copyRole || snap.copyRole || 'standard';
+    if (!Object.hasOwn(COPY_PROFILES, copyRole)) {
+      throw new Error('نوع النسخة غير مدعوم: ' + copyRole);
+    }
+    const profile = COPY_PROFILES[copyRole];
     let v = snap.view;
     const files = {};
     const add = (p, data) => (files[p] = xml + data);
@@ -101,7 +126,7 @@
       'word/styles.xml',
       `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:cs="Arial"/><w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr></w:style></w:styles>`,
     );
-    const notice = v.notice;
+    const notice = profile.banner ? `${profile.banner}   •   ${v.notice}` : v.notice;
     add(
       'word/footer1.xml',
       `<w:ftr xmlns:w="${w}">${para(run(notice + '   /   صفحة ', false, 19, '57726E') + '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>', 'center')}</w:ftr>`,
@@ -119,11 +144,17 @@
       content += para(run(part.head, true, 30, '125548'), 'right', 170, 40, true);
       content += para(part.runs.map((x) => run(x.text, x.bold)).join(''), part.align);
     }
+    const m = profile.mar;
     add(
       'word/document.xml',
-      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1191" w:bottom="1247" w:left="1191" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
+      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
     );
     return archive(files);
   }
-  return { make, layoutVersion: LAYOUT_VERSION, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  return {
+    make,
+    layoutVersion: LAYOUT_VERSION,
+    COPY_PROFILES,
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  };
 });

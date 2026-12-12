@@ -361,7 +361,8 @@
     const used = new Set();
     d.sections = parts.map((p, i) => {
       let body = p.body.join('\n').trim();
-      if (/[{}]/.test(body) || /[\[\]]/.test(body.replace(/\[[^\[\]\n]+\]/g, '')))
+      const bodyWithoutRefs = body.replace(/\{\{ref\.[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}/g, '');
+      if (/[{}]/.test(bodyWithoutRefs) || /[\[\]]/.test(bodyWithoutRefs.replace(/\[[^\[\]\n]+\]/g, '')))
         die('تحقّق من الأقواس في بند «' + p.title + '»');
       const t = body.replace(/\[([^\[\]\n]+)\]/g, (m, a) => {
         let l = label(a);
@@ -486,6 +487,7 @@
     valueCheck,
     cleanProject,
     slots,
+    clauseRefs,
     listSlots,
     uses,
     assess,
