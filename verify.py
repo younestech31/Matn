@@ -42,7 +42,14 @@ def main():
         app = build(tmp / "Matn-Editor.html")
         if sha(app) != sha(BASE / "Matn-Editor.html"):
             raise SystemExit("Run python build.py to regenerate Matn-Editor.html")
-        run("node", "--test", "tests/core.test.js", "tests/session.test.js")
+        run(
+            "node",
+            "--test",
+            "tests/core.test.js",
+            "tests/session.test.js",
+            "tests/tree.test.js",
+            "tests/features.test.js",
+        )
         run(sys.executable, "tests/test_engine.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if args.full:

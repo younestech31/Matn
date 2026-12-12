@@ -77,7 +77,11 @@
     const jc = { right: 'right', center: 'center', left: 'left', justify: 'both' }[align] || 'right';
     return `<w:p><w:pPr>${heading ? '<w:keepNext/><w:keepLines/>' : ''}<w:widowControl/><w:bidi/><w:spacing w:before="${before}" w:after="${after}" w:line="370" w:lineRule="auto"/><w:jc w:val="${jc}"/>${heading ? '<w:outlineLvl w:val="0"/>' : ''}</w:pPr>${content}</w:p>`;
   }
+  const LAYOUT_VERSION = 'matn-a4-v1';
   function make(snap) {
+    if (snap.layoutVersion && snap.layoutVersion !== LAYOUT_VERSION) {
+      throw new Error('إصدار التخطيط غير مدعوم: ' + snap.layoutVersion);
+    }
     let v = snap.view;
     const files = {};
     const add = (p, data) => (files[p] = xml + data);
@@ -121,5 +125,5 @@
     );
     return archive(files);
   }
-  return { make, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  return { make, layoutVersion: LAYOUT_VERSION, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 });

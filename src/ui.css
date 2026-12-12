@@ -2312,3 +2312,69 @@ button[data-act='preview']:focus-visible {
 .toc-title {
   text-align: right;
 }
+.tocrow.conditional .toc-title::after {
+  content: ' · شرطي';
+  font-size: 11px;
+  color: var(--warm);
+}
+.tocrow.cond-hidden {
+  opacity: 0.58;
+}
+.diff-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #fbfcfc;
+}
+.diff-box.added {
+  border-color: #9ecbb9;
+  background: #f4faf7;
+}
+.diff-box.removed {
+  border-color: #e4b5aa;
+  background: #fdf6f4;
+}
+.diff-box.modified {
+  border-color: #e4cc9a;
+  background: #fffdf6;
+}
+.diff-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.party-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.party-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.badge-soft {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--soft);
+  color: var(--strong);
+}
+.badge-warn {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--amber);
+  color: var(--warm);
+}
+

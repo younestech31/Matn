@@ -3,7 +3,10 @@
   'use strict';
   const C = MatnCore,
     T = MatnTemplates,
-    S = MatnSurface;
+    S = MatnSurface,
+    G = MatnGrammar,
+    P = MatnParties,
+    DI = MatnDocxImport;
   const { esc } = S;
   const {
     $,
@@ -38,8 +41,34 @@
     proposals = [],
     proposalState = null,
     templateChoices = [],
-    switches = 0;
+    switches = 0,
+    pendingDocxDiff = null,
+    editingPartyId = '';
   const doc = () => session.doc;
+  const docRules = () => session.record?.meta?.sectionRules || {};
+  const docPartyRoles = () => session.record?.meta?.partyRoles || {};
+  const docApprovals = () => session.record?.approvals || [];
+  function effectiveBundle(raw = doc(), r = session.record) {
+    const rules = r?.meta?.sectionRules || {};
+    const applied = G.applyRules(raw, rules);
+    const assess = C.assess(applied.doc);
+    const errors = [...applied.errors, ...assess.errors];
+    return {
+      doc: applied.doc,
+      hiddenIds: new Set(applied.hiddenIds),
+      ruleErrors: applied.errors,
+      assess: { ...assess, errors, ready: !errors.length },
+    };
+  }
+  async function sha256Hex(bytes) {
+    try {
+      if (!bytes || !globalThis.crypto?.subtle) return '';
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+      return '';
+    }
+  }
   const findField = (k) => doc().fields.find((f) => f.id === k);
   const findSection = (k) => doc().sections.find((s) => s.id === k);
   const inDoc = () => !!session?.record;
@@ -69,9 +98,15 @@
     }
     dialogError(e.message || 'تعذر تنفيذ العملية.');
   }
+  const selectionByDoc = new WeakMap();
   function commitChange(fn, reason, group = '') {
     try {
-      return session.edit(fn, reason, group);
+      const changed = session.edit(fn, reason, group);
+      if (changed) {
+        const sel = surface.selection();
+        if (sel) selectionByDoc.set(doc(), sel);
+      }
+      return changed;
     } catch (e) {
       renderAll();
       throw e;
@@ -133,12 +168,15 @@
   }
   function toc() {
     const sections = doc().sections;
+    const rules = docRules();
+    const { hiddenIds } = effectiveBundle();
     $('#count').textContent = sections.length;
     $('#toc').innerHTML = sections
-      .map(
-        (s, i) =>
-          `<div class="tocrow${s.id === activeId ? ' active' : ''}" data-sid="${s.id}" draggable="true"><button data-act="goto" class="goto" data-v="${s.id}" title="${esc(s.title)}"><span class="num">${number(i + 1)}</span><span class="toc-title">${esc(s.title || 'بلا عنوان')}</span></button><button class="iconbtn dots" data-act="sectionMenu" data-v="${s.id}" aria-label="خيارات البند ${i + 1}" title="خيارات البند">${ic('more', 16)}</button></div>`,
-      )
+      .map((s, i) => {
+        const hasRule = !!rules[s.id];
+        const isHidden = hiddenIds.has(s.id);
+        return `<div class="tocrow${s.id === activeId ? ' active' : ''}${hasRule ? ' conditional' : ''}${isHidden ? ' cond-hidden' : ''}" data-sid="${s.id}" draggable="true"><button data-act="goto" class="goto" data-v="${s.id}" title="${esc(s.title)}${isHidden ? ' (مخفي حاليًا بالشرط)' : ''}"><span class="num">${number(i + 1)}</span><span class="toc-title">${esc(s.title || 'بلا عنوان')}</span></button><button class="iconbtn dots" data-act="sectionMenu" data-v="${s.id}" aria-label="خيارات البند ${i + 1}" title="خيارات البند">${ic('more', 16)}</button></div>`;
+      })
       .join('');
   }
   function changeSection(sid, key, val) {
@@ -164,6 +202,8 @@
     pick: pickField,
     alert: (s) => toast(s, true),
     select: setActive,
+    undo: (forward) => undo(forward),
+    fields: () => doc()?.fields || [],
   });
   function showRail(which) {
     if (!media.matches) return;
@@ -270,8 +310,9 @@
     return `<button class="issue" data-act="${act}" data-v="${esc(key)}">${ic('warn', 16)}<span>${esc(t.message)}</span></button>`;
   }
   function stats() {
-    const d = doc();
-    assessment = C.assess(d);
+    const bundle = effectiveBundle();
+    const d = bundle.doc;
+    assessment = bundle.assess;
     const a = assessment,
       ready = a.ready,
       n = a.errors.length,
@@ -353,7 +394,14 @@
     );
   }
   function undo(forward = false) {
-    if (session.rewind(forward)) renderAll();
+    const curSel = surface.selection();
+    if (curSel && doc()) selectionByDoc.set(doc(), curSel);
+    if (session.rewind(forward)) {
+      const savedSel = selectionByDoc.get(doc());
+      if (savedSel && findSection(savedSel.sid)) activeId = savedSel.sid;
+      renderAll();
+      if (savedSel && findSection(savedSel.sid)) surface.restoreSelection(savedSel);
+    }
   }
   function moveSection(sid, to) {
     const from = doc().sections.findIndex((s) => s.id === sid);
@@ -373,6 +421,7 @@
       item('titleFocus', 'تعديل العنوان', 'pen', id),
       item('addAfter', 'إضافة بند بعده', 'plus', id),
       item('copySection', 'تكرار البند', 'copy', id),
+      item('sectionRule', 'شرط ظهور البند', 'settings', id, docRules()[id] ? 'مفعّل' : ''),
       null,
       item('moveUp', 'نقل لأعلى', 'arrowUp', id, '', '', index < 1),
       item('moveDown', 'نقل لأسفل', 'arrowDown', id, '', '', index >= doc().sections.length - 1),
@@ -501,8 +550,13 @@
     menu(
       b,
       [
-        'أدرج في ' + (findSection(activeId)?.title || 'البند الحالي'),
+        'حقول في ' + (findSection(activeId)?.title || 'البند الحالي'),
         ...doc().fields.map((f) => item('insertField', f.label, 'braces', f.id, C.types[f.kind])),
+        null,
+        'إحالة ديناميكية إلى بند',
+        ...doc().sections.map((s, i) =>
+          item('insertRef', s.title || C.prefix(i), 'link', s.id, C.prefix(i)),
+        ),
         null,
         item('fieldNew', 'تعريف حقل جديد', 'plus'),
       ],
@@ -576,6 +630,9 @@
     gotoSection(x.sid);
     if (isNew) pickField(f.id);
     else {
+      const nextSel = { sid: x.sid, isTitle: false, from: x.from, to: x.to };
+      selectionByDoc.set(doc(), nextSel);
+      surface.restoreSelection(nextSel);
       highlightUse(f.id);
       toast('أُدرج حقل «' + f.label + '».');
     }
@@ -754,25 +811,27 @@
     closeRails();
     toast(changed ? 'اعتُمدت القيم في كل مواضعها.' : 'لم تتغيّر القيم.');
   }
-  function historyRow(r, head, prior) {
+  function historyRow(r, head, prior, approval) {
     const list = C.difference(prior?.doc, r.doc);
     const title = prior
       ? list.slice(0, 3).join('، ') + (list.length > 3 ? ' …' : '')
       : r.rev === 1
         ? 'أول مراجعة'
         : 'أقدم مراجعة محفوظة';
-    return `<button class="rowitem" data-act="seeRevision" data-v="${r.rev}">${ic('doc', 19)}<span class="itemText"><b>المراجعة ${r.rev} · ${esc(r.why)}</b><small>${esc(stamp(r.time))} — ${esc(title)}</small></span>${head ? '<span class="current">الحالية</span>' : ''}${ic('next', 16)}</button>`;
+    const appBadge = approval ? `<span class="badge-soft">معتمدة داخليًا</span>` : '';
+    return `<button class="rowitem" data-act="seeRevision" data-v="${r.rev}">${ic('doc', 19)}<span class="itemText"><b>المراجعة ${r.rev} · ${esc(r.why)}</b><small>${esc(stamp(r.time))} — ${esc(title)}</small></span>${appBadge}${head ? '<span class="current">الحالية</span>' : ''}${ic('next', 16)}</button>`;
   }
   async function historyDialog(mode = 'saved') {
     const alreadyOpen = modal.open;
     const r = await session.verified();
     if (alreadyOpen && !modal.open) return;
     const receipts = mode === 'receipts';
+    const apps = r.approvals || [];
     const head = `<div class="subtab"><button class="${receipts ? '' : 'on'}" data-act="history">المراجعات (${r.history.length})</button><button class="${receipts ? 'on' : ''}" data-act="receipts">طلبات الإخراج (${r.events.length})</button></div>`;
     const body = receipts
-      ? `<p class="explain">آخر 60 طلب إخراج محلي. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت حفظ ملف على القرص أو نجاح الطباعة.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'}</b><small>${esc(stamp(e.time))}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
-      : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'هذا المتصفح' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها. الاستعادة تنشئ مراجعة جديدة ولا تمحو الحالية.</p><div class="stack">${r.history
-          .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1]))
+      ? `<p class="explain">آخر 60 طلب إخراج محلي. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت حفظ ملف على القرص أو نجاح الطباعة.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'}${e.layoutVersion ? ' · ' + esc(e.layoutVersion) : ''}</b><small>${esc(stamp(e.time))}${e.sha256 ? ' · بصمة ' + esc(e.sha256.slice(0, 12)) + '…' : ''}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
+      : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'قاعدة المتصفح المحلية' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها أو اعتمادها داخليًا. الاستعادة أو أي تعديل لاحق ينشئ مراجعة جديدة ولا يغيّر المراجعات المثبتة.</p><div class="stack">${r.history
+          .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1], apps.find((a) => a.rev === x.rev)))
           .reverse()
           .join('')}</div>`;
     modalOpen({
@@ -787,18 +846,24 @@
     const r = session.record.history.find((x) => x.rev === Number(rev));
     if (!r) throw new Error('المراجعة غير موجودة.');
     chosenRevision = r.rev;
+    const approval = docApprovals().find((a) => a.rev === r.rev);
     const changes = C.difference(r.doc, doc());
     const old = r.rev !== session.record.rev;
-    const notice = old
-      ? `<div class="blocked-note">الاختلاف عن الحالة الحالية: ${esc(changes.join('، ') || 'المحتوى متطابق.')}</div>`
-      : '';
+    const notice =
+      (approval
+        ? `<div class="notice">معتمدة داخليًا للمراجعة من طرف <b>${esc(approval.reviewer)}</b> بتاريخ ${esc(stamp(approval.at))}${approval.note ? ' — ' + esc(approval.note) : ''}. (اعتماد مراجعة محلي لا يمثل توقيعًا رسميًا؛ وأي تعديل لاحق يفتح مراجعة جديدة).</div>`
+        : '') +
+      (old
+        ? `<div class="blocked-note">الاختلاف عن الحالة الحالية: ${esc(changes.join('، ') || 'المحتوى متطابق.')}</div>`
+        : '');
     modalOpen({
       title: 'المراجعة ' + r.rev + ' · ' + stamp(r.time),
       icon: 'clock',
       size: 'previewDlg',
       body: notice + `<article class="paper">${S.paperHTML(C.render(r.doc), { rev: r.rev })}</article>`,
       foot:
-        (old && changes.length ? btn('restoreRevision', 'استعادة كمراجعة جديدة', 'clock', 'primary') : '') +
+        (!approval ? btn('approvePrompt', 'اعتماد داخلي للمراجعة', 'checkCircle', 'primary') : '') +
+        (old && changes.length ? btn('restoreRevision', 'استعادة كمراجعة جديدة', 'clock') : '') +
         btn('history', 'عودة للسجل', 'prev'),
     });
   }
@@ -842,8 +907,8 @@
   }
   function localNote() {
     return store.persistent
-      ? 'الحفظ محلي في هذا المتصفح، وليس نسخة احتياطية مشفّرة.'
-      : 'هذه بيئة عرض مؤقتة. نزّل ملف المحرّر وافتحه في متصفّح مستقل لتفعيل التخزين والتنزيل.';
+      ? 'يعمل البرنامج كتطبيق سطح مكتب محلي مستقل دون أي خدمات مزامنة أو اتصال شبكي. الحفظ محلي على هذا الجهاز فقط.'
+      : 'هذه بيئة عرض مؤقتة. نزّل ملف المحرّر وافتحه محليًا على جهازك لتفعيل التخزين الدائم دون اتصال.';
   }
   async function filesDialog() {
     await session.flush();
@@ -888,12 +953,12 @@
       body:
         `<p class="explain">اختر بداية لمسودة مستقلة. هذه نماذج تدريبية لا صيغ رسمية، ولا تستعمل معها بيانات حقيقية.</p><div class="cardgrid">${basic}</div><h3 class="sub">للتجربة</h3><div class="cardgrid">${sample}</div>` +
         (templateChoices.length
-          ? '<h3 class="sub">قوالبي المحلية</h3><div class="cardgrid">' +
+          ? '<h3 class="sub">قوالبي المحلية بإصداراتها</h3><div class="cardgrid">' +
             templateChoices
               .map((t, i) =>
                 tplCard(
                   'grid',
-                  t.title,
+                  `${t.title} (إصدار ${t.version || 1})`,
                   `${t.doc.sections.length} بنود · ${t.doc.fields.length} حقول`,
                   'own' + i,
                 ),
@@ -916,13 +981,24 @@
         ref = `MTN-${year}-${String(i++).padStart(3, '0')}`;
       } while (rows.some((r) => r.doc.ref === ref));
       let d;
-      if (k.startsWith('own')) d = C.clone(templateChoices[Number(k.slice(3))].doc);
-      else if (k === 'sample') d = T.sale();
+      let initialMeta = null;
+      if (k.startsWith('own')) {
+        const chosenTpl = templateChoices[Number(k.slice(3))];
+        d = C.clone(chosenTpl.doc);
+        initialMeta = {
+          templateMeta: {
+            templateId: chosenTpl.id,
+            familyId: chosenTpl.familyId || chosenTpl.id,
+            version: chosenTpl.version || 1,
+            title: chosenTpl.title,
+          },
+        };
+      } else if (k === 'sample') d = T.sale();
       else if (k === 'sale') d = C.freshTemplate(T.sale());
       else if (['lab', 'debt', 'blank', 'rent'].includes(k)) d = T[k]();
       else throw new Error('قالب غير معروف');
       d.ref = ref;
-      await session.start(d);
+      await session.start(d, 'إنشاء المستند', initialMeta);
       resetView();
       if (k === 'lab') proposalDialog();
       else if (k === 'blank') gotoSection(activeId, 'title');
@@ -931,24 +1007,37 @@
       switches--;
     }
   }
-  function templateDialog() {
+  async function templateDialog() {
+    templateChoices = await store.templates();
+    const families = [...new Map(templateChoices.map((t) => [t.familyId || t.id, t])).values()];
+    const curFamily = session.record?.meta?.templateMeta?.familyId || '';
+    const familyOptions =
+      `<option value="">إنشاء قالب مستقل جديد (إصدار 1)</option>` +
+      families
+        .map(
+          (f) =>
+            `<option value="${esc(f.familyId || f.id)}"${(f.familyId || f.id) === curFamily ? ' selected' : ''}>إصدار جديد من «${esc(f.title)}» (التالي v${(Number(f.version) || 1) + 1})</option>`,
+        )
+        .join('');
     modalOpen({
-      title: 'حفظ كقالب محلي',
+      title: 'حفظ كقالب محلي بإصدار',
       icon: 'grid',
       body:
         input('templateName', 'اسم القالب', doc().title, { max: 120 }) +
-        '<div class="notice warm">سيُفرغ البرنامج قيم الحقول والمرجع فقط. تبقى عناوين البنود والنصوص الثابتة كما هي، بما فيها أي بيانات كُتبت يدويًا. راجعها قبل الحفظ.</div>',
+        `<label class="formlabel">مسار الإصدار<select id="templateFamily">${familyOptions}</select></label>` +
+        '<div class="notice warm">حفظ إصدار جديد من قالب قائم لا يغيّر أي مسودة قديمة أُنشئت من إصدار سابق. تُفرّغ قيم الحقول والمرجع فقط وتبقى الصياغة الثابتة كما هي.</div>',
       initial: '#templateName',
-      foot: btn('doTemplate', 'حفظ القالب', 'save', 'primary') + cancel(),
+      foot: btn('doTemplate', 'حفظ إصدار القالب', 'save', 'primary') + cancel(),
     });
   }
   async function saveTemplate() {
     const name = C.label($('#templateName').value);
+    const familyId = $('#templateFamily')?.value || '';
     if (!name) throw new Error('اختر اسمًا للقالب.');
     await session.verified();
-    await store.addTemplate(name, doc());
+    const saved = await store.saveTemplateVersion(name, doc(), familyId);
     closeDialog();
-    toast('القالب متاح تحت «مستند جديد».');
+    toast(`حُفظ القالب «${saved.title}» (الإصدار ${saved.version}) تحت «مستند جديد».`);
   }
   async function importFile(file) {
     if (!file) return;
@@ -989,10 +1078,15 @@
     );
   }
   async function previewDialog() {
-    const r = await session.verified(),
-      a = C.assess(r.doc);
-    previewPin = a.ready ? C.snap(r, r.rev) : null;
-    const tmp = a.ready ? previewPin.view : C.render(r.doc);
+    const r = await session.verified();
+    const bundle = effectiveBundle(r.doc, r);
+    const a = bundle.assess;
+    const pinnedRecord = { ...r, doc: bundle.doc };
+    previewPin = a.ready ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion) : null;
+    const tmp = a.ready ? previewPin.view : C.render(bundle.doc);
+    const hiddenNote = bundle.hiddenIds.size
+      ? `<div class="notice">أُخفي ${bundle.hiddenIds.size} بند/بنود مؤقتًا وفق شروط الظهور المحددة.</div>`
+      : '';
     const note = !a.ready
       ? `<div class="blocked-note">معاينة فقط. توجد ${a.errors.length} أخطاء تمنع الإخراج. أولها: ${esc(a.errors[0].message)}.</div>`
       : !store.persistent
@@ -1006,30 +1100,33 @@
       title: 'معاينة المراجعة ' + r.rev,
       icon: 'eye',
       size: 'previewDlg',
-      body: note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
+      body: hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
       foot:
         controls +
         btn('close', 'عودة للتحرير') +
         (a.ready
-          ? `<span class="labelnote">${ic('checkCircle', 16)}يتطابق المحتوى، وقد يختلف تقسيم الصفحات.</span>`
+          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · يتطابق المحتوى.</span>`
           : ''),
     });
   }
   async function output(type, fromPreview = false) {
     const r = await session.verified();
-    if (!C.assess(r.doc).ready) {
+    const bundle = effectiveBundle(r.doc, r);
+    if (!bundle.assess.ready) {
       closeDialog();
       tabs(true);
       toast('صحّح الأخطاء المانعة في لوحة التدقيق.', true);
       return;
     }
-    const pin = fromPreview ? previewPin : C.snap(r, r.rev);
+    const pinnedRecord = { ...r, doc: bundle.doc };
+    const pin = fromPreview ? previewPin : C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion);
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
-    // Generate before the receipt; record only a dispatch request (not successful delivery).
+    // Generate before the receipt; record dispatch request + deterministic SHA-256 fingerprint.
     const bytes = type === 'docx' ? MatnDocx.make(pin) : null;
+    const sha256 = bytes ? await sha256Hex(bytes) : '';
     const name = currentName('docx', pin.revision);
-    await session.receipt(pin, type);
+    await session.receipt(pin, type, sha256);
     if (type === 'docx') {
       saveAs(bytes, MatnDocx.mime, name);
       toast(
@@ -1047,14 +1144,262 @@
       window.print();
     }
   }
+  function approvePrompt() {
+    modalOpen({
+      title: `اعتماد داخلي للمراجعة ${chosenRevision}`,
+      icon: 'checkCircle',
+      size: 'narrow',
+      initial: '#revApprover',
+      body:
+        input('revApprover', 'اسم المراجع الداخلي', 'مراجع المكتب', { max: 80 }) +
+        input('revNote', 'ملاحظة المراجعة (اختياري)', '', { max: 120 }) +
+        '<div class="notice warm">تُجمَّد هذه المراجعة داخليًا وتُفتح مراجعة جديدة عند أي تعديل لاحق. هذا الإجراء تنظيمي محلي ولا يمثّل توقيعًا إلكترونيًا أو توثيقًا رسميًا.</div>',
+      foot: btn('doApprove', 'تثبيت الاعتماد الداخلي', 'checkCircle', 'primary') + btn('seeRevision', 'إلغاء', '', 'outline', String(chosenRevision)),
+    });
+  }
+  async function doApprove() {
+    const who = C.label($('#revApprover')?.value || '');
+    const note = C.label($('#revNote')?.value || '');
+    if (!who) throw new Error('أدخل اسم المراجع أولًا.');
+    await session.approve(chosenRevision, who, note);
+    toast(`ثُبّت الاعتماد الداخلي للمراجعة ${chosenRevision}.`);
+    revisionDialog(chosenRevision);
+  }
+  function sectionRuleDialog(sid) {
+    const s = findSection(sid);
+    if (!s) return;
+    const cur = docRules()[sid] || {};
+    const fieldOpts = doc().fields
+      .map((f) => `<option value="${esc(f.id)}"${cur.fieldId === f.id ? ' selected' : ''}>${esc(f.label)}</option>`)
+      .join('');
+    const ops = [
+      ['', 'ظاهر دائمًا (بلا شرط)'],
+      ['filled', 'يظهر إذا كان الحقل مستوفى (غير فارغ)'],
+      ['empty', 'يظهر إذا كان الحقل فارغًا'],
+      ['eq', 'يظهر إذا ساوت قيمة الحقل:'],
+      ['neq', 'يظهر إذا اختلفت قيمة الحقل عن:'],
+      ['gt', 'يظهر إذا زادت القيمة الرقمية عن:'],
+      ['lt', 'يظهر إذا قلّت القيمة الرقمية عن:'],
+    ];
+    modalOpen({
+      title: `شرط ظهور «${s.title || sid}»`,
+      icon: 'settings',
+      body:
+        `<label class="formlabel">نوع الشرط<select id="ruleOp">${ops.map(([k, l]) => `<option value="${k}"${(cur.op || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` +
+        `<label class="formlabel">الحقل المرتبط<select id="ruleField">${fieldOpts}</select></label>` +
+        input('ruleVal', 'القيمة المقارَنة (عند الحاجة)', cur.value || '', { max: 120, dir: 'auto' }) +
+        '<p class="tiny">عند إخفاء بند مشروط تُحدّث أرقام الإحالات التلقائية عند المعاينة والتصدير.</p>',
+      foot: btn('saveSectionRule', 'حفظ الشرط', 'check', 'primary', sid) + cancel(),
+    });
+  }
+  async function saveSectionRule(sid) {
+    const op = $('#ruleOp')?.value || '';
+    const fieldId = $('#ruleField')?.value || '';
+    const value = C.norm($('#ruleVal')?.value || '');
+    await session.updateMeta((meta) => {
+      const next = { ...(meta.sectionRules || {}) };
+      if (!op || !fieldId) delete next[sid];
+      else next[sid] = { fieldId, op, value };
+      return { ...meta, sectionRules: next };
+    });
+    closeDialog();
+    renderAll();
+    toast(op ? 'حُفظ شرط ظهور البند.' : 'أُزيل شرط الظهور.');
+  }
+  async function partiesDialog() {
+    const list = await store.parties();
+    const roles = docPartyRoles();
+    const roleEntries = Object.entries(roles);
+    const sameNameCounts = new Map();
+    for (const p of list) {
+      const k = C.label(p.name);
+      sameNameCounts.set(k, (sameNameCounts.get(k) || 0) + 1);
+    }
+    const partyCards = list
+      .map((p) => {
+        const dup = (sameNameCounts.get(C.label(p.name)) || 0) > 1;
+        const kindLabel = p.kind === 'group' ? 'تعدّد' : p.kind === 'entity' ? 'شخص معنوي' : 'فرد';
+        return `<div class="party-card"><div class="party-head"><div><b>${esc(p.name)}</b> <span class="badge-soft">${kindLabel} · إصدار ${p.version}</span>${dup ? ' <span class="badge-warn">اسم متطابق — معرّف مستقل</span>' : ''}</div><span class="tiny" dir="ltr">${esc(p.id.slice(0, 12))}</span></div><p class="tiny">${esc(P.formatSummary(p))}</p><div class="inline" style="margin-top:8px;gap:6px;flex-wrap:wrap">${btn('bindPartyPrompt', 'ربط بحقل في المسودة', 'link', 'small primary', p.id)}${btn('editParty', 'تعديل', 'pen', 'small outline', p.id)}${btn('deleteParty', 'حذف', 'trash', 'small redText', p.id)}</div></div>`;
+      })
+      .join('');
+    const boundRows = roleEntries
+      .map(([fid, rb]) => {
+        const cur = list.find((x) => x.id === rb.partyId);
+        const stale = P.isStaleRole(rb, cur);
+        const f = findField(fid);
+        return `<div class="party-card"><div class="party-head"><b>${esc(f?.label || fid)}</b><span class="${stale ? 'badge-warn' : 'badge-soft'}">${stale ? `لقطة v${rb.partyVersion} (السجل v${cur.version})` : `لقطة مثبّتة v${rb.partyVersion}`}</span></div><p class="tiny">${esc(rb.displayValue)}</p>${stale ? `<div style="margin-top:6px">${btn('refreshPartyRole', 'تحديث اللقطة من السجل', 'swap', 'small outline', fid)}</div>` : ''}</div>`;
+      })
+      .join('');
+    modalOpen({
+      title: 'سجل الأطراف والتمثيل المحلي',
+      icon: 'users',
+      size: 'wide',
+      body:
+        '<p class="explain">تُربط الأطراف بالمسودة عبر لقطة غير قابلة للتغيير (PartyRole Snapshot). تعديل شخص في السجل يرفع إصداره ولا يغيّر العقود أو المسودات السابقة، ولا تُدمج الشخصيات متطابقة الأسماء.</p>' +
+        (boundRows ? '<h3 class="sub">الأطراف المثبّتة في هذه المسودة</h3>' + boundRows : '') +
+        '<h3 class="sub">السجل المحلي للأطراف</h3>' +
+        (partyCards || '<div class="zero-state">لا توجد أطراف محفوظة بعد. أضف فردًا أو حالة تعدّد أو تمثيل ببيانات اصطناعية.</div>'),
+      foot: btn('newParty', 'إضافة طرف للسجل', 'plus', 'primary') + cancel(),
+    });
+  }
+  async function partyFormDialog(pid = '') {
+    editingPartyId = pid;
+    const list = pid ? await store.parties() : [];
+    const cur = list.find((x) => x.id === pid);
+    const membersText = (cur?.members || []).map((m) => [m.name, m.identifier, m.share].filter(Boolean).join(' | ')).join('\n');
+    modalOpen({
+      title: cur ? `تعديل الطرف (إصدار ${cur.version} ← ${cur.version + 1})` : 'إضافة طرف محلي جديد',
+      icon: 'users',
+      initial: '#pName',
+      body:
+        `<label class="formlabel">نوع الطرف<select id="pKind"><option value="individual"${cur?.kind === 'individual' ? ' selected' : ''}>فرد</option><option value="group"${cur?.kind === 'group' ? ' selected' : ''}>تعدّد (شريكان أو أكثر)</option><option value="entity"${cur?.kind === 'entity' ? ' selected' : ''}>جهة / تمثيل قانوني</option></select></label>` +
+        input('pName', 'الاسم الكامل / اسم الجهة', cur?.name || '', { max: 120, ph: 'بيانات اصطناعية فقط' }) +
+        `<div class="pair">` +
+        input('pIdent', 'معرّف/مرجع تنظيمي (اختياري)', cur?.identifier || '', { max: 60, dir: 'auto' }) +
+        input('pCap', 'الصفة الافتراضية', cur?.capacity || '', { max: 60, ph: 'مثال: بائع، وكيل، مؤجر' }) +
+        `</div>` +
+        `<label class="formlabel">أعضاء التعدّد (سطر لكل شريك عند اختيار «تعدّد»: الاسم | المعرّف | الحصة)<textarea id="pMembers" rows="3">${esc(membersText)}</textarea></label>` +
+        `<div class="pair">` +
+        input('pRepName', 'اسم الممثّل/الوكيل (عند التمثيل)', cur?.representative?.name || '', { max: 90 }) +
+        input('pRepRole', 'صفة الممثّل', cur?.representative?.role || '', { max: 60, ph: 'مثال: وكيل، مسيّر' }) +
+        `</div>` +
+        input('pRepBasis', 'سند التمثيل', cur?.representative?.basis || '', { max: 120, ph: 'مثال: وكالة رقم 14/2026' }),
+      foot: btn('savePartyForm', cur ? 'حفظ إصدار جديد' : 'حفظ في السجل', 'check', 'primary') + btn('parties', 'رجوع للسجل', 'prev'),
+    });
+  }
+  async function savePartyForm() {
+    const kind = $('#pKind')?.value || 'individual';
+    const name = $('#pName')?.value || '';
+    const identifier = $('#pIdent')?.value || '';
+    const capacity = $('#pCap')?.value || '';
+    const rawMembers = ($('#pMembers')?.value || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [n, id, share] = line.split('|').map((x) => x.trim());
+        return { name: n, identifier: id || '', share: share || '' };
+      });
+    const repName = C.label($('#pRepName')?.value || '');
+    const repRole = C.label($('#pRepRole')?.value || '');
+    const repBasis = C.label($('#pRepBasis')?.value || '');
+    const payload = {
+      kind,
+      name,
+      identifier,
+      capacity,
+      members: rawMembers,
+      representative: repName ? { name: repName, role: repRole || 'ممثّل', basis: repBasis } : null,
+    };
+    const existing = editingPartyId ? (await store.parties()).find((x) => x.id === editingPartyId) : null;
+    const saved = existing ? P.updateParty(existing, payload) : P.createParty(payload);
+    await store.saveParty(saved);
+    toast(existing ? `حُفظ الإصدار ${saved.version} من الطرف دون تعديل العقود السابقة.` : 'أُضيف الطرف إلى السجل المحلي.');
+    await partiesDialog();
+  }
+  async function bindPartyPrompt(pid) {
+    const list = await store.parties();
+    const party = list.find((x) => x.id === pid);
+    if (!party) throw new Error('الطرف غير موجود');
+    const candidates = doc().fields.filter((f) => f.kind === 'person' || f.kind === 'text');
+    if (!candidates.length) throw new Error('لا توجد حقول نصية أو حقول أشخاص في هذه المسودة.');
+    modalOpen({
+      title: `ربط «${party.name}» بحقل`,
+      icon: 'link',
+      size: 'narrow',
+      body:
+        `<label class="formlabel">الحقل المستهدف<select id="bindTargetField">${candidates.map((f) => `<option value="${esc(f.id)}">${esc(f.label)}</option>`).join('')}</select></label>` +
+        `<div class="notice">سيُكتب الملخّص في الحقل وتُحفظ لقطة مجمدة بالإصدار ${party.version}.</div>`,
+      foot: btn('doBindParty', 'ربط وتثبيت اللقطة', 'check', 'primary', pid) + btn('parties', 'إلغاء', 'prev'),
+    });
+  }
+  async function doBindParty(pid) {
+    const fieldId = $('#bindTargetField')?.value || '';
+    const party = (await store.parties()).find((x) => x.id === pid);
+    if (!party || !fieldId) return;
+    const role = P.bindRole(party, fieldId);
+    commitChange((d) => {
+      const target = d.fields.find((f) => f.id === fieldId);
+      if (target) target.value = role.displayValue;
+    }, 'ربط طرف بلقطة مجمدة');
+    await session.updateMeta((meta) => ({
+      ...meta,
+      partyRoles: { ...(meta.partyRoles || {}), [fieldId]: role },
+    }));
+    renderAll();
+    toast(`ثُبّتت لقطة «${party.name}» (v${party.version}) في الحقل.`);
+    await partiesDialog();
+  }
+  async function refreshPartyRole(fid) {
+    const role = docPartyRoles()[fid];
+    if (!role) return;
+    const latest = (await store.parties()).find((x) => x.id === role.partyId);
+    if (!latest) throw new Error('الطرف محذوف من السجل؛ احتفظ باللقطة المجمدة.');
+    const nextRole = P.bindRole(latest, fid, role.roleLabel);
+    commitChange((d) => {
+      const f = d.fields.find((x) => x.id === fid);
+      if (f) f.value = nextRole.displayValue;
+    }, 'تحديث لقطة الطرف من السجل');
+    await session.updateMeta((meta) => ({
+      ...meta,
+      partyRoles: { ...(meta.partyRoles || {}), [fid]: nextRole },
+    }));
+    renderAll();
+    toast(`حُدّثت اللقطة إلى الإصدار ${latest.version}.`);
+    await partiesDialog();
+  }
+  async function handleDocxImport(file) {
+    if (!file) return;
+    try {
+      if (file.size > 5000000) throw new Error('حجم ملف Word يتجاوز حد الاستيراد التجريبي (5 ميغابايت).');
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const parsed = await DI.parseDocx(buf);
+      const report = DI.diffAgainstDoc(doc(), parsed);
+      pendingDocxDiff = report;
+      const warnHtml = report.warnings.length
+        ? report.warnings.map((w) => `<div class="blocked-note">${esc(w.message)}</div>`).join('')
+        : '<div class="notice">لم تُكتشف عناصر غير مدعومة (جداول أو حواشٍ أو رسومات) في ملف Word.</div>';
+      const statusAr = { unchanged: 'مطابق', modified: 'معدّل', added: 'مضاف', removed: 'محذوف' };
+      const diffHtml = report.diffs
+        .map(
+          (d) =>
+            `<div class="diff-box ${d.status}"><div class="diff-meta"><b>${esc(d.title)}</b><span>${statusAr[d.status]}${d.preservedFields.length ? ` · حُفظ ${d.preservedFields.length} رابط حقل` : ''}${d.lostFields.length ? ` · ⚠ فقدان محتمل لـ ${d.lostFields.length} حقل` : ''}</span></div>${d.status !== 'removed' ? `<p class="tiny lineitem">${esc(d.newText.slice(0, 220))}${d.newText.length > 220 ? '…' : ''}</p>` : '<p class="tiny">سيُحذف هذا البند إن اعتمدت الفروق.</p>'}</div>`,
+        )
+        .join('');
+      modalOpen({
+        title: 'مراجعة فروق استيراد Word',
+        icon: 'upload',
+        size: 'wide',
+        body:
+          `<p class="explain">تتم مقارنة فقرات ملف Word ببنود المسودة الحالية مع محاولة استعادة روابط الحقول تلقائيًا. لن يتغيّر المستند قبل موافقتك الصريحة.</p>` +
+          warnHtml +
+          `<div class="stack">${diffHtml}</div>`,
+        foot:
+          (report.changedCount ? btn('acceptDocxDiff', 'اعتماد الفروق على المسودة', 'check', 'primary') : '') +
+          cancel(),
+      });
+    } catch (e) {
+      failure(e);
+    }
+  }
+  function acceptDocxDiff() {
+    if (!pendingDocxDiff) return;
+    const nextDoc = DI.applyImportDiff(doc(), pendingDocxDiff);
+    pendingDocxDiff = null;
+    commitChange(() => nextDoc, 'استيراد فروق من Word');
+    closeDialog();
+    renderAll();
+    closeRails();
+    toast('طُبّقت الفروق المعتمدة مع الحفاظ على روابط الحقول المستعادة.');
+  }
   function helpDialog() {
     const body = `<div class="guide"><div class="notice ${store.persistent ? '' : 'warm'}">${localNote()} نموذج هندسي تجريبي. لا تُدخل معلومات شخصية أو وثائق عملاء. لا ينتج عقودًا معتمدة أو صالحة للتوقيع.</div>
- <div><h3>تحرير النص والحقول</h3><p>اضغط عنوان المستند لتغيير العنوان والمرجع. حرّر عنوان أي بند أو فقرته مباشرة. اضغط قيمة ملوّنة لتعديلها مرة واحدة في جميع المواضع، أو اضغط رمز الرابط إلى جوار الحقل لعرض مواضعه. اختر خصائص الحقل لتغيير نوعه أو اسمه.</p></div>
- <div><h3>البنود والمصدر</h3><p>اسحب البند داخل الفهرس، أو استخدم قائمة النقاط لنقله أو تكراره. تتيح نافذة المصدر إدخال <bdi># عنوان</bdi> ثم الفقرة وفيها [اسم الحقل] و**عبارة عريضة**. العناوين ثابتة ولا تتضمن حقولًا. اكتب الأرقام مثل <bdi>12500,75</bdi> أو <bdi>١٢٥٠٠٫٧٥</bdi>.</p></div>
- <div><h3>جرّب التعارض</h3><p>اختر «مستند جديد» ← «تجربة التكرار». طبّق A ثم جرّب B وC. يتوقّف الاعتماد إلى أن تُحسم القيم المتعارضة. الفراغ في المقترحات لا يمسح القيمة؛ أفرغ الحقل نفسه في لوحة البيانات للمسح الصريح.</p></div>
- <div><h3>الحفظ والإخراج</h3><p>يبدأ طلب الحفظ بعد هدوء الكتابة بنحو 0.8 ثانية. تعرض الساعة آخر 30 مراجعة و60 طلب إخراج. من «تصدير» يمكنك تنزيل Word أو فتح حوار الطباعة واختيار حفظ PDF. احتفظ بملف المشروع JSON للعمل لاحقًا من «مستنداتي»؛ يتضمن المحتوى والقيم الصريحة فقط وليس السجل.</p></div>
+ <div><h3>تحرير النص والحقول والإحالات</h3><p>اضغط عنوان المستند لتغيير العنوان والمرجع. حرّر عنوان أي بند أو فقرته مباشرة. اضغط قيمة ملوّنة لتعديلها مرة واحدة في جميع المواضع. من قائمة «إدراج حقل» يمكنك إدراج متغيّر أو إحالة ديناميكية إلى بند تتحدّث تلقائيًا عند الترتيب أو الشروط.</p></div>
+ <div><h3>سجل الأطراف، الشروط والإصدارات</h3><p>يتيح «سجل الأطراف» حفظ بيانات الأفراد والتعدّد والتمثيل وربطها بلقطات مجمدة لا تتأثر بتعديل السجل لاحقًا. يمكن ضبط «شرط ظهور البند» من قائمة نقاط البند، وحفظ إصدارات متتالية للقوالب، وتثبيت اعتماد مراجعة داخلي محلي للمراجعة دون ادعاء توقيع رسمي.</p></div>
+ <div><h3>جرّب التعارض واستيراد Word</h3><p>اختر «مستند جديد» ← «تجربة التكرار». طبّق A ثم جرّب B وC. كما يتيح «استيراد Word» فحص ملف DOCX وعرض تحذيرات العناصر غير المدعومة ومراجعة الفروق قبل الاعتماد.</p></div>
+ <div><h3>الحفظ والإخراج</h3><p>يبدأ الحفظ المحلي بعد هدوء الكتابة بنحو 0.8 ثانية على هذا الجهاز فقط دون أي مزامنة شبكية. تعرض الساعة آخر 30 مراجعة و60 طلب إخراج مع بصمة SHA-256 وإصدار التخطيط.</p></div>
  <div><h3>اختصارات</h3><p><code>Ctrl+S</code> حفظ محلي · <code>Ctrl+Z</code> تراجع · <code>Ctrl+Y</code> إعادة · <code>Ctrl+B</code> عريض للتحديد · <code>Ctrl+P</code> طباعة. استعمل ⌘ على ماك.</p></div>
- <p class="tiny">مَتْن · نسخة بحثية 0.1 · الخطوط: IBM Plex Sans Arabic وAmiri برخصة SIL OFL 1.1.</p></div>`;
+ <p class="tiny">مَتْن · نسخة سطح مكتب محلية 0.1 · الخطوط: IBM Plex Sans Arabic وAmiri برخصة SIL OFL 1.1.</p></div>`;
     modalOpen({
       title: 'دليل مَتْن',
       icon: 'help',
@@ -1087,11 +1432,30 @@
       $('#import').value = '';
       $('#import').click();
     },
+    importDocx: () => {
+      $('#importDocxInput').value = '';
+      $('#importDocxInput').click();
+    },
+    acceptDocxDiff,
+    parties: partiesDialog,
+    newParty: () => partyFormDialog(),
+    editParty: (id) => partyFormDialog(id),
+    savePartyForm,
+    deleteParty: async (id) => {
+      await store.deleteParty(id);
+      toast('أُزيل الطرف من السجل المحلي (بقيت لقطات العقود السابقة محفوظة).');
+      await partiesDialog();
+    },
+    bindPartyPrompt,
+    doBindParty,
+    refreshPartyRole,
     meta: metaDialog,
     saveMeta,
     history: () => historyDialog(),
     receipts: () => historyDialog('receipts'),
     seeRevision: revisionDialog,
+    approvePrompt,
+    doApprove,
     restoreRevision: restore,
     fork,
     reloadLatest,
@@ -1112,6 +1476,8 @@
     titleFocus: (id) => gotoSection(id, 'title'),
     fixSection: (id) => gotoSection(id, C.norm(findSection(id)?.title) ? 'text' : 'title'),
     sectionMenu: (id, b) => sectionMenu(b, id),
+    sectionRule: sectionRuleDialog,
+    saveSectionRule,
     moveUp: (id) => moveSection(id, doc().sections.findIndex((x) => x.id === id) - 1),
     moveDown: (id) => moveSection(id, doc().sections.findIndex((x) => x.id === id) + 1),
     addSection: () => addSection(),
@@ -1138,6 +1504,11 @@
     bold: () => surface.bold(),
     insert: (_, b) => insertMenu(b),
     insertField: (id) => insertField(findField(id)),
+    insertRef: (sid) => {
+      const target = findSection(sid);
+      if (!target) return;
+      insertField({ id: 'ref.' + sid, label: 'إحالة: ' + (target.title || sid) });
+    },
     fieldNew: () => fieldDialog(),
     fieldEdit: fieldDialog,
     saveField,
@@ -1198,6 +1569,7 @@
       if (e.target.dataset.field) selected('');
     });
     $('#import').addEventListener('change', (e) => importFile(e.target.files[0]));
+    $('#importDocxInput').addEventListener('change', (e) => handleDocxImport(e.target.files[0]));
     $('#dlg').addEventListener('input', (e) => {
       if (e.target.hasAttribute('data-prop')) refreshProposals();
       else if ($('#dialogError')) dialogError('');
@@ -1224,9 +1596,9 @@
         e.preventDefault();
         run(key === 'y' || e.shiftKey ? 'redo' : 'undo');
       }
-      if (key === 'b' && e.target.closest('.bodyText')) {
+      if (key === 'b' && e.target.closest('.hText,.bodyText')) {
         e.preventDefault();
-        run('bold');
+        if (e.target.closest('.bodyText')) run('bold');
       }
     });
     const tocBox = $('#toc');

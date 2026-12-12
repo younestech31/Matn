@@ -35,7 +35,21 @@ def fonts():
 
 def build(path):
     html = (SRC / "shell.html").read_text("utf-8")
-    scripts = ["core", "templates", "docx", "store", "session", "icons", "editor", "components", "app"]
+    scripts = [
+        "core",
+        "templates",
+        "docx",
+        "store",
+        "session",
+        "icons",
+        "tree",
+        "grammar",
+        "parties",
+        "docx_import",
+        "editor",
+        "components",
+        "app",
+    ]
     joined = "\n;\n".join((SRC / (s + ".js")).read_text("utf-8") for s in scripts)
     assert "</script" not in joined.lower()
     for marker, payload in [

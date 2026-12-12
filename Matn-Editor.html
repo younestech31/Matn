@@ -2613,6 +2613,72 @@ button[data-act='preview']:focus-visible {
 .toc-title {
   text-align: right;
 }
+.tocrow.conditional .toc-title::after {
+  content: ' · شرطي';
+  font-size: 11px;
+  color: var(--warm);
+}
+.tocrow.cond-hidden {
+  opacity: 0.58;
+}
+.diff-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #fbfcfc;
+}
+.diff-box.added {
+  border-color: #9ecbb9;
+  background: #f4faf7;
+}
+.diff-box.removed {
+  border-color: #e4b5aa;
+  background: #fdf6f4;
+}
+.diff-box.modified {
+  border-color: #e4cc9a;
+  background: #fffdf6;
+}
+.diff-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.party-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.party-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.badge-soft {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--soft);
+  color: var(--strong);
+}
+.badge-warn {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--amber);
+  color: var(--warm);
+}
+
 
     </style>
   </head>
@@ -2711,9 +2777,17 @@ button[data-act='preview']:focus-visible {
                 <i data-ic="code"></i>
                 المصدر النصّي
               </button>
+              <button data-act="parties">
+                <i data-ic="users"></i>
+                سجل الأطراف
+              </button>
               <button data-act="resolve">
                 <i data-ic="link"></i>
                 مراجعة التكرارات
+              </button>
+              <button data-act="importDocx">
+                <i data-ic="upload"></i>
+                استيراد Word
               </button>
               <button data-act="saveTemplate">
                 <i data-ic="grid"></i>
@@ -2857,6 +2931,12 @@ button[data-act='preview']:focus-visible {
     <div id="popup" hidden role="menu"></div>
     <dialog id="dlg" aria-labelledby="dialogTitle"><div id="dialogContent"></div></dialog>
     <input type="file" id="import" accept=".json,application/json" hidden />
+    <input
+      type="file"
+      id="importDocxInput"
+      accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      hidden
+    />
     <div id="toaster" aria-live="polite"></div>
     <div id="printRoot"></div>
     <script>
@@ -2989,7 +3069,14 @@ button[data-act='preview']:focus-visible {
     return v;
   }
   function slots(t) {
-    return [...t.matchAll(REF)].map((m) => ({ key: m[1], start: m.index, length: m[0].length }));
+    return [...t.matchAll(REF)]
+      .filter((m) => !m[1].startsWith('ref.'))
+      .map((m) => ({ key: m[1], start: m.index, length: m[0].length }));
+  }
+  function clauseRefs(t) {
+    return [...t.matchAll(REF)]
+      .filter((m) => m[1].startsWith('ref.'))
+      .map((m) => ({ targetId: m[1].slice(4), start: m.index, length: m[0].length }));
   }
   function listSlots(doc) {
     const a = [];
@@ -3090,6 +3177,10 @@ button[data-act='preview']:focus-visible {
         err('رمز غير معرّف في ' + (name || prefix(i)) + '؛ راجع المصدر', extra);
       if ((s.text.match(/\*\*/g) || []).length % 2)
         err('تنسيق عريض غير مغلق في ' + (name || prefix(i)), extra);
+      for (const cr of clauseRefs(s.text)) {
+        if (!doc.sections.some((t) => t.id === cr.targetId))
+          err('إحالة في ' + (name || prefix(i)) + ' إلى بند غير موجود', extra);
+      }
     });
     for (const o of spots) {
       if (!fs.has(o.key)) err('متغيّر غير معرّف في ' + prefix(o.section), { sid: o.sid });
@@ -3129,6 +3220,7 @@ button[data-act='preview']:focus-visible {
   }
   function marked(doc, s) {
     const dict = new Map(doc.fields.map((f) => [f.id, f]));
+    const secIdx = new Map((doc.sections || []).map((x, idx) => [x.id, idx]));
     const out = [];
     let b = false;
     for (const part of s.text.split(/(\{\{[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}|\*\*)/g)) {
@@ -3138,8 +3230,18 @@ button[data-act='preview']:focus-visible {
         continue;
       }
       if (/^\{\{[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}$/.test(part)) {
-        const key = part.slice(2, -2),
-          f = dict.get(key);
+        const key = part.slice(2, -2);
+        if (key.startsWith('ref.')) {
+          const targetId = key.slice(4);
+          const idx = secIdx.get(targetId);
+          out.push({
+            text: idx !== undefined ? prefix(idx) : '[إحالة مفقودة]',
+            refTarget: targetId,
+            bold: b,
+          });
+          continue;
+        }
+        const f = dict.get(key);
         out.push({
           text: f ? (norm(f.value) ? format(f) : f.required ? '[' + f.label + ']' : '—') : '[' + key + ']',
           key,
@@ -3307,11 +3409,12 @@ button[data-act='preview']:focus-visible {
     }
     return x;
   }
-  function snap(record, expected) {
+  function snap(record, expected, layoutVersion = 'matn-a4-v1') {
     if (!record || record.rev !== expected) die('STALE');
+    if (layoutVersion !== 'matn-a4-v1') die('إصدار التخطيط غير مدعوم: ' + layoutVersion);
     if (!assess(record.doc).ready) die('يلزم معالجة الملاحظات المانعة أولًا');
     let view = render(record.doc);
-    return freeze({ id: record.id, revision: record.rev, stamp: record.time, view });
+    return freeze({ id: record.id, revision: record.rev, stamp: record.time, layoutVersion, view });
   }
   return {
     clone,
@@ -3575,7 +3678,11 @@ button[data-act='preview']:focus-visible {
     const jc = { right: 'right', center: 'center', left: 'left', justify: 'both' }[align] || 'right';
     return `<w:p><w:pPr>${heading ? '<w:keepNext/><w:keepLines/>' : ''}<w:widowControl/><w:bidi/><w:spacing w:before="${before}" w:after="${after}" w:line="370" w:lineRule="auto"/><w:jc w:val="${jc}"/>${heading ? '<w:outlineLvl w:val="0"/>' : ''}</w:pPr>${content}</w:p>`;
   }
+  const LAYOUT_VERSION = 'matn-a4-v1';
   function make(snap) {
+    if (snap.layoutVersion && snap.layoutVersion !== LAYOUT_VERSION) {
+      throw new Error('إصدار التخطيط غير مدعوم: ' + snap.layoutVersion);
+    }
     let v = snap.view;
     const files = {};
     const add = (p, data) => (files[p] = xml + data);
@@ -3619,7 +3726,7 @@ button[data-act='preview']:focus-visible {
     );
     return archive(files);
   }
-  return { make, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  return { make, layoutVersion: LAYOUT_VERSION, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
 });
 
 ;
@@ -3639,9 +3746,11 @@ button[data-act='preview']:focus-visible {
         } else v?.close();
       }
       try {
-        const q = indexedDB.open('Matn_Studio_v1', 1);
+        const q = indexedDB.open('Matn_Studio_v1', 2);
         q.onupgradeneeded = () => {
-          for (const s of ['drafts', 'templates']) q.result.createObjectStore(s, { keyPath: 'id' });
+          for (const s of ['drafts', 'templates', 'parties', 'artifacts']) {
+            if (!q.result.objectStoreNames.contains(s)) q.result.createObjectStore(s, { keyPath: 'id' });
+          }
         };
         q.onblocked = q.onerror = () => finish(null);
         q.onsuccess = () => finish(q.result);
@@ -3652,7 +3761,7 @@ button[data-act='preview']:focus-visible {
   }
   async function create() {
     const db = await open();
-    const ram = { drafts: new Map(), templates: new Map() };
+    const ram = { drafts: new Map(), templates: new Map(), parties: new Map(), artifacts: new Map() };
     function update(store, id, f) {
       if (!db) {
         try {
@@ -3681,6 +3790,18 @@ button[data-act='preview']:focus-visible {
         tx.onerror = tx.onabort = () => reject(error || tx.error || new Error('تعذر التخزين المحلي'));
       });
     }
+    function remove(store, id) {
+      if (!db) {
+        ram[store].delete(id);
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).delete(id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر الحذف المحلي'));
+      });
+    }
     function getAll(store) {
       if (!db) return Promise.resolve(C.clone([...ram[store].values()]));
       return new Promise((resolve, reject) => {
@@ -3697,23 +3818,73 @@ button[data-act='preview']:focus-visible {
         q.onerror = () => reject(q.error);
       });
     }
+    async function saveTemplateVersion(title, d, familyId = '') {
+      const existing = await getAll('templates');
+      const fid = familyId || C.id();
+      const familyVersions = existing.filter((x) => (x.familyId || x.id) === fid);
+      const nextVersion = familyVersions.reduce((m, x) => Math.max(m, Number(x.version) || 1), 0) + 1;
+      const t = {
+        id: C.id(),
+        familyId: fid,
+        version: nextVersion,
+        time: Date.now(),
+        title,
+        schemaVersion: 1,
+        doc: C.freshTemplate(d),
+      };
+      return update('templates', t.id, () => t);
+    }
     return {
       persistent: !!db,
       all: async () => (await getAll('drafts')).sort((a, b) => b.time - a.time),
       templates: async () => (await getAll('templates')).sort((a, b) => b.time - a.time),
-      addTemplate: (title, d) => {
-        const t = { id: C.id(), time: Date.now(), title, doc: C.freshTemplate(d) };
-        return update('templates', t.id, () => t);
-      },
+      addTemplate: (title, d, familyId = '') => saveTemplateVersion(title, d, familyId),
+      saveTemplateVersion,
+      parties: async () => (await getAll('parties')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+      saveParty: (party) => update('parties', party.id, () => C.clone(party)),
+      deleteParty: (id) => remove('parties', id),
       load,
-      save: (key, d, expected, note) =>
-        update('drafts', key, (old) => ({ ...C.commit(old, d, expected, note), id: key })),
-      record: (key, rev, type) =>
+      save: (key, d, expected, note, extraMeta = null) =>
+        update('drafts', key, (old) => {
+          const committed = C.commit(old, d, expected, note);
+          const meta = extraMeta ? C.clone(extraMeta) : old?.meta || {};
+          const approvals = old?.approvals || [];
+          return { ...committed, id: key, meta, approvals };
+        }),
+      saveMeta: (key, updater) =>
+        update('drafts', key, (old) => {
+          if (!old) throw new Error('المستند غير موجود');
+          const nextMeta = updater(C.clone(old.meta || {}), old);
+          return { ...old, meta: nextMeta };
+        }),
+      approve: (key, rev, reviewer, note = '') =>
+        update('drafts', key, (old) => {
+          if (!old) throw new Error('المستند غير موجود');
+          if (!old.history?.some((h) => h.rev === rev)) throw new Error('المراجعة المطلوبة غير موجودة');
+          const approvals = C.clone(old.approvals || []);
+          if (approvals.some((a) => a.rev === rev)) {
+            throw new Error('هذه المراجعة معتمدة داخليًا بالفعل ولا يُسمح بتعديل الاعتماد.');
+          }
+          approvals.push({
+            rev,
+            reviewer: C.label(reviewer) || 'مراجع محلي',
+            note: C.label(note),
+            at: Date.now(),
+            notice: 'اعتماد مراجعة داخلي محلي — لا يمثل توقيعًا رسميًا',
+          });
+          return { ...old, approvals };
+        }),
+      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '') =>
         update('drafts', key, (old) => {
           if (!old || old.rev !== rev) throw new Error('STALE');
-          let events = [{ rev, type, time: Date.now() }, ...old.events].slice(0, 60);
+          let events = [{ rev, type, layoutVersion, sha256, time: Date.now() }, ...old.events].slice(0, 60);
           return { ...old, events };
         }),
+      recordArtifact: async (key, rev, type, layoutVersion, sha256) => {
+        const aid = `${key}:${rev}:${type}:${layoutVersion}`;
+        return update('artifacts', aid, (old) => old || { id: aid, key, rev, type, layoutVersion, sha256, at: Date.now() });
+      },
+      artifacts: () => getAll('artifacts'),
     };
   }
   global.MatnStore = { create };
@@ -3769,9 +3940,9 @@ button[data-act='preview']:focus-visible {
       version++;
       notify();
     }
-    async function start(d, note = 'إنشاء المستند') {
+    async function start(d, note = 'إنشاء المستند', initialMeta = null) {
       if (lock) await lock;
-      const next = await store.save(C.id(), d, 0, note);
+      const next = await store.save(C.id(), d, 0, note, initialMeta);
       open(next);
       return next;
     }
@@ -3856,11 +4027,25 @@ button[data-act='preview']:focus-visible {
       record = current;
       return record;
     }
-    async function receipt(pin, kind) {
+    async function receipt(pin, kind, sha256 = '') {
       if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
         throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
-      const next = await store.record(pin.id, pin.revision, kind).catch(error);
+      const lv = pin.layoutVersion || 'matn-a4-v1';
+      const next = await store.record(pin.id, pin.revision, kind, lv, sha256).catch(error);
+      if (store.recordArtifact && sha256) await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256);
       if (record.id === next.id && record.rev === next.rev) record = next;
+      return next;
+    }
+    async function updateMeta(updater) {
+      const r = await verified();
+      const next = await store.saveMeta(r.id, updater);
+      record = next;
+      return next;
+    }
+    async function approve(rev, reviewer, note = '') {
+      const r = await verified();
+      const next = await store.approve(r.id, rev, reviewer, note);
+      record = next;
       return next;
     }
     return {
@@ -3872,6 +4057,8 @@ button[data-act='preview']:focus-visible {
       flush,
       verified,
       receipt,
+      updateMeta,
+      approve,
       get doc() {
         return doc;
       },
@@ -3948,11 +4135,1034 @@ button[data-act='preview']:focus-visible {
 })(globalThis);
 
 ;
-/* Matn’s editable projection. Only plain text, bold marks and opaque field nodes
-   are serialized back into a section. A rendered value is never parsed as markup. */
+/* Matn — pure tree document model and atomic-node transactions. No DOM, network or persistence. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnTree = api;
+})(globalThis, function () {
+  'use strict';
+  const TOKEN_SPLIT = /(\{\{[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}|\*\*)/g;
+  const FIELD_REF = /^\{\{([A-Za-z][A-Za-z0-9_.-]{0,79})\}\}$/;
+  const ILLEGAL_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF\uD800-\uDFFF]/gu;
+
+  function sanitizeText(raw) {
+    return String(raw ?? '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\t/g, ' ')
+      .replace(ILLEGAL_XML, '');
+  }
+
+  function cleanHeading(raw) {
+    return sanitizeText(raw)
+      .replace(/\n+/g, ' ')
+      .replace(/ {2,}/g, ' ')
+      .normalize('NFC');
+  }
+
+  function cloneNode(n) {
+    return n.type === 'field'
+      ? { type: 'field', key: n.key, bold: !!n.bold }
+      : { type: 'text', text: n.text, bold: !!n.bold };
+  }
+
+  function normalizeInlines(nodes) {
+    const out = [];
+    for (const node of nodes || []) {
+      if (!node) continue;
+      if (node.type === 'field') {
+        if (typeof node.key === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(node.key)) {
+          out.push({ type: 'field', key: node.key, bold: !!node.bold });
+        }
+        continue;
+      }
+      if (node.type === 'text') {
+        const text = String(node.text ?? '');
+        if (!text) continue;
+        const bold = !!node.bold;
+        const prev = out[out.length - 1];
+        if (prev && prev.type === 'text' && prev.bold === bold) prev.text += text;
+        else out.push({ type: 'text', text, bold });
+      }
+    }
+    return out;
+  }
+
+  function normalize(tree) {
+    const paras = Array.isArray(tree?.children) && tree.children.length ? tree.children : [{ type: 'paragraph', children: [] }];
+    return {
+      type: 'section',
+      children: paras.map((p) => ({
+        type: 'paragraph',
+        children: normalizeInlines(p.children),
+      })),
+    };
+  }
+
+  function parse(text) {
+    const clean = String(text ?? '').replace(/\r\n?/g, '\n');
+    const paragraphs = [[]];
+    let bold = false;
+    for (const part of clean.split(TOKEN_SPLIT)) {
+      if (!part) continue;
+      if (part === '**') {
+        bold = !bold;
+        continue;
+      }
+      const m = part.match(FIELD_REF);
+      if (m) {
+        paragraphs[paragraphs.length - 1].push({ type: 'field', key: m[1], bold });
+        continue;
+      }
+      const lines = part.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) paragraphs.push([]);
+        if (lines[i]) paragraphs[paragraphs.length - 1].push({ type: 'text', text: lines[i], bold });
+      }
+    }
+    return {
+      type: 'section',
+      children: paragraphs.map((nodes) => ({ type: 'paragraph', children: normalizeInlines(nodes) })),
+    };
+  }
+
+  function serialize(tree) {
+    const normTree = normalize(tree);
+    return normTree.children
+      .map((p) => {
+        const groups = [];
+        for (const n of p.children) {
+          const piece = n.type === 'field' ? '{{' + n.key + '}}' : n.text;
+          const prev = groups[groups.length - 1];
+          if (prev && prev.bold === n.bold) prev.text += piece;
+          else groups.push({ bold: n.bold, text: piece });
+        }
+        return groups.map((g) => (g.bold ? '**' + g.text + '**' : g.text)).join('');
+      })
+      .join('\n');
+  }
+
+  function inlineLength(n) {
+    return n.type === 'field' ? 1 : n.text.length;
+  }
+
+  function paragraphLength(p) {
+    let total = 0;
+    for (const n of p.children) total += inlineLength(n);
+    return total;
+  }
+
+  function paragraphSpans(tree) {
+    const spans = [];
+    let pos = 0;
+    for (let i = 0; i < tree.children.length; i++) {
+      const p = tree.children[i];
+      const len = paragraphLength(p);
+      spans.push({ index: i, start: pos, end: pos + len, len, node: p });
+      pos += len + 1;
+    }
+    return { spans, total: Math.max(0, pos - 1) };
+  }
+
+  function length(tree) {
+    return paragraphSpans(tree).total;
+  }
+
+  function clampOffset(tree, offset) {
+    const total = length(tree);
+    const n = Number(offset);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(total, Math.trunc(n)));
+  }
+
+  function locate(spans, offset) {
+    for (const s of spans) {
+      if (offset <= s.end) return { pIndex: s.index, local: offset - s.start, span: s };
+    }
+    const last = spans[spans.length - 1];
+    return { pIndex: last.index, local: last.len, span: last };
+  }
+
+  function splitInlinesAt(nodes, offset) {
+    const left = [];
+    const right = [];
+    let pos = 0;
+    for (const n of nodes) {
+      const len = inlineLength(n);
+      const end = pos + len;
+      if (end <= offset) {
+        left.push(cloneNode(n));
+      } else if (pos >= offset) {
+        right.push(cloneNode(n));
+      } else if (n.type === 'text') {
+        const cut = offset - pos;
+        if (cut > 0) left.push({ type: 'text', text: n.text.slice(0, cut), bold: n.bold });
+        if (cut < len) right.push({ type: 'text', text: n.text.slice(cut), bold: n.bold });
+      } else {
+        // Atomic field node cannot be split internally; snap before or after.
+        if (offset - pos <= 0) right.push(cloneNode(n));
+        else left.push(cloneNode(n));
+      }
+      pos = end;
+    }
+    return { left: normalizeInlines(left), right: normalizeInlines(right) };
+  }
+
+  function sliceInlines(nodes, from, to) {
+    if (from >= to) return [];
+    const out = [];
+    let pos = 0;
+    for (const n of nodes) {
+      const len = inlineLength(n);
+      const end = pos + len;
+      if (end > from && pos < to) {
+        if (n.type === 'field') {
+          if (pos >= from && end <= to) out.push(cloneNode(n));
+        } else {
+          const a = Math.max(0, from - pos);
+          const b = Math.min(len, to - pos);
+          if (a < b) out.push({ type: 'text', text: n.text.slice(a, b), bold: n.bold });
+        }
+      }
+      pos = end;
+    }
+    return normalizeInlines(out);
+  }
+
+  function inlineStyleAt(tree, offset) {
+    const { spans } = paragraphSpans(tree);
+    const { span, local } = locate(spans, clampOffset(tree, offset));
+    const { left, right } = splitInlinesAt(span.node.children, local);
+    const prev = left[left.length - 1];
+    if (prev) return { bold: !!prev.bold };
+    const next = right[0];
+    return { bold: !!(next && next.bold && local > 0) };
+  }
+
+  function slice(tree, from, to) {
+    const normTree = normalize(tree);
+    const a = clampOffset(normTree, Math.min(from, to));
+    const b = clampOffset(normTree, Math.max(from, to));
+    if (a >= b) return { type: 'fragment', paragraphs: [[]] };
+    const { spans } = paragraphSpans(normTree);
+    const paragraphs = [];
+    for (const s of spans) {
+      if (s.end >= a && s.start <= b) {
+        const localA = Math.max(0, a - s.start);
+        const localB = Math.min(s.len, b - s.start);
+        paragraphs.push(sliceInlines(s.node.children, localA, localB));
+      }
+    }
+    return { type: 'fragment', paragraphs: paragraphs.length ? paragraphs : [[]] };
+  }
+
+  function fragmentLength(fragment) {
+    const paras = fragment?.paragraphs || [[]];
+    let total = 0;
+    for (const p of paras) {
+      for (const n of p) total += inlineLength(n);
+    }
+    return total + Math.max(0, paras.length - 1);
+  }
+
+  function slicePlain(fragment, formatField) {
+    const paras = fragment?.paragraphs || [[]];
+    return paras
+      .map((p) =>
+        p
+          .map((n) => (n.type === 'field' ? String(formatField ? formatField(n.key) : '[' + n.key + ']') : n.text))
+          .join(''),
+      )
+      .join('\n');
+  }
+
+  function deleteRange(tree, from, to, direction = 'backward') {
+    const normTree = normalize(tree);
+    const total = length(normTree);
+    let a = clampOffset(normTree, Math.min(from, to));
+    let b = clampOffset(normTree, Math.max(from, to));
+    if (a === b) {
+      if (direction === 'backward') {
+        if (a <= 0) return { tree: normTree, from: 0, to: 0, changed: false };
+        a -= 1;
+      } else {
+        if (b >= total) return { tree: normTree, from: total, to: total, changed: false };
+        b += 1;
+      }
+    }
+    const { spans } = paragraphSpans(normTree);
+    const startLoc = locate(spans, a);
+    const endLoc = locate(spans, b);
+    const left = splitInlinesAt(startLoc.span.node.children, startLoc.local).left;
+    const right = splitInlinesAt(endLoc.span.node.children, endLoc.local).right;
+    const merged = { type: 'paragraph', children: normalizeInlines([...left, ...right]) };
+    const nextChildren = [
+      ...normTree.children.slice(0, startLoc.pIndex),
+      merged,
+      ...normTree.children.slice(endLoc.pIndex + 1),
+    ];
+    const nextTree = normalize({ type: 'section', children: nextChildren });
+    return {
+      tree: nextTree,
+      from: a,
+      to: a,
+      changed: serialize(nextTree) !== serialize(normTree),
+    };
+  }
+
+  function insertFragment(tree, from, to, fragment, allowedKeys = null) {
+    const normTree = normalize(tree);
+    let base = normTree;
+    let pos = clampOffset(normTree, Math.min(from, to));
+    const end = clampOffset(normTree, Math.max(from, to));
+    if (pos < end) {
+      const del = deleteRange(normTree, pos, end);
+      base = del.tree;
+      pos = del.from;
+    }
+    const rawParas = Array.isArray(fragment?.paragraphs) && fragment.paragraphs.length ? fragment.paragraphs : [[]];
+    const paras = rawParas.map((p) => {
+      const cleaned = [];
+      for (const n of p) {
+        if (!n) continue;
+        if (n.type === 'field') {
+          if (!allowedKeys || allowedKeys.has(n.key)) cleaned.push({ type: 'field', key: n.key, bold: !!n.bold });
+        } else if (n.type === 'text') {
+          const t = sanitizeText(n.text).replace(/\n/g, '');
+          if (t) cleaned.push({ type: 'text', text: t, bold: !!n.bold });
+        }
+      }
+      return normalizeInlines(cleaned);
+    });
+    const { spans } = paragraphSpans(base);
+    const loc = locate(spans, pos);
+    const { left, right } = splitInlinesAt(loc.span.node.children, loc.local);
+    let inserted;
+    if (paras.length === 1) {
+      inserted = [{ type: 'paragraph', children: normalizeInlines([...left, ...paras[0], ...right]) }];
+    } else {
+      inserted = [
+        { type: 'paragraph', children: normalizeInlines([...left, ...paras[0]]) },
+        ...paras.slice(1, -1).map((p) => ({ type: 'paragraph', children: p })),
+        { type: 'paragraph', children: normalizeInlines([...paras[paras.length - 1], ...right]) },
+      ];
+    }
+    const nextChildren = [
+      ...base.children.slice(0, loc.pIndex),
+      ...inserted,
+      ...base.children.slice(loc.pIndex + 1),
+    ];
+    const nextTree = normalize({ type: 'section', children: nextChildren });
+    const nextPos = pos + fragmentLength({ paragraphs: paras });
+    return {
+      tree: nextTree,
+      from: nextPos,
+      to: nextPos,
+      changed: serialize(nextTree) !== serialize(normTree),
+    };
+  }
+
+  function insertText(tree, from, to, rawText) {
+    const normTree = normalize(tree);
+    const pos = clampOffset(normTree, Math.min(from, to));
+    const inherit = inlineStyleAt(normTree, pos).bold;
+    const cleaned = sanitizeText(rawText);
+    const lines = cleaned.split('\n');
+    const paragraphs = lines.map((line, i) =>
+      line ? [{ type: 'text', text: line, bold: i === 0 ? inherit : false }] : [],
+    );
+    return insertFragment(normTree, from, to, { type: 'fragment', paragraphs });
+  }
+
+  function insertField(tree, from, to, key) {
+    const normTree = normalize(tree);
+    const pos = clampOffset(normTree, Math.min(from, to));
+    const inherit = inlineStyleAt(normTree, pos).bold;
+    const allowed = new Set([key]);
+    return insertFragment(
+      normTree,
+      from,
+      to,
+      { type: 'fragment', paragraphs: [[{ type: 'field', key, bold: inherit }]] },
+      allowed,
+    );
+  }
+
+  function toggleBold(tree, from, to) {
+    const normTree = normalize(tree);
+    const a = clampOffset(normTree, Math.min(from, to));
+    const b = clampOffset(normTree, Math.max(from, to));
+    if (a >= b) return { tree: normTree, from: a, to: b, changed: false };
+    const { spans } = paragraphSpans(normTree);
+    let hasContent = false;
+    let allBold = true;
+    for (const s of spans) {
+      if (s.end <= a || s.start >= b) continue;
+      const localA = Math.max(0, a - s.start);
+      const localB = Math.min(s.len, b - s.start);
+      if (localA >= localB) continue;
+      for (const n of sliceInlines(s.node.children, localA, localB)) {
+        hasContent = true;
+        if (!n.bold) allBold = false;
+      }
+    }
+    if (!hasContent) return { tree: normTree, from: a, to: b, changed: false };
+    const targetBold = !allBold;
+    const nextChildren = spans.map((s) => {
+      if (s.end <= a || s.start >= b) return s.node;
+      const localA = Math.max(0, a - s.start);
+      const localB = Math.min(s.len, b - s.start);
+      if (localA >= localB) return s.node;
+      const head = splitInlinesAt(s.node.children, localA).left;
+      const mid = sliceInlines(s.node.children, localA, localB).map((n) => ({ ...n, bold: targetBold }));
+      const tail = splitInlinesAt(s.node.children, localB).right;
+      return { type: 'paragraph', children: normalizeInlines([...head, ...mid, ...tail]) };
+    });
+    const nextTree = normalize({ type: 'section', children: nextChildren });
+    return {
+      tree: nextTree,
+      from: a,
+      to: b,
+      changed: serialize(nextTree) !== serialize(normTree),
+    };
+  }
+
+  return {
+    parse,
+    serialize,
+    normalize,
+    length,
+    clampOffset,
+    sanitizeText,
+    cleanHeading,
+    inlineStyleAt,
+    slice,
+    slicePlain,
+    deleteRange,
+    insertFragment,
+    insertText,
+    insertField,
+    toggleBold,
+  };
+});
+
+;
+/* Matn — Arabic legal grammar helpers, conditional clauses, and live cross-references.
+   Deterministic rules only; no network, DOM, or probabilistic guessing. */
+(function (root, factory) {
+  const deps =
+    typeof module === 'object' && module.exports ? require('./core.js') : root.MatnCore;
+  const api = factory(deps);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnGrammar = api;
+})(globalThis, function (C) {
+  'use strict';
+
+  const ROLE_FORMS = {
+    seller: {
+      m: { sg: 'بائع', duNom: 'بائعان', duAcc: 'بائعين', plNom: 'بائعون', plAcc: 'بائعين' },
+      f: { sg: 'بائعة', duNom: 'بائعتان', duAcc: 'بائعتين', plNom: 'بائعات', plAcc: 'بائعات' },
+    },
+    buyer: {
+      m: { sg: 'مشترٍ', defSg: 'مشتري', duNom: 'مشتريان', duAcc: 'مشتريين', plNom: 'مشترون', plAcc: 'مشترين' },
+      f: { sg: 'مشترية', duNom: 'مشتريتان', duAcc: 'مشتريتين', plNom: 'مشتريات', plAcc: 'مشتريات' },
+    },
+    owner: {
+      m: { sg: 'مؤجر', duNom: 'مؤجران', duAcc: 'مؤجرين', plNom: 'مؤجرون', plAcc: 'مؤجرين' },
+      f: { sg: 'مؤجرة', duNom: 'مؤجرتان', duAcc: 'مؤجرتين', plNom: 'مؤجرات', plAcc: 'مؤجرات' },
+    },
+    tenant: {
+      m: { sg: 'مستأجر', duNom: 'مستأجران', duAcc: 'مستأجرين', plNom: 'مستأجرون', plAcc: 'مستأجرين' },
+      f: { sg: 'مستأجرة', duNom: 'مستأجرتان', duAcc: 'مستأجرتين', plNom: 'مستأجرات', plAcc: 'مستأجرات' },
+    },
+    debtor: {
+      m: { sg: 'مدين', duNom: 'مدينان', duAcc: 'مدينين', plNom: 'مدينون', plAcc: 'مدينين' },
+      f: { sg: 'مدينة', duNom: 'مدينتان', duAcc: 'مدينتين', plNom: 'مدينات', plAcc: 'مدينات' },
+    },
+    lender: {
+      m: { sg: 'دائن', duNom: 'دائنان', duAcc: 'دائنين', plNom: 'دائنون', plAcc: 'دائنين' },
+      f: { sg: 'دائنة', duNom: 'دائنتان', duAcc: 'دائنتين', plNom: 'دائنات', plAcc: 'دائنات' },
+    },
+    guarantor: {
+      m: { sg: 'كفيل', duNom: 'كفيلان', duAcc: 'كفيلين', plNom: 'كفلاء', plAcc: 'كفلاء' },
+      f: { sg: 'كفيلة', duNom: 'كفيلتان', duAcc: 'كفيلتين', plNom: 'كفيلات', plAcc: 'كفيلات' },
+    },
+    party: {
+      m: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
+      f: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
+    },
+    agent: {
+      m: { sg: 'وكيل', duNom: 'وكيلان', duAcc: 'وكيلين', plNom: 'وكلاء', plAcc: 'وكلاء' },
+      f: { sg: 'وكيلة', duNom: 'وكيلتان', duAcc: 'وكيلتين', plNom: 'وكيلات', plAcc: 'وكيلات' },
+    },
+    present: {
+      m: { sg: 'حاضر', duNom: 'حاضران', duAcc: 'حاضرين', plNom: 'حاضرون', plAcc: 'حاضرين' },
+      f: { sg: 'حاضرة', duNom: 'حاضرتان', duAcc: 'حاضرتين', plNom: 'حاضرات', plAcc: 'حاضرات' },
+    },
+  };
+
+  function inflect(roleKey, opts = {}) {
+    const entry = ROLE_FORMS[roleKey];
+    if (!entry) return '';
+    const gender = opts.gender === 'f' ? 'f' : 'm';
+    const count = opts.count || 'singular';
+    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
+    const def = !!opts.definite;
+    const g = entry[gender];
+    let form;
+    if (count === 'dual') form = gramCase === 'acc' ? g.duAcc : g.duNom;
+    else if (count === 'plural') form = gramCase === 'acc' ? g.plAcc : g.plNom;
+    else form = def && g.defSg ? g.defSg : g.sg;
+    return def ? 'ال' + form : form;
+  }
+
+  function countPhrase(rawCount, forms = {}) {
+    const n = Number(rawCount);
+    if (!Number.isInteger(n) || n < 0) return String(rawCount ?? '');
+    const sg = forms.sg || 'بند';
+    const du = forms.du || sg + 'ان';
+    const pl = forms.pl || sg + 'ات';
+    const acc = forms.acc || sg + 'ًا';
+    const oneAdj = forms.gender === 'f' ? 'واحدة' : 'واحد';
+    if (n === 1) return `${sg} ${oneAdj}`;
+    if (n === 2) return du;
+    const mod100 = n % 100;
+    if (mod100 >= 3 && mod100 <= 10) return `${n} ${pl}`;
+    if (mod100 >= 11 && mod100 <= 99) return `${n} ${acc}`;
+    return `${n} ${sg}`;
+  }
+
+  function compareNumeric(a, b) {
+    const clean = (x) => C.norm(x).replace(/[٠-٩]/g, (n) => n.charCodeAt(0) - 1632).replace(/[۰-۹]/g, (n) => n.charCodeAt(0) - 1776).replace(/[٫,]/g, '.');
+    const na = Number(clean(a));
+    const nb = Number(clean(b));
+    if (!Number.isFinite(na) || !Number.isFinite(nb)) return null;
+    return na - nb;
+  }
+
+  function evalCondition(cond, doc) {
+    if (!cond || !cond.fieldId) return true;
+    const f = (doc?.fields || []).find((x) => x.id === cond.fieldId);
+    if (!f) return false;
+    const check = C.valueCheck(f);
+    const val = check.empty ? '' : check.value;
+    const target = C.norm(cond.value ?? '');
+    switch (cond.op || 'filled') {
+      case 'filled':
+        return !check.empty && !check.error;
+      case 'empty':
+        return check.empty;
+      case 'eq':
+        return val === target;
+      case 'neq':
+        return val !== target;
+      case 'gt': {
+        const d = compareNumeric(val, target);
+        return d !== null && d > 0;
+      }
+      case 'lt': {
+        const d = compareNumeric(val, target);
+        return d !== null && d < 0;
+      }
+      default:
+        return true;
+    }
+  }
+
+  const CLAUSE_REF = /\{\{ref\.([A-Za-z][A-Za-z0-9_.-]{0,79})\}\}/g;
+
+  function applyRules(doc, rulesBySection = {}) {
+    const hiddenIds = new Set();
+    const visibleSections = [];
+    for (const s of doc.sections || []) {
+      const cond = rulesBySection[s.id];
+      if (evalCondition(cond, doc)) visibleSections.push(C.clone(s));
+      else hiddenIds.add(s.id);
+    }
+    const visibleIndex = new Map(visibleSections.map((s, idx) => [s.id, idx]));
+    const allIds = new Set((doc.sections || []).map((s) => s.id));
+    const errors = [];
+    const resolvedSections = visibleSections.map((s, idx) => {
+      const text = s.text.replace(CLAUSE_REF, (_, targetId) => {
+        if (!allIds.has(targetId)) {
+          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» إلى بند غير موجود` });
+          return `[إحالة مفقودة: ${targetId}]`;
+        }
+        if (hiddenIds.has(targetId)) {
+          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» تشير إلى بند مخفي بالشرط` });
+          return `[بند مخفي: ${targetId}]`;
+        }
+        return C.prefix(visibleIndex.get(targetId));
+      });
+      return { ...s, text };
+    });
+    return {
+      doc: { ...C.clone(doc), sections: resolvedSections },
+      visibleSections: resolvedSections,
+      hiddenIds: [...hiddenIds],
+      errors,
+    };
+  }
+
+  return {
+    ROLE_FORMS,
+    inflect,
+    countPhrase,
+    evalCondition,
+    applyRules,
+  };
+});
+
+;
+/* Matn — local party & representation registry with immutable per-draft snapshots.
+   Two people with identical names keep separate IDs and never auto-merge. */
+(function (root, factory) {
+  const deps =
+    typeof module === 'object' && module.exports ? require('./core.js') : root.MatnCore;
+  const api = factory(deps);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnParties = api;
+})(globalThis, function (C) {
+  'use strict';
+
+  function cleanOneLine(v, max = 140) {
+    return C.label(String(v ?? '').replace(/[\u0000-\u001f\uFFFE\uFFFF\uD800-\uDFFF]/gu, '')).slice(0, max);
+  }
+
+  function normalizeMembers(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((m) => ({
+        name: cleanOneLine(m?.name, 90),
+        identifier: cleanOneLine(m?.identifier, 60),
+        share: cleanOneLine(m?.share, 40),
+      }))
+      .filter((m) => m.name);
+  }
+
+  function normalizeRep(raw) {
+    if (!raw || !cleanOneLine(raw.name, 90)) return null;
+    return {
+      name: cleanOneLine(raw.name, 90),
+      role: cleanOneLine(raw.role, 60) || 'ممثّل',
+      basis: cleanOneLine(raw.basis, 120),
+    };
+  }
+
+  function createParty(input = {}) {
+    const kind = ['individual', 'group', 'entity'].includes(input.kind) ? input.kind : 'individual';
+    const name = cleanOneLine(input.name, 120);
+    if (!name) throw new Error('أدخل اسم الطرف أو الجهة.');
+    const members = kind === 'group' ? normalizeMembers(input.members) : [];
+    if (kind === 'group' && members.length < 2) {
+      throw new Error('حالة التعدّد تتطلّب تسمية شريكين على الأقل.');
+    }
+    return {
+      id: cleanOneLine(input.id, 60) || 'p-' + C.id(),
+      version: Math.max(1, Number(input.version) || 1),
+      kind,
+      name,
+      identifier: cleanOneLine(input.identifier, 60),
+      capacity: cleanOneLine(input.capacity, 60),
+      address: cleanOneLine(input.address, 140),
+      members,
+      representative: normalizeRep(input.representative),
+      updatedAt: Number(input.updatedAt) || Date.now(),
+    };
+  }
+
+  function updateParty(existing, patch = {}) {
+    if (!existing || !existing.id) throw new Error('سجل الطرف غير موجود');
+    return createParty({
+      ...C.clone(existing),
+      ...patch,
+      id: existing.id,
+      version: (Number(existing.version) || 1) + 1,
+      updatedAt: Date.now(),
+    });
+  }
+
+  function formatSummary(party) {
+    if (!party) return '';
+    let base = party.name;
+    if (party.kind === 'group' && Array.isArray(party.members) && party.members.length) {
+      const list = party.members
+        .map((m) => m.name + (m.identifier ? ` (${m.identifier})` : '') + (m.share ? ` [${m.share}]` : ''))
+        .join('، ');
+      base = `${party.name}: ${list}`;
+    } else if (party.identifier) {
+      base += ` (${party.identifier})`;
+    }
+    if (party.representative && party.representative.name) {
+      const rep = party.representative;
+      const basis = rep.basis ? ` بموجب ${rep.basis}` : '';
+      base += ` — يمثّله ${rep.name} (${rep.role}${basis})`;
+    }
+    return base.slice(0, 400);
+  }
+
+  function bindRole(party, fieldId, roleLabel = '') {
+    if (!party || !party.id) throw new Error('اختر طرفًا صالحًا للربط.');
+    if (!fieldId) throw new Error('اختر حقلًا في المسودة.');
+    return {
+      fieldId,
+      partyId: party.id,
+      partyVersion: party.version,
+      kind: party.kind,
+      roleLabel: cleanOneLine(roleLabel, 70) || party.capacity || 'طرف',
+      displayValue: formatSummary(party),
+      snapshot: C.clone(party),
+      boundAt: Date.now(),
+    };
+  }
+
+  function isStaleRole(roleBinding, currentRegistryParty) {
+    if (!roleBinding || !currentRegistryParty) return false;
+    return Number(currentRegistryParty.version) !== Number(roleBinding.partyVersion);
+  }
+
+  function findByName(parties, name) {
+    const needle = C.label(name);
+    if (!needle) return [];
+    return (parties || []).filter((p) => C.label(p.name) === needle);
+  }
+
+  return {
+    createParty,
+    updateParty,
+    formatSummary,
+    bindRole,
+    isStaleRole,
+    findByName,
+  };
+});
+
+;
+/* Matn — local DOCX reader with unsupported-element warnings and field-preserving diff.
+   Zero external dependencies: pure ZIP parser + Web/Node raw deflate decompression. */
+(function (root, factory) {
+  const deps =
+    typeof module === 'object' && module.exports
+      ? { C: require('./core.js'), Tree: require('./tree.js') }
+      : { C: root.MatnCore, Tree: root.MatnTree };
+  const api = factory(deps.C, deps.Tree);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnDocxImport = api;
+})(globalThis, function (C, Tree) {
+  'use strict';
+
+  const dec = new TextDecoder('utf-8');
+
+  function u16(b, i) {
+    return b[i] | (b[i + 1] << 8);
+  }
+  function u32(b, i) {
+    return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+  }
+
+  async function inflateRaw(data) {
+    if (typeof DecompressionStream === 'function') {
+      const ds = new DecompressionStream('deflate-raw');
+      const w = ds.writable.getWriter();
+      w.write(data);
+      w.close();
+      const buf = await new Response(ds.readable).arrayBuffer();
+      return new Uint8Array(buf);
+    }
+    if (typeof require === 'function') {
+      return new Uint8Array(require('node:zlib').inflateRawSync(data));
+    }
+    throw new Error('المتصفح لا يدعم فك ضغط DEFLATE محليًا');
+  }
+
+  async function readZip(raw) {
+    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    let eocd = -1;
+    for (let i = Math.max(0, bytes.length - 65557); i <= bytes.length - 22; i++) {
+      if (u32(bytes, i) === 0x06054b50) eocd = i;
+    }
+    if (eocd < 0) throw new Error('الملف ليس حزمة Word (ZIP) صالحة');
+    const totalEntries = u16(bytes, eocd + 10);
+    let ptr = u32(bytes, eocd + 16);
+    const out = new Map();
+    for (let n = 0; n < totalEntries; n++) {
+      if (u32(bytes, ptr) !== 0x02014b50) throw new Error('فهرس ZIP معطوب');
+      const method = u16(bytes, ptr + 10);
+      const compSize = u32(bytes, ptr + 20);
+      const nameLen = u16(bytes, ptr + 28);
+      const extraLen = u16(bytes, ptr + 30);
+      const commentLen = u16(bytes, ptr + 32);
+      const localOff = u32(bytes, ptr + 42);
+      const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+      ptr += 46 + nameLen + extraLen + commentLen;
+      if (u32(bytes, localOff) !== 0x04034b50) throw new Error('ترويسة ZIP محلية معطوبة');
+      const lhNameLen = u16(bytes, localOff + 26);
+      const lhExtraLen = u16(bytes, localOff + 28);
+      const start = localOff + 30 + lhNameLen + lhExtraLen;
+      const slice = bytes.subarray(start, start + compSize);
+      if (method === 0) out.set(name, slice);
+      else if (method === 8) out.set(name, await inflateRaw(slice));
+      else throw new Error('طريقة ضغط غير مدعومة في DOCX: ' + method);
+    }
+    return out;
+  }
+
+  function decodeXml(s) {
+    return String(s ?? '')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+      .replace(/&amp;/g, '&');
+  }
+
+  function extractParagraphInfo(pXml) {
+    const pPrMatch = pXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
+    const pPr = pPrMatch ? pPrMatch[1] : '';
+    const isHeading =
+      /<w:outlineLvl\b[^>]*w:val="0"/.test(pPr) ||
+      /<w:pStyle\b[^>]*w:val="(?:Heading[1-6]|Title|النوع|عنوان)/i.test(pPr);
+    const jcMatch = pPr.match(/<w:jc\b[^>]*w:val="([^"]+)"/);
+    const alignMap = { right: 'right', center: 'center', left: 'left', both: 'justify' };
+    const align = (jcMatch && alignMap[jcMatch[1]]) || 'right';
+
+    const runs = [];
+    const tokenRegex = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>|<w:br\b[^>]*\/>/g;
+    let m;
+    while ((m = tokenRegex.exec(pXml))) {
+      if (m[0].startsWith('<w:br')) {
+        runs.push({ text: '\n', bold: false });
+        continue;
+      }
+      const rBody = m[1];
+      const rPrMatch = rBody.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+      const rPr = rPrMatch ? rPrMatch[1] : '';
+      const bold = /<w:b\b(?![^>]*w:val="(?:0|false)")/.test(rPr);
+      let text = '';
+      const tRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g;
+      let tm;
+      while ((tm = tRegex.exec(rBody))) {
+        if (tm[0].startsWith('<w:tab')) text += ' ';
+        else if (tm[0].startsWith('<w:br')) text += '\n';
+        else text += decodeXml(tm[1]);
+      }
+      if (text) runs.push({ text: Tree.sanitizeText(text), bold });
+    }
+    const merged = [];
+    for (const r of runs) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.bold === r.bold) prev.text += r.text;
+      else merged.push({ ...r });
+    }
+    const plain = merged.map((r) => r.text).join('').trim();
+    const marked = merged.map((r) => (r.bold && r.text !== '\n' ? '**' + r.text + '**' : r.text)).join('').trim();
+    return { isHeading, align, plain, marked };
+  }
+
+  function detectUnsupported(files, docXml) {
+    const checks = [
+      { code: 'table', re: /<w:tbl\b/g, xml: docXml, msg: 'يحتوي الملف على جداول غير مدعومة في مَتْن وسيُستخرج نصّها فقط.' },
+      { code: 'footnote', re: /<w:footnoteReference\b/g, xml: docXml, msg: 'يحتوي الملف على حواشٍ سفلية غير مدعومة في المحرر.' },
+      { code: 'endnote', re: /<w:endnoteReference\b/g, xml: docXml, msg: 'يحتوي الملف على تعليقات ختامية غير مدعومة في المحرر.' },
+      { code: 'drawing', re: /<w:drawing\b|<w:pict\b/g, xml: docXml, msg: 'يحتوي الملف على صور أو أشكال رسومية لن تُستورد.' },
+      { code: 'comment', re: /<w:commentRangeStart\b/g, xml: docXml, msg: 'يحتوي الملف على تعليقات مراجعة سيتم تجاهلها.' },
+      { code: 'tracked_change', re: /<w:ins\b|<w:del\b/g, xml: docXml, msg: 'يحتوي الملف على تتبع تغييرات (Track Changes) يجب حسمه داخل Word.' },
+      { code: 'hyperlink', re: /<w:hyperlink\b/g, xml: docXml, msg: 'يحتوي الملف على روابط تشعبية سيُحتفظ بنصها فقط.' },
+      { code: 'word_field', re: /<w:fldSimple\b|<w:instrText\b/g, xml: docXml, msg: 'يحتوي الملف على حقول Word ديناميكية (مثل ترقيم تلقائي) غير مدعومة.' },
+    ];
+    const warnings = [];
+    for (const c of checks) {
+      const hits = (c.xml.match(c.re) || []).length;
+      if (hits > 0) warnings.push({ code: c.code, count: hits, message: `${c.msg} (${hits})` });
+    }
+    const extraParts = [...files.keys()].filter(
+      (k) => /^word\/(?:header\d*|footnotes|endnotes|comments)\.xml$/.test(k),
+    );
+    if (extraParts.length) {
+      warnings.push({
+        code: 'extra_parts',
+        count: extraParts.length,
+        message: `أجزاء إضافية في الملف (${extraParts.join('، ')}) خارج نطاق الاستيراد.`,
+      });
+    }
+    return warnings;
+  }
+
+  async function parseDocx(bytes) {
+    const files = await readZip(bytes);
+    const docEntry = files.get('word/document.xml');
+    if (!docEntry) throw new Error('لا يحتوي الملف على word/document.xml');
+    const docXml = dec.decode(docEntry);
+    const warnings = detectUnsupported(files, docXml);
+
+    const bodyMatch = docXml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
+    const bodyXml = bodyMatch ? bodyMatch[1] : docXml;
+    const paras = [];
+    const pRegex = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
+    let pm;
+    while ((pm = pRegex.exec(bodyXml))) {
+      const info = extractParagraphInfo(pm[0]);
+      if (info.plain) paras.push(info);
+    }
+
+    const sections = [];
+    let current = null;
+    for (let i = 0; i < paras.length; i++) {
+      const p = paras[i];
+      // Skip Matn export top banner / document title if it's clearly a Matn-generated header
+      if (i === 0 && /مراجعة\s+\d+/.test(p.plain) && p.plain.includes('•')) continue;
+      if (p.isHeading) {
+        const cleanTitle = Tree.cleanHeading(p.plain.replace(/^البند\s+[^\·•]+\s*[·•]\s*/, '')).slice(0, 150);
+        if (!cleanTitle) continue;
+        if (current && !current.bodyLines.length && sections.length === 0 && i <= 2) {
+          // Document title preceding clauses
+          current = { title: cleanTitle, bodyLines: [], align: 'right' };
+        } else {
+          if (current && current.bodyLines.length) sections.push(current);
+          current = { title: cleanTitle, bodyLines: [], align: p.align };
+        }
+        continue;
+      }
+      if (!current) current = { title: 'بند مستورد 1', bodyLines: [], align: p.align };
+      current.bodyLines.push(p.marked);
+      current.align = p.align;
+    }
+    if (current && (current.bodyLines.length || !sections.length)) sections.push(current);
+
+    return {
+      warnings,
+      sections: sections.map((s, idx) => ({
+        title: s.title || `بند مستورد ${idx + 1}`,
+        text: s.bodyLines.join('\n') || s.title,
+        align: s.align || 'right',
+      })),
+    };
+  }
+
+  function restoreFieldTokens(importedText, originalSection, fields) {
+    const origSlots = C.slots(originalSection?.text || '');
+    if (!origSlots.length) return { text: importedText, preserved: [], lost: [] };
+    const dict = new Map((fields || []).map((f) => [f.id, f]));
+    let text = importedText;
+    const preserved = [];
+    const lost = [];
+    const seenKeys = [...new Set(origSlots.map((s) => s.key))];
+    for (const key of seenKeys) {
+      const f = dict.get(key);
+      if (!f) continue;
+      const renderedVal = C.norm(f.value) ? C.format(f) : f.required ? '[' + f.label + ']' : '—';
+      const safeMatch = renderedVal.startsWith('[') || (renderedVal !== '—' && renderedVal.length >= 2);
+      if (safeMatch && text.includes(renderedVal)) {
+        text = text.split(renderedVal).join('{{' + key + '}}');
+        preserved.push(key);
+      } else {
+        lost.push(key);
+      }
+    }
+    return { text, preserved, lost };
+  }
+
+  function diffAgainstDoc(doc, parsed) {
+    const oldSecs = doc.sections || [];
+    const usedOld = new Set();
+    const diffs = [];
+    const imported = parsed.sections || [];
+
+    for (let i = 0; i < imported.length; i++) {
+      const inc = imported[i];
+      const normTitle = C.label(inc.title);
+      let match = oldSecs.find((o) => !usedOld.has(o.id) && C.label(o.title) === normTitle);
+      if (!match && oldSecs[i] && !usedOld.has(oldSecs[i].id)) match = oldSecs[i];
+
+      if (!match) {
+        diffs.push({
+          status: 'added',
+          sid: 's' + C.id(),
+          title: inc.title,
+          oldText: '',
+          newText: inc.text,
+          align: inc.align,
+          preservedFields: [],
+          lostFields: [],
+        });
+        continue;
+      }
+
+      usedOld.add(match.id);
+      const restored = restoreFieldTokens(inc.text, match, doc.fields);
+      const status =
+        C.label(match.title) === normTitle && restored.text === match.text ? 'unchanged' : 'modified';
+      diffs.push({
+        status,
+        sid: match.id,
+        oldTitle: match.title,
+        title: inc.title,
+        oldText: match.text,
+        newText: restored.text,
+        align: inc.align || match.align,
+        preservedFields: restored.preserved,
+        lostFields: restored.lost,
+      });
+    }
+
+    for (const o of oldSecs) {
+      if (!usedOld.has(o.id)) {
+        diffs.push({
+          status: 'removed',
+          sid: o.id,
+          oldTitle: o.title,
+          title: o.title,
+          oldText: o.text,
+          newText: '',
+          align: o.align,
+          preservedFields: [],
+          lostFields: [...new Set(C.slots(o.text).map((x) => x.key))],
+        });
+      }
+    }
+
+    return {
+      warnings: parsed.warnings || [],
+      diffs,
+      changedCount: diffs.filter((d) => d.status !== 'unchanged').length,
+      lostFieldCount: diffs.reduce((acc, d) => acc + d.lostFields.length, 0),
+    };
+  }
+
+  function applyImportDiff(doc, diffReport) {
+    const next = C.clone(doc);
+    const nextSections = [];
+    for (const d of diffReport.diffs) {
+      if (d.status === 'removed') continue;
+      nextSections.push({
+        id: d.sid,
+        title: d.title,
+        text: d.newText,
+        align: d.align || 'right',
+      });
+    }
+    if (!nextSections.length) throw new Error('لا يمكن استيراد مستند بلا بنود.');
+    next.sections = nextSections;
+    return C.cleanProject(next);
+  }
+
+  return {
+    readZip,
+    parseDocx,
+    diffAgainstDoc,
+    applyImportDiff,
+  };
+});
+
+;
+/* Matn’s editable projection backed by MatnTree. Plain text, bold marks and opaque
+   atomic field nodes are serialized through tree transactions (no execCommand). */
 (function (global) {
   'use strict';
   const C = global.MatnCore;
+  const Tree = global.MatnTree;
   const esc = (value) =>
     String(value ?? '').replace(
       /[&<>"']/g,
@@ -3964,12 +5174,20 @@ button[data-act='preview']:focus-visible {
     const v = f ? C.valueCheck(f) : { error: true };
     return 'chip' + (v.empty ? ' blank' : v.error ? ' invalid' : '');
   }
+  function tokenAria(label, value) {
+    return `حقل ${label}: ${value}، اضغط للتعديل`;
+  }
   function token(f, key, value) {
     const label = esc(f?.label || key);
-    return `<span class="${tokenClass(f)}" data-token="${esc(key)}" contenteditable="false" role="button" tabindex="0" title="تعديل حقل: ${label}" aria-label="تعديل حقل ${label}">${esc(value)}</span>`;
+    const val = esc(value);
+    return `<span class="${tokenClass(f)}" data-token="${esc(key)}" contenteditable="false" role="button" tabindex="0" title="تعديل حقل: ${label}" aria-label="${esc(tokenAria(f?.label || key, value))}">${val}</span>`;
   }
   function runHtml(run, editable, dict) {
-    const s = editable && run.key ? token(dict.get(run.key), run.key, run.text) : esc(run.text);
+    let s;
+    if (editable && run.key) s = token(dict.get(run.key), run.key, run.text);
+    else if (editable && run.refTarget) {
+      s = `<span class="chip refchip" data-ref="${esc(run.refTarget)}" contenteditable="false" title="إحالة ديناميكية إلى بند">${esc(run.text)}</span>`;
+    } else s = esc(run.text);
     return run.bold ? `<strong>${s}</strong>` : s;
   }
   function paperHTML(view, { editing = false, rev = 0, fields = [], active = '' } = {}) {
@@ -3979,11 +5197,16 @@ button[data-act='preview']:focus-visible {
       : `<div class="paper-head finalmark">${esc(view.notice)}   •   ${esc(view.ref)}   •   مراجعة ${rev}</div>`;
     const sections = view.sections
       .map((s, i) => {
-        const props = editing ? 'contenteditable="true" spellcheck="false" role="textbox"' : '';
+        const headingProps = editing
+          ? 'contenteditable="true" spellcheck="false" role="textbox" aria-multiline="false"'
+          : '';
+        const bodyProps = editing
+          ? 'contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true"'
+          : '';
         const heading = editing
-          ? `<span class="prefix">${C.prefix(i)}</span><span class="punct">·</span><span class="hText" ${props} data-ph="عنوان البند" aria-label="عنوان البند ${i + 1}">${esc(s.title)}</span>`
+          ? `<span class="prefix">${C.prefix(i)}</span><span class="punct">·</span><span class="hText" ${headingProps} data-ph="عنوان البند" aria-label="عنوان البند ${i + 1}">${esc(s.title)}</span>`
           : esc(s.head);
-        return `<section class="clause${active === s.id ? ' active' : ''}" data-sid="${esc(s.id)}"><h2 class="heading">${heading}</h2><div class="bodyText" ${props} data-ph="اكتب نص البند هنا…" aria-label="نص البند ${i + 1}" style="text-align:${s.align}">${s.runs.map((v) => runHtml(v, editing, dict)).join('')}</div></section>`;
+        return `<section class="clause${active === s.id ? ' active' : ''}" data-sid="${esc(s.id)}"><h2 class="heading">${heading}</h2><div class="bodyText" ${bodyProps} data-ph="اكتب نص البند هنا…" aria-label="نص البند ${i + 1}" style="text-align:${s.align}">${s.runs.map((v) => runHtml(v, editing, dict)).join('')}</div></section>`;
       })
       .join('');
     return `${top}<h1 class="paperTitle" ${editing ? 'data-act="meta" title="تعديل العنوان"' : ''}>${esc(view.title) || 'بلا عنوان'}</h1>${ornament}${sections}<div class="tail">${esc(view.notice)}</div>`;
@@ -4008,6 +5231,10 @@ button[data-act='preview']:focus-visible {
         push('{{' + n.dataset.token + '}}', bold);
         return;
       }
+      if (n.hasAttribute('data-ref')) {
+        push('{{ref.' + n.dataset.ref + '}}', bold);
+        return;
+      }
       if (n.nodeName === 'BR') {
         if (!n.hasAttribute('data-tail') && (n !== root.lastChild || n.previousSibling)) push('\n', bold);
         return;
@@ -4024,11 +5251,161 @@ button[data-act='preview']:focus-visible {
     walk(root);
     return chunks.map((r) => (r.bold ? '**' + r.text + '**' : r.text)).join('');
   }
-  function create({ root, active, change, pick, alert, select }) {
+  function domPointToOffset(bodyEl, container, offset) {
+    let pos = 0;
+    let found = null;
+    function nodeLen(n) {
+      if (n.nodeType === Node.TEXT_NODE) return n.nodeValue.length;
+      if (n.nodeType !== Node.ELEMENT_NODE) return 0;
+      if (n.hasAttribute('data-token') || n.hasAttribute('data-ref')) return 1;
+      if (n.nodeName === 'BR') {
+        return !n.hasAttribute('data-tail') && (n !== bodyEl.lastChild || n.previousSibling) ? 1 : 0;
+      }
+      let total = (n.nodeName === 'DIV' || n.nodeName === 'P') && n !== bodyEl && n.previousSibling ? 1 : 0;
+      for (const c of n.childNodes) total += nodeLen(c);
+      return total;
+    }
+    function walk(n) {
+      if (found !== null) return;
+      if (n.nodeType === Node.ELEMENT_NODE && (n.hasAttribute('data-token') || n.hasAttribute('data-ref'))) {
+        if (n === container || n.contains(container)) {
+          found = pos + (offset > 0 ? 1 : 0);
+          return;
+        }
+        pos += 1;
+        return;
+      }
+      if (n === container) {
+        if (n.nodeType === Node.TEXT_NODE) {
+          found = pos + Math.min(offset, n.nodeValue.length);
+        } else {
+          let p = pos;
+          const limit = Math.min(offset, n.childNodes.length);
+          for (let i = 0; i < limit; i++) p += nodeLen(n.childNodes[i]);
+          found = p;
+        }
+        return;
+      }
+      if (n.nodeType === Node.TEXT_NODE) {
+        pos += n.nodeValue.length;
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      if (n.nodeName === 'BR') {
+        if (!n.hasAttribute('data-tail') && (n !== bodyEl.lastChild || n.previousSibling)) pos += 1;
+        return;
+      }
+      if ((n.nodeName === 'DIV' || n.nodeName === 'P') && n !== bodyEl && n.previousSibling) pos += 1;
+      for (const c of n.childNodes) {
+        walk(c);
+        if (found !== null) return;
+      }
+    }
+    walk(bodyEl);
+    return found === null ? pos : found;
+  }
+  function offsetToDomPoint(bodyEl, target) {
+    let pos = 0;
+    let found = null;
+    const indexOf = (el) => Array.prototype.indexOf.call(el.parentNode.childNodes, el);
+    function walk(n) {
+      if (found) return;
+      if (n.nodeType === Node.ELEMENT_NODE && (n.hasAttribute('data-token') || n.hasAttribute('data-ref'))) {
+        if (target <= pos) {
+          found = { node: n.parentNode, offset: indexOf(n) };
+          return;
+        }
+        if (target === pos + 1) {
+          found = { node: n.parentNode, offset: indexOf(n) + 1 };
+          return;
+        }
+        pos += 1;
+        return;
+      }
+      if (n.nodeType === Node.TEXT_NODE) {
+        const len = n.nodeValue.length;
+        if (target <= pos + len) {
+          found = { node: n, offset: Math.max(0, target - pos) };
+          return;
+        }
+        pos += len;
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      if (n.nodeName === 'BR') {
+        if (!n.hasAttribute('data-tail') && (n !== bodyEl.lastChild || n.previousSibling)) {
+          if (target <= pos) {
+            found = { node: n.parentNode, offset: indexOf(n) };
+            return;
+          }
+          pos += 1;
+        }
+        return;
+      }
+      if ((n.nodeName === 'DIV' || n.nodeName === 'P') && n !== bodyEl && n.previousSibling) pos += 1;
+      for (const c of n.childNodes) {
+        walk(c);
+        if (found) return;
+      }
+    }
+    walk(bodyEl);
+    if (found) return found;
+    const tail = bodyEl.querySelector('br[data-tail]');
+    if (tail && tail.parentNode === bodyEl) return { node: bodyEl, offset: indexOf(tail) };
+    return { node: bodyEl, offset: bodyEl.childNodes.length };
+  }
+  function textPointToOffset(el, container, offset) {
+    let pos = 0;
+    let found = null;
+    function walk(n) {
+      if (found !== null) return;
+      if (n === container) {
+        if (n.nodeType === Node.TEXT_NODE) found = pos + Math.min(offset, n.nodeValue.length);
+        else {
+          let p = pos;
+          for (let i = 0; i < Math.min(offset, n.childNodes.length); i++)
+            p += n.childNodes[i].textContent.length;
+          found = p;
+        }
+        return;
+      }
+      if (n.nodeType === Node.TEXT_NODE) pos += n.nodeValue.length;
+      else for (const c of n.childNodes) walk(c);
+    }
+    walk(el);
+    return found === null ? pos : found;
+  }
+  function offsetToTextPoint(el, target) {
+    let pos = 0;
+    let found = null;
+    function walk(n) {
+      if (found) return;
+      if (n.nodeType === Node.TEXT_NODE) {
+        const len = n.nodeValue.length;
+        if (target <= pos + len) {
+          found = { node: n, offset: Math.max(0, target - pos) };
+          return;
+        }
+        pos += len;
+      } else for (const c of n.childNodes) walk(c);
+    }
+    walk(el);
+    return found || { node: el, offset: el.childNodes.length };
+  }
+  function create({ root, active, change, pick, alert, select, undo, fields }) {
     let last = null;
+    let cachedFields = [];
+    let cachedSections = [];
+    let composing = false;
+    const dictMap = () => {
+      const list = typeof fields === 'function' ? fields() : cachedFields;
+      return new Map((list || []).map((f) => [f.id, f]));
+    };
     const section = (sid) => [...root.querySelectorAll('.clause')].find((n) => n.dataset.sid === sid);
     function render(doc) {
       last = null;
+      cachedFields = doc.fields || [];
+      cachedSections = doc.sections || [];
       root.classList.add('editPaper');
       root.innerHTML = paperHTML(C.render(doc), { editing: true, fields: doc.fields, active: active() });
     }
@@ -4041,11 +5418,56 @@ button[data-act='preview']:focus-visible {
         el.className = tokenClass(f);
         el.classList.toggle('marked', isCurrent);
         el.textContent = text;
+        el.setAttribute('aria-label', tokenAria(f.label, text));
       }
     }
     function highlight(key) {
       for (const n of root.querySelectorAll('[data-token]'))
         n.classList.toggle('marked', key === n.dataset.token);
+    }
+    function bodyTreeRange(body, range) {
+      const a = domPointToOffset(body, range.startContainer, range.startOffset);
+      const b = range.collapsed ? a : domPointToOffset(body, range.endContainer, range.endOffset);
+      return { from: Math.min(a, b), to: Math.max(a, b) };
+    }
+    function setDomRange(body, from, to = from, isTitle = false) {
+      const s = document.getSelection();
+      if (!s) return;
+      const a = isTitle ? offsetToTextPoint(body, from) : offsetToDomPoint(body, from);
+      const b = to === from ? a : isTitle ? offsetToTextPoint(body, to) : offsetToDomPoint(body, to);
+      const r = document.createRange();
+      r.setStart(a.node, a.offset);
+      r.setEnd(b.node, b.offset);
+      s.removeAllRanges();
+      s.addRange(r);
+    }
+    function selection() {
+      const s = document.getSelection();
+      if (!s?.rangeCount) return null;
+      const r = s.getRangeAt(0);
+      const n = r.commonAncestorContainer;
+      const which = (n.nodeType === 1 ? n : n.parentElement)?.closest('.hText,.bodyText');
+      if (!which || !root.contains(which)) return null;
+      const sid = which.closest('.clause')?.dataset.sid;
+      if (!sid) return null;
+      if (which.classList.contains('hText')) {
+        const a = textPointToOffset(which, r.startContainer, r.startOffset);
+        const b = r.collapsed ? a : textPointToOffset(which, r.endContainer, r.endOffset);
+        return { sid, isTitle: true, from: Math.min(a, b), to: Math.max(a, b) };
+      }
+      const { from, to } = bodyTreeRange(which, r);
+      return { sid, isTitle: false, from, to };
+    }
+    function restoreSelection(sel) {
+      if (!sel || !sel.sid) return;
+      const node = section(sel.sid)?.querySelector(sel.isTitle ? '.hText' : '.bodyText');
+      if (!node) return;
+      node.focus({ preventScroll: true });
+      const maxLen = sel.isTitle ? node.textContent.length : Tree.length(Tree.parse(extract(node)));
+      const from = Math.max(0, Math.min(maxLen, sel.from));
+      const to = Math.max(0, Math.min(maxLen, sel.to));
+      setDomRange(node, from, to, sel.isTitle);
+      capture();
     }
     function capture() {
       const s = document.getSelection();
@@ -4054,7 +5476,10 @@ button[data-act='preview']:focus-visible {
         n = r.commonAncestorContainer;
       const body = (n.nodeType === 1 ? n : n.parentElement)?.closest('.bodyText');
       if (!body || !root.contains(body)) return;
-      if (body.closest('.clause')?.dataset.sid === active()) last = { range: r.cloneRange(), body };
+      if (body.closest('.clause')?.dataset.sid === active()) {
+        const offsets = bodyTreeRange(body, r);
+        last = { range: r.cloneRange(), body, from: offsets.from, to: offsets.to };
+      }
     }
     document.addEventListener('selectionchange', capture);
     function emit(node) {
@@ -4065,9 +5490,31 @@ button[data-act='preview']:focus-visible {
       change(
         sid,
         isTitle ? 'title' : 'text',
-        isTitle ? which.textContent.replace(/[\r\n\t]/g, ' ') : extract(which),
+        isTitle ? Tree.cleanHeading(which.textContent) : Tree.serialize(Tree.parse(extract(which))),
       );
       capture();
+    }
+    function renderBodyTree(body, tree) {
+      const dict = dictMap();
+      const text = Tree.serialize(tree);
+      const runs = C.marked({ fields: [...dict.values()], sections: cachedSections }, { text });
+      body.innerHTML = runs.map((v) => runHtml(v, true, dict)).join('');
+      if (text.endsWith('\n') && !body.querySelector('br[data-tail]')) {
+        const br = document.createElement('br');
+        br.dataset.tail = '';
+        body.appendChild(br);
+      }
+    }
+    function applyBodyTx(body, result) {
+      if (!result.changed && result.from === result.to) {
+        setDomRange(body, result.from, result.to);
+        capture();
+        return;
+      }
+      renderBodyTree(body, result.tree);
+      body.focus({ preventScroll: true });
+      setDomRange(body, result.from, result.to);
+      emit(body);
     }
     function focusSection(id, isTitle = false) {
       const n = section(id)?.querySelector(isTitle ? '.hText' : '.bodyText');
@@ -4081,81 +5528,95 @@ button[data-act='preview']:focus-visible {
       s.addRange(r);
       capture();
     }
-    function setRange(r, node) {
-      r.deleteContents();
-      r.insertNode(node);
-      r.setStartAfter(node);
-      r.collapse(true);
-      const s = document.getSelection();
-      s.removeAllRanges();
-      s.addRange(r);
-    }
     function insertText(node, text) {
       const s = document.getSelection();
       if (!s?.rangeCount) return;
       const r = s.getRangeAt(0);
       if (!node.contains(r.commonAncestorContainer)) return;
-      const fragment = document.createTextNode(text);
-      setRange(r, fragment);
-      // A trailing LF in a pre-wrap editable has no following line box in Chromium.
-      // Keep a non-serialized layout break so the caret stays after that LF.
-      if (text.endsWith('\n')) {
-        const after = r.cloneRange();
-        after.setEnd(node, node.childNodes.length);
-        if (!after.toString().length && !node.querySelector('br[data-tail]')) {
-          const br = document.createElement('br');
-          br.dataset.tail = '';
-          node.appendChild(br);
-        }
-        const s = document.getSelection();
-        const cursor = document.createRange();
-        cursor.setStart(fragment, fragment.length);
-        cursor.collapse(true);
-        s.removeAllRanges();
-        s.addRange(cursor);
+      const tree = Tree.parse(extract(node));
+      const { from, to } = bodyTreeRange(node, r);
+      const res = Tree.insertText(tree, from, to, text);
+      if (Tree.serialize(res.tree).length > 30000) {
+        alert('تجاوز النصّ حدّ البند الواحد: 30 ألف محرف.');
+        return;
       }
-      emit(node);
+      applyBodyTx(node, res);
     }
     function insert(f) {
       const sid = active(),
         body = section(sid)?.querySelector('.bodyText');
       if (!body) throw new Error('اختر بندًا أولًا');
-      const el = document.createElement('span');
-      el.dataset.token = f.id;
-      el.contentEditable = 'false';
-      el.className = 'chip';
-      el.textContent = f.label;
+      let tree = Tree.parse(extract(body));
+      let from, to;
       if (last && last.body === body && body.contains(last.range.commonAncestorContainer)) {
-        setRange(last.range, el);
+        from = Tree.clampOffset(tree, last.from);
+        to = Tree.clampOffset(tree, last.to);
       } else {
-        if (C.norm(body.textContent) && !/[\s]$/.test(body.textContent))
-          body.appendChild(document.createTextNode(' '));
-        body.appendChild(el);
+        const raw = Tree.serialize(tree);
+        if (C.norm(raw) && !/[\s]$/.test(raw)) {
+          const endPos = Tree.length(tree);
+          tree = Tree.insertText(tree, endPos, endPos, ' ').tree;
+        }
+        from = to = Tree.length(tree);
       }
-      const text = extract(body);
+      const res = Tree.insertField(tree, from, to, f.id);
+      const text = Tree.serialize(res.tree);
       last = null;
-      return { sid, text };
+      return { sid, text, from: res.from, to: res.to };
     }
     function bold() {
       capture();
       const t = last;
-      if (
-        !t ||
-        !root.contains(t.body) ||
-        t.body.closest('.clause').dataset.sid !== active() ||
-        t.range.collapsed
-      ) {
+      if (!t || !root.contains(t.body) || t.body.closest('.clause').dataset.sid !== active()) {
         alert('حدّد عبارة من نصّ بند واحد ثم اضغط عريض.');
         return;
       }
+      const tree = Tree.parse(extract(t.body));
+      const from = Tree.clampOffset(tree, t.from);
+      const to = Tree.clampOffset(tree, t.to);
+      if (from === to) {
+        alert('حدّد عبارة من نصّ بند واحد ثم اضغط عريض.');
+        return;
+      }
+      const res = Tree.toggleBold(tree, from, to);
       t.body.focus({ preventScroll: true });
-      const s = document.getSelection();
-      s.removeAllRanges();
-      s.addRange(t.range);
-      if (!document.execCommand('bold', false, null))
-        alert('تعذّر التنسيق. استخدم **النص** في نافذة المصدر.');
-      else emit(t.body);
+      if (!res.changed) {
+        setDomRange(t.body, res.from, res.to);
+        capture();
+        return;
+      }
+      applyBodyTx(t.body, res);
     }
+    function formatFieldPlain(key) {
+      if (key.startsWith('ref.')) {
+        const idx = cachedSections.findIndex((s) => s.id === key.slice(4));
+        return idx >= 0 ? C.prefix(idx) : '[إحالة مفقودة]';
+      }
+      const f = dictMap().get(key);
+      if (!f) return '[' + key + ']';
+      return C.norm(f.value) ? C.format(f) : f.required ? '[' + f.label + ']' : '—';
+    }
+    function shouldInterceptDelete(body, direction) {
+      const s = document.getSelection();
+      if (!s?.rangeCount) return null;
+      const r = s.getRangeAt(0);
+      if (!body.contains(r.commonAncestorContainer)) return null;
+      const tree = Tree.parse(extract(body));
+      const { from, to } = bodyTreeRange(body, r);
+      if (from !== to) return { tree, from, to };
+      const targetPos = direction === 'forward' ? from : from - 1;
+      if (targetPos < 0 || targetPos >= Tree.length(tree)) return null;
+      const frag = Tree.slice(tree, targetPos, targetPos + 1);
+      const isAtom = frag.paragraphs.length > 1 || frag.paragraphs[0].some((n) => n.type === 'field');
+      return isAtom ? { tree, from, to } : null;
+    }
+    root.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    root.addEventListener('compositionend', (e) => {
+      composing = false;
+      emit(e.target);
+    });
     root.addEventListener('focusin', (e) => {
       const id = e.target.closest('.clause')?.dataset.sid;
       if (id) select(id);
@@ -4170,6 +5631,18 @@ button[data-act='preview']:focus-visible {
       }
     });
     root.addEventListener('input', (e) => {
+      if (composing || e.isComposing) return;
+      const h = e.target.closest('.hText');
+      if (h) {
+        const cleaned = Tree.cleanHeading(h.textContent);
+        if (h.innerHTML !== esc(cleaned) && h.textContent !== cleaned) {
+          const sel = selection();
+          h.textContent = cleaned;
+          if (sel?.isTitle) setDomRange(h, Math.min(sel.from, cleaned.length), Math.min(sel.to, cleaned.length), true);
+        }
+        emit(h);
+        return;
+      }
       const n = e.target.closest('.bodyText');
       if (n && !n.textContent.endsWith('\n'))
         n.querySelectorAll('br[data-tail]').forEach((el) => el.remove());
@@ -4178,11 +5651,50 @@ button[data-act='preview']:focus-visible {
     root.addEventListener('beforeinput', (e) => {
       const n = e.target.closest('.hText,.bodyText');
       if (!n) return;
+      if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+        e.preventDefault();
+        if (typeof undo === 'function') undo(e.inputType === 'historyRedo');
+        return;
+      }
+      if (e.inputType === 'insertFromDrop' || e.inputType === 'deleteByDrag') {
+        e.preventDefault();
+        return;
+      }
+      if (
+        [
+          'formatBold',
+          'formatItalic',
+          'formatUnderline',
+          'formatStrikeThrough',
+          'formatFontName',
+          'formatFontSize',
+          'formatForeColor',
+          'formatBackColor',
+        ].includes(e.inputType)
+      ) {
+        e.preventDefault();
+        if (e.inputType === 'formatBold' && n.classList.contains('bodyText')) bold();
+        return;
+      }
       if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
         e.preventDefault();
         if (n.classList.contains('hText')) focusSection(n.closest('.clause').dataset.sid);
         else insertText(n, '\n');
-      } else if (e.inputType === 'insertFromDrop' || e.inputType === 'deleteByDrag') e.preventDefault();
+        return;
+      }
+      if (
+        !composing &&
+        !e.isComposing &&
+        n.classList.contains('bodyText') &&
+        (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward')
+      ) {
+        const dir = e.inputType === 'deleteContentForward' ? 'forward' : 'backward';
+        const hit = shouldInterceptDelete(n, dir);
+        if (hit) {
+          e.preventDefault();
+          applyBodyTx(n, Tree.deleteRange(hit.tree, hit.from, hit.to, dir));
+        }
+      }
     });
     root.addEventListener('keydown', (e) => {
       if (e.target.closest('[data-token]') && ['Enter', ' '].includes(e.key)) {
@@ -4190,17 +5702,83 @@ button[data-act='preview']:focus-visible {
         pick(e.target.closest('[data-token]').dataset.token);
       }
     });
+    function handleCopyCut(e) {
+      const body = e.target.closest('.bodyText');
+      if (!body) return;
+      const s = document.getSelection();
+      if (!s?.rangeCount) return;
+      const r = s.getRangeAt(0);
+      if (r.collapsed || !body.contains(r.commonAncestorContainer)) return;
+      const tree = Tree.parse(extract(body));
+      const { from, to } = bodyTreeRange(body, r);
+      if (from >= to) return;
+      const frag = Tree.slice(tree, from, to);
+      const plain = Tree.slicePlain(frag, formatFieldPlain);
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', plain);
+      e.clipboardData?.setData('application/x-matn-fragment', JSON.stringify(frag));
+      if (e.type === 'cut') applyBodyTx(body, Tree.deleteRange(tree, from, to));
+    }
+    root.addEventListener('copy', handleCopyCut);
+    root.addEventListener('cut', handleCopyCut);
     root.addEventListener('paste', (e) => {
       const node = e.target.closest('.bodyText,.hText');
       if (!node) return;
       e.preventDefault();
-      let text = e.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
+      if (node.classList.contains('hText')) {
+        const text = Tree.cleanHeading(e.clipboardData?.getData('text/plain') || '');
+        if (!text) return;
+        const s = document.getSelection();
+        if (!s?.rangeCount) return;
+        const r = s.getRangeAt(0);
+        if (!node.contains(r.commonAncestorContainer)) return;
+        const a = textPointToOffset(node, r.startContainer, r.startOffset);
+        const b = r.collapsed ? a : textPointToOffset(node, r.endContainer, r.endOffset);
+        const from = Math.min(a, b);
+        const to = Math.max(a, b);
+        const cur = node.textContent;
+        const next = Tree.cleanHeading(cur.slice(0, from) + text + cur.slice(to));
+        if (next.length > 150) {
+          alert('تجاوز العنوان الحد الأقصى: 150 محرفًا.');
+          return;
+        }
+        node.textContent = next;
+        const caret = Math.min(next.length, from + text.length);
+        setDomRange(node, caret, caret, true);
+        emit(node);
+        return;
+      }
+      const rawFrag = e.clipboardData?.getData('application/x-matn-fragment');
+      if (rawFrag) {
+        try {
+          const frag = JSON.parse(rawFrag);
+          if (frag?.type === 'fragment' && Array.isArray(frag.paragraphs)) {
+            const s = document.getSelection();
+            if (!s?.rangeCount) return;
+            const r = s.getRangeAt(0);
+            if (!node.contains(r.commonAncestorContainer)) return;
+            const tree = Tree.parse(extract(node));
+            const { from, to } = bodyTreeRange(node, r);
+            const allowed = new Set([
+              ...dictMap().keys(),
+              ...cachedSections.map((sec) => 'ref.' + sec.id),
+            ]);
+            const res = Tree.insertFragment(tree, from, to, frag, allowed);
+            if (Tree.serialize(res.tree).length > 30000) {
+              alert('تجاوز النصّ حدّ البند الواحد: 30 ألف محرف.');
+              return;
+            }
+            applyBodyTx(node, res);
+            return;
+          }
+        } catch {}
+      }
+      const text = Tree.sanitizeText(e.clipboardData?.getData('text/plain') || '');
       if (!text) return;
       if (text.length > 30000) {
         alert('تجاوز النصّ حدّ البند الواحد: 30 ألف محرف.');
         return;
       }
-      if (node.classList.contains('hText')) text = text.replace(/[\s\n]+/g, ' ');
       insertText(node, text);
     });
     root.addEventListener('drop', (e) => e.preventDefault());
@@ -4214,6 +5792,8 @@ button[data-act='preview']:focus-visible {
       insert,
       capture,
       bold,
+      selection,
+      restoreSelection,
       reset: () => {
         last = null;
       },
@@ -4415,7 +5995,10 @@ button[data-act='preview']:focus-visible {
   'use strict';
   const C = MatnCore,
     T = MatnTemplates,
-    S = MatnSurface;
+    S = MatnSurface,
+    G = MatnGrammar,
+    P = MatnParties,
+    DI = MatnDocxImport;
   const { esc } = S;
   const {
     $,
@@ -4450,8 +6033,34 @@ button[data-act='preview']:focus-visible {
     proposals = [],
     proposalState = null,
     templateChoices = [],
-    switches = 0;
+    switches = 0,
+    pendingDocxDiff = null,
+    editingPartyId = '';
   const doc = () => session.doc;
+  const docRules = () => session.record?.meta?.sectionRules || {};
+  const docPartyRoles = () => session.record?.meta?.partyRoles || {};
+  const docApprovals = () => session.record?.approvals || [];
+  function effectiveBundle(raw = doc(), r = session.record) {
+    const rules = r?.meta?.sectionRules || {};
+    const applied = G.applyRules(raw, rules);
+    const assess = C.assess(applied.doc);
+    const errors = [...applied.errors, ...assess.errors];
+    return {
+      doc: applied.doc,
+      hiddenIds: new Set(applied.hiddenIds),
+      ruleErrors: applied.errors,
+      assess: { ...assess, errors, ready: !errors.length },
+    };
+  }
+  async function sha256Hex(bytes) {
+    try {
+      if (!bytes || !globalThis.crypto?.subtle) return '';
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+      return '';
+    }
+  }
   const findField = (k) => doc().fields.find((f) => f.id === k);
   const findSection = (k) => doc().sections.find((s) => s.id === k);
   const inDoc = () => !!session?.record;
@@ -4481,9 +6090,15 @@ button[data-act='preview']:focus-visible {
     }
     dialogError(e.message || 'تعذر تنفيذ العملية.');
   }
+  const selectionByDoc = new WeakMap();
   function commitChange(fn, reason, group = '') {
     try {
-      return session.edit(fn, reason, group);
+      const changed = session.edit(fn, reason, group);
+      if (changed) {
+        const sel = surface.selection();
+        if (sel) selectionByDoc.set(doc(), sel);
+      }
+      return changed;
     } catch (e) {
       renderAll();
       throw e;
@@ -4545,12 +6160,15 @@ button[data-act='preview']:focus-visible {
   }
   function toc() {
     const sections = doc().sections;
+    const rules = docRules();
+    const { hiddenIds } = effectiveBundle();
     $('#count').textContent = sections.length;
     $('#toc').innerHTML = sections
-      .map(
-        (s, i) =>
-          `<div class="tocrow${s.id === activeId ? ' active' : ''}" data-sid="${s.id}" draggable="true"><button data-act="goto" class="goto" data-v="${s.id}" title="${esc(s.title)}"><span class="num">${number(i + 1)}</span><span class="toc-title">${esc(s.title || 'بلا عنوان')}</span></button><button class="iconbtn dots" data-act="sectionMenu" data-v="${s.id}" aria-label="خيارات البند ${i + 1}" title="خيارات البند">${ic('more', 16)}</button></div>`,
-      )
+      .map((s, i) => {
+        const hasRule = !!rules[s.id];
+        const isHidden = hiddenIds.has(s.id);
+        return `<div class="tocrow${s.id === activeId ? ' active' : ''}${hasRule ? ' conditional' : ''}${isHidden ? ' cond-hidden' : ''}" data-sid="${s.id}" draggable="true"><button data-act="goto" class="goto" data-v="${s.id}" title="${esc(s.title)}${isHidden ? ' (مخفي حاليًا بالشرط)' : ''}"><span class="num">${number(i + 1)}</span><span class="toc-title">${esc(s.title || 'بلا عنوان')}</span></button><button class="iconbtn dots" data-act="sectionMenu" data-v="${s.id}" aria-label="خيارات البند ${i + 1}" title="خيارات البند">${ic('more', 16)}</button></div>`;
+      })
       .join('');
   }
   function changeSection(sid, key, val) {
@@ -4576,6 +6194,8 @@ button[data-act='preview']:focus-visible {
     pick: pickField,
     alert: (s) => toast(s, true),
     select: setActive,
+    undo: (forward) => undo(forward),
+    fields: () => doc()?.fields || [],
   });
   function showRail(which) {
     if (!media.matches) return;
@@ -4682,8 +6302,9 @@ button[data-act='preview']:focus-visible {
     return `<button class="issue" data-act="${act}" data-v="${esc(key)}">${ic('warn', 16)}<span>${esc(t.message)}</span></button>`;
   }
   function stats() {
-    const d = doc();
-    assessment = C.assess(d);
+    const bundle = effectiveBundle();
+    const d = bundle.doc;
+    assessment = bundle.assess;
     const a = assessment,
       ready = a.ready,
       n = a.errors.length,
@@ -4765,7 +6386,14 @@ button[data-act='preview']:focus-visible {
     );
   }
   function undo(forward = false) {
-    if (session.rewind(forward)) renderAll();
+    const curSel = surface.selection();
+    if (curSel && doc()) selectionByDoc.set(doc(), curSel);
+    if (session.rewind(forward)) {
+      const savedSel = selectionByDoc.get(doc());
+      if (savedSel && findSection(savedSel.sid)) activeId = savedSel.sid;
+      renderAll();
+      if (savedSel && findSection(savedSel.sid)) surface.restoreSelection(savedSel);
+    }
   }
   function moveSection(sid, to) {
     const from = doc().sections.findIndex((s) => s.id === sid);
@@ -4785,6 +6413,7 @@ button[data-act='preview']:focus-visible {
       item('titleFocus', 'تعديل العنوان', 'pen', id),
       item('addAfter', 'إضافة بند بعده', 'plus', id),
       item('copySection', 'تكرار البند', 'copy', id),
+      item('sectionRule', 'شرط ظهور البند', 'settings', id, docRules()[id] ? 'مفعّل' : ''),
       null,
       item('moveUp', 'نقل لأعلى', 'arrowUp', id, '', '', index < 1),
       item('moveDown', 'نقل لأسفل', 'arrowDown', id, '', '', index >= doc().sections.length - 1),
@@ -4913,8 +6542,13 @@ button[data-act='preview']:focus-visible {
     menu(
       b,
       [
-        'أدرج في ' + (findSection(activeId)?.title || 'البند الحالي'),
+        'حقول في ' + (findSection(activeId)?.title || 'البند الحالي'),
         ...doc().fields.map((f) => item('insertField', f.label, 'braces', f.id, C.types[f.kind])),
+        null,
+        'إحالة ديناميكية إلى بند',
+        ...doc().sections.map((s, i) =>
+          item('insertRef', s.title || C.prefix(i), 'link', s.id, C.prefix(i)),
+        ),
         null,
         item('fieldNew', 'تعريف حقل جديد', 'plus'),
       ],
@@ -4988,6 +6622,9 @@ button[data-act='preview']:focus-visible {
     gotoSection(x.sid);
     if (isNew) pickField(f.id);
     else {
+      const nextSel = { sid: x.sid, isTitle: false, from: x.from, to: x.to };
+      selectionByDoc.set(doc(), nextSel);
+      surface.restoreSelection(nextSel);
       highlightUse(f.id);
       toast('أُدرج حقل «' + f.label + '».');
     }
@@ -5166,25 +6803,27 @@ button[data-act='preview']:focus-visible {
     closeRails();
     toast(changed ? 'اعتُمدت القيم في كل مواضعها.' : 'لم تتغيّر القيم.');
   }
-  function historyRow(r, head, prior) {
+  function historyRow(r, head, prior, approval) {
     const list = C.difference(prior?.doc, r.doc);
     const title = prior
       ? list.slice(0, 3).join('، ') + (list.length > 3 ? ' …' : '')
       : r.rev === 1
         ? 'أول مراجعة'
         : 'أقدم مراجعة محفوظة';
-    return `<button class="rowitem" data-act="seeRevision" data-v="${r.rev}">${ic('doc', 19)}<span class="itemText"><b>المراجعة ${r.rev} · ${esc(r.why)}</b><small>${esc(stamp(r.time))} — ${esc(title)}</small></span>${head ? '<span class="current">الحالية</span>' : ''}${ic('next', 16)}</button>`;
+    const appBadge = approval ? `<span class="badge-soft">معتمدة داخليًا</span>` : '';
+    return `<button class="rowitem" data-act="seeRevision" data-v="${r.rev}">${ic('doc', 19)}<span class="itemText"><b>المراجعة ${r.rev} · ${esc(r.why)}</b><small>${esc(stamp(r.time))} — ${esc(title)}</small></span>${appBadge}${head ? '<span class="current">الحالية</span>' : ''}${ic('next', 16)}</button>`;
   }
   async function historyDialog(mode = 'saved') {
     const alreadyOpen = modal.open;
     const r = await session.verified();
     if (alreadyOpen && !modal.open) return;
     const receipts = mode === 'receipts';
+    const apps = r.approvals || [];
     const head = `<div class="subtab"><button class="${receipts ? '' : 'on'}" data-act="history">المراجعات (${r.history.length})</button><button class="${receipts ? 'on' : ''}" data-act="receipts">طلبات الإخراج (${r.events.length})</button></div>`;
     const body = receipts
-      ? `<p class="explain">آخر 60 طلب إخراج محلي. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت حفظ ملف على القرص أو نجاح الطباعة.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'}</b><small>${esc(stamp(e.time))}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
-      : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'هذا المتصفح' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها. الاستعادة تنشئ مراجعة جديدة ولا تمحو الحالية.</p><div class="stack">${r.history
-          .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1]))
+      ? `<p class="explain">آخر 60 طلب إخراج محلي. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت حفظ ملف على القرص أو نجاح الطباعة.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'}${e.layoutVersion ? ' · ' + esc(e.layoutVersion) : ''}</b><small>${esc(stamp(e.time))}${e.sha256 ? ' · بصمة ' + esc(e.sha256.slice(0, 12)) + '…' : ''}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
+      : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'قاعدة المتصفح المحلية' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها أو اعتمادها داخليًا. الاستعادة أو أي تعديل لاحق ينشئ مراجعة جديدة ولا يغيّر المراجعات المثبتة.</p><div class="stack">${r.history
+          .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1], apps.find((a) => a.rev === x.rev)))
           .reverse()
           .join('')}</div>`;
     modalOpen({
@@ -5199,18 +6838,24 @@ button[data-act='preview']:focus-visible {
     const r = session.record.history.find((x) => x.rev === Number(rev));
     if (!r) throw new Error('المراجعة غير موجودة.');
     chosenRevision = r.rev;
+    const approval = docApprovals().find((a) => a.rev === r.rev);
     const changes = C.difference(r.doc, doc());
     const old = r.rev !== session.record.rev;
-    const notice = old
-      ? `<div class="blocked-note">الاختلاف عن الحالة الحالية: ${esc(changes.join('، ') || 'المحتوى متطابق.')}</div>`
-      : '';
+    const notice =
+      (approval
+        ? `<div class="notice">معتمدة داخليًا للمراجعة من طرف <b>${esc(approval.reviewer)}</b> بتاريخ ${esc(stamp(approval.at))}${approval.note ? ' — ' + esc(approval.note) : ''}. (اعتماد مراجعة محلي لا يمثل توقيعًا رسميًا؛ وأي تعديل لاحق يفتح مراجعة جديدة).</div>`
+        : '') +
+      (old
+        ? `<div class="blocked-note">الاختلاف عن الحالة الحالية: ${esc(changes.join('، ') || 'المحتوى متطابق.')}</div>`
+        : '');
     modalOpen({
       title: 'المراجعة ' + r.rev + ' · ' + stamp(r.time),
       icon: 'clock',
       size: 'previewDlg',
       body: notice + `<article class="paper">${S.paperHTML(C.render(r.doc), { rev: r.rev })}</article>`,
       foot:
-        (old && changes.length ? btn('restoreRevision', 'استعادة كمراجعة جديدة', 'clock', 'primary') : '') +
+        (!approval ? btn('approvePrompt', 'اعتماد داخلي للمراجعة', 'checkCircle', 'primary') : '') +
+        (old && changes.length ? btn('restoreRevision', 'استعادة كمراجعة جديدة', 'clock') : '') +
         btn('history', 'عودة للسجل', 'prev'),
     });
   }
@@ -5254,8 +6899,8 @@ button[data-act='preview']:focus-visible {
   }
   function localNote() {
     return store.persistent
-      ? 'الحفظ محلي في هذا المتصفح، وليس نسخة احتياطية مشفّرة.'
-      : 'هذه بيئة عرض مؤقتة. نزّل ملف المحرّر وافتحه في متصفّح مستقل لتفعيل التخزين والتنزيل.';
+      ? 'يعمل البرنامج كتطبيق سطح مكتب محلي مستقل دون أي خدمات مزامنة أو اتصال شبكي. الحفظ محلي على هذا الجهاز فقط.'
+      : 'هذه بيئة عرض مؤقتة. نزّل ملف المحرّر وافتحه محليًا على جهازك لتفعيل التخزين الدائم دون اتصال.';
   }
   async function filesDialog() {
     await session.flush();
@@ -5300,12 +6945,12 @@ button[data-act='preview']:focus-visible {
       body:
         `<p class="explain">اختر بداية لمسودة مستقلة. هذه نماذج تدريبية لا صيغ رسمية، ولا تستعمل معها بيانات حقيقية.</p><div class="cardgrid">${basic}</div><h3 class="sub">للتجربة</h3><div class="cardgrid">${sample}</div>` +
         (templateChoices.length
-          ? '<h3 class="sub">قوالبي المحلية</h3><div class="cardgrid">' +
+          ? '<h3 class="sub">قوالبي المحلية بإصداراتها</h3><div class="cardgrid">' +
             templateChoices
               .map((t, i) =>
                 tplCard(
                   'grid',
-                  t.title,
+                  `${t.title} (إصدار ${t.version || 1})`,
                   `${t.doc.sections.length} بنود · ${t.doc.fields.length} حقول`,
                   'own' + i,
                 ),
@@ -5328,13 +6973,24 @@ button[data-act='preview']:focus-visible {
         ref = `MTN-${year}-${String(i++).padStart(3, '0')}`;
       } while (rows.some((r) => r.doc.ref === ref));
       let d;
-      if (k.startsWith('own')) d = C.clone(templateChoices[Number(k.slice(3))].doc);
-      else if (k === 'sample') d = T.sale();
+      let initialMeta = null;
+      if (k.startsWith('own')) {
+        const chosenTpl = templateChoices[Number(k.slice(3))];
+        d = C.clone(chosenTpl.doc);
+        initialMeta = {
+          templateMeta: {
+            templateId: chosenTpl.id,
+            familyId: chosenTpl.familyId || chosenTpl.id,
+            version: chosenTpl.version || 1,
+            title: chosenTpl.title,
+          },
+        };
+      } else if (k === 'sample') d = T.sale();
       else if (k === 'sale') d = C.freshTemplate(T.sale());
       else if (['lab', 'debt', 'blank', 'rent'].includes(k)) d = T[k]();
       else throw new Error('قالب غير معروف');
       d.ref = ref;
-      await session.start(d);
+      await session.start(d, 'إنشاء المستند', initialMeta);
       resetView();
       if (k === 'lab') proposalDialog();
       else if (k === 'blank') gotoSection(activeId, 'title');
@@ -5343,24 +6999,37 @@ button[data-act='preview']:focus-visible {
       switches--;
     }
   }
-  function templateDialog() {
+  async function templateDialog() {
+    templateChoices = await store.templates();
+    const families = [...new Map(templateChoices.map((t) => [t.familyId || t.id, t])).values()];
+    const curFamily = session.record?.meta?.templateMeta?.familyId || '';
+    const familyOptions =
+      `<option value="">إنشاء قالب مستقل جديد (إصدار 1)</option>` +
+      families
+        .map(
+          (f) =>
+            `<option value="${esc(f.familyId || f.id)}"${(f.familyId || f.id) === curFamily ? ' selected' : ''}>إصدار جديد من «${esc(f.title)}» (التالي v${(Number(f.version) || 1) + 1})</option>`,
+        )
+        .join('');
     modalOpen({
-      title: 'حفظ كقالب محلي',
+      title: 'حفظ كقالب محلي بإصدار',
       icon: 'grid',
       body:
         input('templateName', 'اسم القالب', doc().title, { max: 120 }) +
-        '<div class="notice warm">سيُفرغ البرنامج قيم الحقول والمرجع فقط. تبقى عناوين البنود والنصوص الثابتة كما هي، بما فيها أي بيانات كُتبت يدويًا. راجعها قبل الحفظ.</div>',
+        `<label class="formlabel">مسار الإصدار<select id="templateFamily">${familyOptions}</select></label>` +
+        '<div class="notice warm">حفظ إصدار جديد من قالب قائم لا يغيّر أي مسودة قديمة أُنشئت من إصدار سابق. تُفرّغ قيم الحقول والمرجع فقط وتبقى الصياغة الثابتة كما هي.</div>',
       initial: '#templateName',
-      foot: btn('doTemplate', 'حفظ القالب', 'save', 'primary') + cancel(),
+      foot: btn('doTemplate', 'حفظ إصدار القالب', 'save', 'primary') + cancel(),
     });
   }
   async function saveTemplate() {
     const name = C.label($('#templateName').value);
+    const familyId = $('#templateFamily')?.value || '';
     if (!name) throw new Error('اختر اسمًا للقالب.');
     await session.verified();
-    await store.addTemplate(name, doc());
+    const saved = await store.saveTemplateVersion(name, doc(), familyId);
     closeDialog();
-    toast('القالب متاح تحت «مستند جديد».');
+    toast(`حُفظ القالب «${saved.title}» (الإصدار ${saved.version}) تحت «مستند جديد».`);
   }
   async function importFile(file) {
     if (!file) return;
@@ -5401,10 +7070,15 @@ button[data-act='preview']:focus-visible {
     );
   }
   async function previewDialog() {
-    const r = await session.verified(),
-      a = C.assess(r.doc);
-    previewPin = a.ready ? C.snap(r, r.rev) : null;
-    const tmp = a.ready ? previewPin.view : C.render(r.doc);
+    const r = await session.verified();
+    const bundle = effectiveBundle(r.doc, r);
+    const a = bundle.assess;
+    const pinnedRecord = { ...r, doc: bundle.doc };
+    previewPin = a.ready ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion) : null;
+    const tmp = a.ready ? previewPin.view : C.render(bundle.doc);
+    const hiddenNote = bundle.hiddenIds.size
+      ? `<div class="notice">أُخفي ${bundle.hiddenIds.size} بند/بنود مؤقتًا وفق شروط الظهور المحددة.</div>`
+      : '';
     const note = !a.ready
       ? `<div class="blocked-note">معاينة فقط. توجد ${a.errors.length} أخطاء تمنع الإخراج. أولها: ${esc(a.errors[0].message)}.</div>`
       : !store.persistent
@@ -5418,30 +7092,33 @@ button[data-act='preview']:focus-visible {
       title: 'معاينة المراجعة ' + r.rev,
       icon: 'eye',
       size: 'previewDlg',
-      body: note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
+      body: hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
       foot:
         controls +
         btn('close', 'عودة للتحرير') +
         (a.ready
-          ? `<span class="labelnote">${ic('checkCircle', 16)}يتطابق المحتوى، وقد يختلف تقسيم الصفحات.</span>`
+          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · يتطابق المحتوى.</span>`
           : ''),
     });
   }
   async function output(type, fromPreview = false) {
     const r = await session.verified();
-    if (!C.assess(r.doc).ready) {
+    const bundle = effectiveBundle(r.doc, r);
+    if (!bundle.assess.ready) {
       closeDialog();
       tabs(true);
       toast('صحّح الأخطاء المانعة في لوحة التدقيق.', true);
       return;
     }
-    const pin = fromPreview ? previewPin : C.snap(r, r.rev);
+    const pinnedRecord = { ...r, doc: bundle.doc };
+    const pin = fromPreview ? previewPin : C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion);
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
-    // Generate before the receipt; record only a dispatch request (not successful delivery).
+    // Generate before the receipt; record dispatch request + deterministic SHA-256 fingerprint.
     const bytes = type === 'docx' ? MatnDocx.make(pin) : null;
+    const sha256 = bytes ? await sha256Hex(bytes) : '';
     const name = currentName('docx', pin.revision);
-    await session.receipt(pin, type);
+    await session.receipt(pin, type, sha256);
     if (type === 'docx') {
       saveAs(bytes, MatnDocx.mime, name);
       toast(
@@ -5459,14 +7136,262 @@ button[data-act='preview']:focus-visible {
       window.print();
     }
   }
+  function approvePrompt() {
+    modalOpen({
+      title: `اعتماد داخلي للمراجعة ${chosenRevision}`,
+      icon: 'checkCircle',
+      size: 'narrow',
+      initial: '#revApprover',
+      body:
+        input('revApprover', 'اسم المراجع الداخلي', 'مراجع المكتب', { max: 80 }) +
+        input('revNote', 'ملاحظة المراجعة (اختياري)', '', { max: 120 }) +
+        '<div class="notice warm">تُجمَّد هذه المراجعة داخليًا وتُفتح مراجعة جديدة عند أي تعديل لاحق. هذا الإجراء تنظيمي محلي ولا يمثّل توقيعًا إلكترونيًا أو توثيقًا رسميًا.</div>',
+      foot: btn('doApprove', 'تثبيت الاعتماد الداخلي', 'checkCircle', 'primary') + btn('seeRevision', 'إلغاء', '', 'outline', String(chosenRevision)),
+    });
+  }
+  async function doApprove() {
+    const who = C.label($('#revApprover')?.value || '');
+    const note = C.label($('#revNote')?.value || '');
+    if (!who) throw new Error('أدخل اسم المراجع أولًا.');
+    await session.approve(chosenRevision, who, note);
+    toast(`ثُبّت الاعتماد الداخلي للمراجعة ${chosenRevision}.`);
+    revisionDialog(chosenRevision);
+  }
+  function sectionRuleDialog(sid) {
+    const s = findSection(sid);
+    if (!s) return;
+    const cur = docRules()[sid] || {};
+    const fieldOpts = doc().fields
+      .map((f) => `<option value="${esc(f.id)}"${cur.fieldId === f.id ? ' selected' : ''}>${esc(f.label)}</option>`)
+      .join('');
+    const ops = [
+      ['', 'ظاهر دائمًا (بلا شرط)'],
+      ['filled', 'يظهر إذا كان الحقل مستوفى (غير فارغ)'],
+      ['empty', 'يظهر إذا كان الحقل فارغًا'],
+      ['eq', 'يظهر إذا ساوت قيمة الحقل:'],
+      ['neq', 'يظهر إذا اختلفت قيمة الحقل عن:'],
+      ['gt', 'يظهر إذا زادت القيمة الرقمية عن:'],
+      ['lt', 'يظهر إذا قلّت القيمة الرقمية عن:'],
+    ];
+    modalOpen({
+      title: `شرط ظهور «${s.title || sid}»`,
+      icon: 'settings',
+      body:
+        `<label class="formlabel">نوع الشرط<select id="ruleOp">${ops.map(([k, l]) => `<option value="${k}"${(cur.op || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` +
+        `<label class="formlabel">الحقل المرتبط<select id="ruleField">${fieldOpts}</select></label>` +
+        input('ruleVal', 'القيمة المقارَنة (عند الحاجة)', cur.value || '', { max: 120, dir: 'auto' }) +
+        '<p class="tiny">عند إخفاء بند مشروط تُحدّث أرقام الإحالات التلقائية عند المعاينة والتصدير.</p>',
+      foot: btn('saveSectionRule', 'حفظ الشرط', 'check', 'primary', sid) + cancel(),
+    });
+  }
+  async function saveSectionRule(sid) {
+    const op = $('#ruleOp')?.value || '';
+    const fieldId = $('#ruleField')?.value || '';
+    const value = C.norm($('#ruleVal')?.value || '');
+    await session.updateMeta((meta) => {
+      const next = { ...(meta.sectionRules || {}) };
+      if (!op || !fieldId) delete next[sid];
+      else next[sid] = { fieldId, op, value };
+      return { ...meta, sectionRules: next };
+    });
+    closeDialog();
+    renderAll();
+    toast(op ? 'حُفظ شرط ظهور البند.' : 'أُزيل شرط الظهور.');
+  }
+  async function partiesDialog() {
+    const list = await store.parties();
+    const roles = docPartyRoles();
+    const roleEntries = Object.entries(roles);
+    const sameNameCounts = new Map();
+    for (const p of list) {
+      const k = C.label(p.name);
+      sameNameCounts.set(k, (sameNameCounts.get(k) || 0) + 1);
+    }
+    const partyCards = list
+      .map((p) => {
+        const dup = (sameNameCounts.get(C.label(p.name)) || 0) > 1;
+        const kindLabel = p.kind === 'group' ? 'تعدّد' : p.kind === 'entity' ? 'شخص معنوي' : 'فرد';
+        return `<div class="party-card"><div class="party-head"><div><b>${esc(p.name)}</b> <span class="badge-soft">${kindLabel} · إصدار ${p.version}</span>${dup ? ' <span class="badge-warn">اسم متطابق — معرّف مستقل</span>' : ''}</div><span class="tiny" dir="ltr">${esc(p.id.slice(0, 12))}</span></div><p class="tiny">${esc(P.formatSummary(p))}</p><div class="inline" style="margin-top:8px;gap:6px;flex-wrap:wrap">${btn('bindPartyPrompt', 'ربط بحقل في المسودة', 'link', 'small primary', p.id)}${btn('editParty', 'تعديل', 'pen', 'small outline', p.id)}${btn('deleteParty', 'حذف', 'trash', 'small redText', p.id)}</div></div>`;
+      })
+      .join('');
+    const boundRows = roleEntries
+      .map(([fid, rb]) => {
+        const cur = list.find((x) => x.id === rb.partyId);
+        const stale = P.isStaleRole(rb, cur);
+        const f = findField(fid);
+        return `<div class="party-card"><div class="party-head"><b>${esc(f?.label || fid)}</b><span class="${stale ? 'badge-warn' : 'badge-soft'}">${stale ? `لقطة v${rb.partyVersion} (السجل v${cur.version})` : `لقطة مثبّتة v${rb.partyVersion}`}</span></div><p class="tiny">${esc(rb.displayValue)}</p>${stale ? `<div style="margin-top:6px">${btn('refreshPartyRole', 'تحديث اللقطة من السجل', 'swap', 'small outline', fid)}</div>` : ''}</div>`;
+      })
+      .join('');
+    modalOpen({
+      title: 'سجل الأطراف والتمثيل المحلي',
+      icon: 'users',
+      size: 'wide',
+      body:
+        '<p class="explain">تُربط الأطراف بالمسودة عبر لقطة غير قابلة للتغيير (PartyRole Snapshot). تعديل شخص في السجل يرفع إصداره ولا يغيّر العقود أو المسودات السابقة، ولا تُدمج الشخصيات متطابقة الأسماء.</p>' +
+        (boundRows ? '<h3 class="sub">الأطراف المثبّتة في هذه المسودة</h3>' + boundRows : '') +
+        '<h3 class="sub">السجل المحلي للأطراف</h3>' +
+        (partyCards || '<div class="zero-state">لا توجد أطراف محفوظة بعد. أضف فردًا أو حالة تعدّد أو تمثيل ببيانات اصطناعية.</div>'),
+      foot: btn('newParty', 'إضافة طرف للسجل', 'plus', 'primary') + cancel(),
+    });
+  }
+  async function partyFormDialog(pid = '') {
+    editingPartyId = pid;
+    const list = pid ? await store.parties() : [];
+    const cur = list.find((x) => x.id === pid);
+    const membersText = (cur?.members || []).map((m) => [m.name, m.identifier, m.share].filter(Boolean).join(' | ')).join('\n');
+    modalOpen({
+      title: cur ? `تعديل الطرف (إصدار ${cur.version} ← ${cur.version + 1})` : 'إضافة طرف محلي جديد',
+      icon: 'users',
+      initial: '#pName',
+      body:
+        `<label class="formlabel">نوع الطرف<select id="pKind"><option value="individual"${cur?.kind === 'individual' ? ' selected' : ''}>فرد</option><option value="group"${cur?.kind === 'group' ? ' selected' : ''}>تعدّد (شريكان أو أكثر)</option><option value="entity"${cur?.kind === 'entity' ? ' selected' : ''}>جهة / تمثيل قانوني</option></select></label>` +
+        input('pName', 'الاسم الكامل / اسم الجهة', cur?.name || '', { max: 120, ph: 'بيانات اصطناعية فقط' }) +
+        `<div class="pair">` +
+        input('pIdent', 'معرّف/مرجع تنظيمي (اختياري)', cur?.identifier || '', { max: 60, dir: 'auto' }) +
+        input('pCap', 'الصفة الافتراضية', cur?.capacity || '', { max: 60, ph: 'مثال: بائع، وكيل، مؤجر' }) +
+        `</div>` +
+        `<label class="formlabel">أعضاء التعدّد (سطر لكل شريك عند اختيار «تعدّد»: الاسم | المعرّف | الحصة)<textarea id="pMembers" rows="3">${esc(membersText)}</textarea></label>` +
+        `<div class="pair">` +
+        input('pRepName', 'اسم الممثّل/الوكيل (عند التمثيل)', cur?.representative?.name || '', { max: 90 }) +
+        input('pRepRole', 'صفة الممثّل', cur?.representative?.role || '', { max: 60, ph: 'مثال: وكيل، مسيّر' }) +
+        `</div>` +
+        input('pRepBasis', 'سند التمثيل', cur?.representative?.basis || '', { max: 120, ph: 'مثال: وكالة رقم 14/2026' }),
+      foot: btn('savePartyForm', cur ? 'حفظ إصدار جديد' : 'حفظ في السجل', 'check', 'primary') + btn('parties', 'رجوع للسجل', 'prev'),
+    });
+  }
+  async function savePartyForm() {
+    const kind = $('#pKind')?.value || 'individual';
+    const name = $('#pName')?.value || '';
+    const identifier = $('#pIdent')?.value || '';
+    const capacity = $('#pCap')?.value || '';
+    const rawMembers = ($('#pMembers')?.value || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [n, id, share] = line.split('|').map((x) => x.trim());
+        return { name: n, identifier: id || '', share: share || '' };
+      });
+    const repName = C.label($('#pRepName')?.value || '');
+    const repRole = C.label($('#pRepRole')?.value || '');
+    const repBasis = C.label($('#pRepBasis')?.value || '');
+    const payload = {
+      kind,
+      name,
+      identifier,
+      capacity,
+      members: rawMembers,
+      representative: repName ? { name: repName, role: repRole || 'ممثّل', basis: repBasis } : null,
+    };
+    const existing = editingPartyId ? (await store.parties()).find((x) => x.id === editingPartyId) : null;
+    const saved = existing ? P.updateParty(existing, payload) : P.createParty(payload);
+    await store.saveParty(saved);
+    toast(existing ? `حُفظ الإصدار ${saved.version} من الطرف دون تعديل العقود السابقة.` : 'أُضيف الطرف إلى السجل المحلي.');
+    await partiesDialog();
+  }
+  async function bindPartyPrompt(pid) {
+    const list = await store.parties();
+    const party = list.find((x) => x.id === pid);
+    if (!party) throw new Error('الطرف غير موجود');
+    const candidates = doc().fields.filter((f) => f.kind === 'person' || f.kind === 'text');
+    if (!candidates.length) throw new Error('لا توجد حقول نصية أو حقول أشخاص في هذه المسودة.');
+    modalOpen({
+      title: `ربط «${party.name}» بحقل`,
+      icon: 'link',
+      size: 'narrow',
+      body:
+        `<label class="formlabel">الحقل المستهدف<select id="bindTargetField">${candidates.map((f) => `<option value="${esc(f.id)}">${esc(f.label)}</option>`).join('')}</select></label>` +
+        `<div class="notice">سيُكتب الملخّص في الحقل وتُحفظ لقطة مجمدة بالإصدار ${party.version}.</div>`,
+      foot: btn('doBindParty', 'ربط وتثبيت اللقطة', 'check', 'primary', pid) + btn('parties', 'إلغاء', 'prev'),
+    });
+  }
+  async function doBindParty(pid) {
+    const fieldId = $('#bindTargetField')?.value || '';
+    const party = (await store.parties()).find((x) => x.id === pid);
+    if (!party || !fieldId) return;
+    const role = P.bindRole(party, fieldId);
+    commitChange((d) => {
+      const target = d.fields.find((f) => f.id === fieldId);
+      if (target) target.value = role.displayValue;
+    }, 'ربط طرف بلقطة مجمدة');
+    await session.updateMeta((meta) => ({
+      ...meta,
+      partyRoles: { ...(meta.partyRoles || {}), [fieldId]: role },
+    }));
+    renderAll();
+    toast(`ثُبّتت لقطة «${party.name}» (v${party.version}) في الحقل.`);
+    await partiesDialog();
+  }
+  async function refreshPartyRole(fid) {
+    const role = docPartyRoles()[fid];
+    if (!role) return;
+    const latest = (await store.parties()).find((x) => x.id === role.partyId);
+    if (!latest) throw new Error('الطرف محذوف من السجل؛ احتفظ باللقطة المجمدة.');
+    const nextRole = P.bindRole(latest, fid, role.roleLabel);
+    commitChange((d) => {
+      const f = d.fields.find((x) => x.id === fid);
+      if (f) f.value = nextRole.displayValue;
+    }, 'تحديث لقطة الطرف من السجل');
+    await session.updateMeta((meta) => ({
+      ...meta,
+      partyRoles: { ...(meta.partyRoles || {}), [fid]: nextRole },
+    }));
+    renderAll();
+    toast(`حُدّثت اللقطة إلى الإصدار ${latest.version}.`);
+    await partiesDialog();
+  }
+  async function handleDocxImport(file) {
+    if (!file) return;
+    try {
+      if (file.size > 5000000) throw new Error('حجم ملف Word يتجاوز حد الاستيراد التجريبي (5 ميغابايت).');
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const parsed = await DI.parseDocx(buf);
+      const report = DI.diffAgainstDoc(doc(), parsed);
+      pendingDocxDiff = report;
+      const warnHtml = report.warnings.length
+        ? report.warnings.map((w) => `<div class="blocked-note">${esc(w.message)}</div>`).join('')
+        : '<div class="notice">لم تُكتشف عناصر غير مدعومة (جداول أو حواشٍ أو رسومات) في ملف Word.</div>';
+      const statusAr = { unchanged: 'مطابق', modified: 'معدّل', added: 'مضاف', removed: 'محذوف' };
+      const diffHtml = report.diffs
+        .map(
+          (d) =>
+            `<div class="diff-box ${d.status}"><div class="diff-meta"><b>${esc(d.title)}</b><span>${statusAr[d.status]}${d.preservedFields.length ? ` · حُفظ ${d.preservedFields.length} رابط حقل` : ''}${d.lostFields.length ? ` · ⚠ فقدان محتمل لـ ${d.lostFields.length} حقل` : ''}</span></div>${d.status !== 'removed' ? `<p class="tiny lineitem">${esc(d.newText.slice(0, 220))}${d.newText.length > 220 ? '…' : ''}</p>` : '<p class="tiny">سيُحذف هذا البند إن اعتمدت الفروق.</p>'}</div>`,
+        )
+        .join('');
+      modalOpen({
+        title: 'مراجعة فروق استيراد Word',
+        icon: 'upload',
+        size: 'wide',
+        body:
+          `<p class="explain">تتم مقارنة فقرات ملف Word ببنود المسودة الحالية مع محاولة استعادة روابط الحقول تلقائيًا. لن يتغيّر المستند قبل موافقتك الصريحة.</p>` +
+          warnHtml +
+          `<div class="stack">${diffHtml}</div>`,
+        foot:
+          (report.changedCount ? btn('acceptDocxDiff', 'اعتماد الفروق على المسودة', 'check', 'primary') : '') +
+          cancel(),
+      });
+    } catch (e) {
+      failure(e);
+    }
+  }
+  function acceptDocxDiff() {
+    if (!pendingDocxDiff) return;
+    const nextDoc = DI.applyImportDiff(doc(), pendingDocxDiff);
+    pendingDocxDiff = null;
+    commitChange(() => nextDoc, 'استيراد فروق من Word');
+    closeDialog();
+    renderAll();
+    closeRails();
+    toast('طُبّقت الفروق المعتمدة مع الحفاظ على روابط الحقول المستعادة.');
+  }
   function helpDialog() {
     const body = `<div class="guide"><div class="notice ${store.persistent ? '' : 'warm'}">${localNote()} نموذج هندسي تجريبي. لا تُدخل معلومات شخصية أو وثائق عملاء. لا ينتج عقودًا معتمدة أو صالحة للتوقيع.</div>
- <div><h3>تحرير النص والحقول</h3><p>اضغط عنوان المستند لتغيير العنوان والمرجع. حرّر عنوان أي بند أو فقرته مباشرة. اضغط قيمة ملوّنة لتعديلها مرة واحدة في جميع المواضع، أو اضغط رمز الرابط إلى جوار الحقل لعرض مواضعه. اختر خصائص الحقل لتغيير نوعه أو اسمه.</p></div>
- <div><h3>البنود والمصدر</h3><p>اسحب البند داخل الفهرس، أو استخدم قائمة النقاط لنقله أو تكراره. تتيح نافذة المصدر إدخال <bdi># عنوان</bdi> ثم الفقرة وفيها [اسم الحقل] و**عبارة عريضة**. العناوين ثابتة ولا تتضمن حقولًا. اكتب الأرقام مثل <bdi>12500,75</bdi> أو <bdi>١٢٥٠٠٫٧٥</bdi>.</p></div>
- <div><h3>جرّب التعارض</h3><p>اختر «مستند جديد» ← «تجربة التكرار». طبّق A ثم جرّب B وC. يتوقّف الاعتماد إلى أن تُحسم القيم المتعارضة. الفراغ في المقترحات لا يمسح القيمة؛ أفرغ الحقل نفسه في لوحة البيانات للمسح الصريح.</p></div>
- <div><h3>الحفظ والإخراج</h3><p>يبدأ طلب الحفظ بعد هدوء الكتابة بنحو 0.8 ثانية. تعرض الساعة آخر 30 مراجعة و60 طلب إخراج. من «تصدير» يمكنك تنزيل Word أو فتح حوار الطباعة واختيار حفظ PDF. احتفظ بملف المشروع JSON للعمل لاحقًا من «مستنداتي»؛ يتضمن المحتوى والقيم الصريحة فقط وليس السجل.</p></div>
+ <div><h3>تحرير النص والحقول والإحالات</h3><p>اضغط عنوان المستند لتغيير العنوان والمرجع. حرّر عنوان أي بند أو فقرته مباشرة. اضغط قيمة ملوّنة لتعديلها مرة واحدة في جميع المواضع. من قائمة «إدراج حقل» يمكنك إدراج متغيّر أو إحالة ديناميكية إلى بند تتحدّث تلقائيًا عند الترتيب أو الشروط.</p></div>
+ <div><h3>سجل الأطراف، الشروط والإصدارات</h3><p>يتيح «سجل الأطراف» حفظ بيانات الأفراد والتعدّد والتمثيل وربطها بلقطات مجمدة لا تتأثر بتعديل السجل لاحقًا. يمكن ضبط «شرط ظهور البند» من قائمة نقاط البند، وحفظ إصدارات متتالية للقوالب، وتثبيت اعتماد مراجعة داخلي محلي للمراجعة دون ادعاء توقيع رسمي.</p></div>
+ <div><h3>جرّب التعارض واستيراد Word</h3><p>اختر «مستند جديد» ← «تجربة التكرار». طبّق A ثم جرّب B وC. كما يتيح «استيراد Word» فحص ملف DOCX وعرض تحذيرات العناصر غير المدعومة ومراجعة الفروق قبل الاعتماد.</p></div>
+ <div><h3>الحفظ والإخراج</h3><p>يبدأ الحفظ المحلي بعد هدوء الكتابة بنحو 0.8 ثانية على هذا الجهاز فقط دون أي مزامنة شبكية. تعرض الساعة آخر 30 مراجعة و60 طلب إخراج مع بصمة SHA-256 وإصدار التخطيط.</p></div>
  <div><h3>اختصارات</h3><p><code>Ctrl+S</code> حفظ محلي · <code>Ctrl+Z</code> تراجع · <code>Ctrl+Y</code> إعادة · <code>Ctrl+B</code> عريض للتحديد · <code>Ctrl+P</code> طباعة. استعمل ⌘ على ماك.</p></div>
- <p class="tiny">مَتْن · نسخة بحثية 0.1 · الخطوط: IBM Plex Sans Arabic وAmiri برخصة SIL OFL 1.1.</p></div>`;
+ <p class="tiny">مَتْن · نسخة سطح مكتب محلية 0.1 · الخطوط: IBM Plex Sans Arabic وAmiri برخصة SIL OFL 1.1.</p></div>`;
     modalOpen({
       title: 'دليل مَتْن',
       icon: 'help',
@@ -5499,11 +7424,30 @@ button[data-act='preview']:focus-visible {
       $('#import').value = '';
       $('#import').click();
     },
+    importDocx: () => {
+      $('#importDocxInput').value = '';
+      $('#importDocxInput').click();
+    },
+    acceptDocxDiff,
+    parties: partiesDialog,
+    newParty: () => partyFormDialog(),
+    editParty: (id) => partyFormDialog(id),
+    savePartyForm,
+    deleteParty: async (id) => {
+      await store.deleteParty(id);
+      toast('أُزيل الطرف من السجل المحلي (بقيت لقطات العقود السابقة محفوظة).');
+      await partiesDialog();
+    },
+    bindPartyPrompt,
+    doBindParty,
+    refreshPartyRole,
     meta: metaDialog,
     saveMeta,
     history: () => historyDialog(),
     receipts: () => historyDialog('receipts'),
     seeRevision: revisionDialog,
+    approvePrompt,
+    doApprove,
     restoreRevision: restore,
     fork,
     reloadLatest,
@@ -5524,6 +7468,8 @@ button[data-act='preview']:focus-visible {
     titleFocus: (id) => gotoSection(id, 'title'),
     fixSection: (id) => gotoSection(id, C.norm(findSection(id)?.title) ? 'text' : 'title'),
     sectionMenu: (id, b) => sectionMenu(b, id),
+    sectionRule: sectionRuleDialog,
+    saveSectionRule,
     moveUp: (id) => moveSection(id, doc().sections.findIndex((x) => x.id === id) - 1),
     moveDown: (id) => moveSection(id, doc().sections.findIndex((x) => x.id === id) + 1),
     addSection: () => addSection(),
@@ -5550,6 +7496,11 @@ button[data-act='preview']:focus-visible {
     bold: () => surface.bold(),
     insert: (_, b) => insertMenu(b),
     insertField: (id) => insertField(findField(id)),
+    insertRef: (sid) => {
+      const target = findSection(sid);
+      if (!target) return;
+      insertField({ id: 'ref.' + sid, label: 'إحالة: ' + (target.title || sid) });
+    },
     fieldNew: () => fieldDialog(),
     fieldEdit: fieldDialog,
     saveField,
@@ -5610,6 +7561,7 @@ button[data-act='preview']:focus-visible {
       if (e.target.dataset.field) selected('');
     });
     $('#import').addEventListener('change', (e) => importFile(e.target.files[0]));
+    $('#importDocxInput').addEventListener('change', (e) => handleDocxImport(e.target.files[0]));
     $('#dlg').addEventListener('input', (e) => {
       if (e.target.hasAttribute('data-prop')) refreshProposals();
       else if ($('#dialogError')) dialogError('');
@@ -5636,9 +7588,9 @@ button[data-act='preview']:focus-visible {
         e.preventDefault();
         run(key === 'y' || e.shiftKey ? 'redo' : 'undo');
       }
-      if (key === 'b' && e.target.closest('.bodyText')) {
+      if (key === 'b' && e.target.closest('.hText,.bodyText')) {
         e.preventDefault();
-        run('bold');
+        if (e.target.closest('.bodyText')) run('bold');
       }
     });
     const tocBox = $('#toc');

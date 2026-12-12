@@ -127,7 +127,14 @@
     return v;
   }
   function slots(t) {
-    return [...t.matchAll(REF)].map((m) => ({ key: m[1], start: m.index, length: m[0].length }));
+    return [...t.matchAll(REF)]
+      .filter((m) => !m[1].startsWith('ref.'))
+      .map((m) => ({ key: m[1], start: m.index, length: m[0].length }));
+  }
+  function clauseRefs(t) {
+    return [...t.matchAll(REF)]
+      .filter((m) => m[1].startsWith('ref.'))
+      .map((m) => ({ targetId: m[1].slice(4), start: m.index, length: m[0].length }));
   }
   function listSlots(doc) {
     const a = [];
@@ -228,6 +235,10 @@
         err('رمز غير معرّف في ' + (name || prefix(i)) + '؛ راجع المصدر', extra);
       if ((s.text.match(/\*\*/g) || []).length % 2)
         err('تنسيق عريض غير مغلق في ' + (name || prefix(i)), extra);
+      for (const cr of clauseRefs(s.text)) {
+        if (!doc.sections.some((t) => t.id === cr.targetId))
+          err('إحالة في ' + (name || prefix(i)) + ' إلى بند غير موجود', extra);
+      }
     });
     for (const o of spots) {
       if (!fs.has(o.key)) err('متغيّر غير معرّف في ' + prefix(o.section), { sid: o.sid });
@@ -267,6 +278,7 @@
   }
   function marked(doc, s) {
     const dict = new Map(doc.fields.map((f) => [f.id, f]));
+    const secIdx = new Map((doc.sections || []).map((x, idx) => [x.id, idx]));
     const out = [];
     let b = false;
     for (const part of s.text.split(/(\{\{[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}|\*\*)/g)) {
@@ -276,8 +288,18 @@
         continue;
       }
       if (/^\{\{[A-Za-z][A-Za-z0-9_.-]{0,79}\}\}$/.test(part)) {
-        const key = part.slice(2, -2),
-          f = dict.get(key);
+        const key = part.slice(2, -2);
+        if (key.startsWith('ref.')) {
+          const targetId = key.slice(4);
+          const idx = secIdx.get(targetId);
+          out.push({
+            text: idx !== undefined ? prefix(idx) : '[إحالة مفقودة]',
+            refTarget: targetId,
+            bold: b,
+          });
+          continue;
+        }
+        const f = dict.get(key);
         out.push({
           text: f ? (norm(f.value) ? format(f) : f.required ? '[' + f.label + ']' : '—') : '[' + key + ']',
           key,
@@ -445,11 +467,12 @@
     }
     return x;
   }
-  function snap(record, expected) {
+  function snap(record, expected, layoutVersion = 'matn-a4-v1') {
     if (!record || record.rev !== expected) die('STALE');
+    if (layoutVersion !== 'matn-a4-v1') die('إصدار التخطيط غير مدعوم: ' + layoutVersion);
     if (!assess(record.doc).ready) die('يلزم معالجة الملاحظات المانعة أولًا');
     let view = render(record.doc);
-    return freeze({ id: record.id, revision: record.rev, stamp: record.time, view });
+    return freeze({ id: record.id, revision: record.rev, stamp: record.time, layoutVersion, view });
   }
   return {
     clone,

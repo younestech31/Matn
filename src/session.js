@@ -47,9 +47,9 @@
       version++;
       notify();
     }
-    async function start(d, note = 'إنشاء المستند') {
+    async function start(d, note = 'إنشاء المستند', initialMeta = null) {
       if (lock) await lock;
-      const next = await store.save(C.id(), d, 0, note);
+      const next = await store.save(C.id(), d, 0, note, initialMeta);
       open(next);
       return next;
     }
@@ -134,11 +134,25 @@
       record = current;
       return record;
     }
-    async function receipt(pin, kind) {
+    async function receipt(pin, kind, sha256 = '') {
       if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
         throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
-      const next = await store.record(pin.id, pin.revision, kind).catch(error);
+      const lv = pin.layoutVersion || 'matn-a4-v1';
+      const next = await store.record(pin.id, pin.revision, kind, lv, sha256).catch(error);
+      if (store.recordArtifact && sha256) await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256);
       if (record.id === next.id && record.rev === next.rev) record = next;
+      return next;
+    }
+    async function updateMeta(updater) {
+      const r = await verified();
+      const next = await store.saveMeta(r.id, updater);
+      record = next;
+      return next;
+    }
+    async function approve(rev, reviewer, note = '') {
+      const r = await verified();
+      const next = await store.approve(r.id, rev, reviewer, note);
+      record = next;
       return next;
     }
     return {
@@ -150,6 +164,8 @@
       flush,
       verified,
       receipt,
+      updateMeta,
+      approve,
       get doc() {
         return doc;
       },

@@ -109,9 +109,17 @@
                 <i data-ic="code"></i>
                 المصدر النصّي
               </button>
+              <button data-act="parties">
+                <i data-ic="users"></i>
+                سجل الأطراف
+              </button>
               <button data-act="resolve">
                 <i data-ic="link"></i>
                 مراجعة التكرارات
+              </button>
+              <button data-act="importDocx">
+                <i data-ic="upload"></i>
+                استيراد Word
               </button>
               <button data-act="saveTemplate">
                 <i data-ic="grid"></i>
@@ -255,6 +263,12 @@
     <div id="popup" hidden role="menu"></div>
     <dialog id="dlg" aria-labelledby="dialogTitle"><div id="dialogContent"></div></dialog>
     <input type="file" id="import" accept=".json,application/json" hidden />
+    <input
+      type="file"
+      id="importDocxInput"
+      accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      hidden
+    />
     <div id="toaster" aria-live="polite"></div>
     <div id="printRoot"></div>
     <script>
