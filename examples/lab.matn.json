@@ -1,0 +1,47 @@
+{
+  "format": "matn-document",
+  "version": 1,
+  "document": {
+    "title": "تجربة ربط المتغيرات",
+    "ref": "DEMO-LAB",
+    "sample": true,
+    "fields": [
+      {
+        "id": "name",
+        "label": "اسم الطرف",
+        "kind": "person",
+        "required": true,
+        "group": "بيانات الاختبار",
+        "value": "طرف تجريبي ألف"
+      },
+      {
+        "id": "reference",
+        "label": "مرجع الملف",
+        "kind": "code",
+        "required": true,
+        "group": "بيانات الاختبار",
+        "value": "REF-01"
+      }
+    ],
+    "sections": [
+      {
+        "id": "attend",
+        "title": "حضر",
+        "text": "الطرف التجريبي: {{name}}.",
+        "align": "right"
+      },
+      {
+        "id": "define",
+        "title": "التعيين",
+        "text": "مرجع التجربة: {{reference}}.",
+        "align": "right"
+      },
+      {
+        "id": "review",
+        "title": "المراجعة",
+        "text": "الطرف: {{name}}، المرجع: {{reference}}. بيانات افتراضية لا تُعتمد.",
+        "align": "right"
+      }
+    ]
+  }
+}

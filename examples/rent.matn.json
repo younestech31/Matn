@@ -1,0 +1,99 @@
+{
+  "format": "matn-document",
+  "version": 1,
+  "document": {
+    "title": "عقد إيجار سكني",
+    "ref": "DEMO-RENT",
+    "sample": false,
+    "fields": [
+      {
+        "id": "owner",
+        "label": "اسم المؤجر",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": ""
+      },
+      {
+        "id": "tenant",
+        "label": "اسم المستأجر",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": ""
+      },
+      {
+        "id": "address",
+        "label": "عنوان السكن",
+        "kind": "text",
+        "required": true,
+        "group": "العين المؤجرة",
+        "value": ""
+      },
+      {
+        "id": "rooms",
+        "label": "عدد الغرف",
+        "kind": "number",
+        "required": true,
+        "group": "العين المؤجرة",
+        "value": ""
+      },
+      {
+        "id": "start",
+        "label": "بداية الإيجار",
+        "kind": "date",
+        "required": true,
+        "group": "مدة الإيجار",
+        "value": ""
+      },
+      {
+        "id": "duration",
+        "label": "مدة الإيجار",
+        "kind": "duration",
+        "required": true,
+        "group": "مدة الإيجار",
+        "value": ""
+      },
+      {
+        "id": "rent",
+        "label": "الإيجار الشهري",
+        "kind": "money",
+        "required": true,
+        "group": "الأجرة",
+        "value": ""
+      }
+    ],
+    "sections": [
+      {
+        "id": "parties",
+        "title": "أطراف الإيجار",
+        "text": "تتعلّق هذه المسوّدة بالمؤجر {{owner}} والمستأجر {{tenant}}.",
+        "align": "right"
+      },
+      {
+        "id": "place",
+        "title": "وصف السكن",
+        "text": "محلّ الإيجار سكن بعنوان {{address}}، وعدد غرفه {{rooms}}.",
+        "align": "right"
+      },
+      {
+        "id": "duration",
+        "title": "مدة الإيجار",
+        "text": "يقترح الطرفان مدة قدرها {{duration}} تبدأ بتاريخ {{start}}.",
+        "align": "right"
+      },
+      {
+        "id": "rent",
+        "title": "الأجرة",
+        "text": "الأجرة الشهرية المقترحة هي {{rent}}. تُستكمل شروط الأداء والضمان بعد المراجعة.",
+        "align": "right"
+      },
+      {
+        "id": "handover",
+        "title": "حالة السكن",
+        "text": "يُعدّ {{owner}} و{{tenant}} محضرًا يصف حالة السكن عند التسليم.",
+        "align": "right"
+      }
+    ]
+  }
+}

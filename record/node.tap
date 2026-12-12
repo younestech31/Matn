@@ -1,0 +1,170 @@
+TAP version 13
+# Subtest: 01 | sale: eight definitions, twelve slots, six clauses, one usable document
+ok 1 - 01 | sale: eight definitions, twelve slots, six clauses, one usable document
+  ---
+  duration_ms: 3.325862
+  ...
+# Subtest: 02 | changing one party updates every run, not the clauses or the other party
+ok 2 - 02 | changing one party updates every run, not the clauses or the other party
+  ---
+  duration_ms: 0.966667
+  ...
+# Subtest: 03 | empirical fixture A replayed under the independent rule
+ok 3 - 03 | empirical fixture A replayed under the independent rule
+  ---
+  duration_ms: 0.522213
+  ...
+# Subtest: 04 | empirical fixture B replayed under the independent rule
+ok 4 - 04 | empirical fixture B replayed under the independent rule
+  ---
+  duration_ms: 0.322455
+  ...
+# Subtest: 05 | empirical fixture C replayed under the independent rule
+ok 5 - 05 | empirical fixture C replayed under the independent rule
+  ---
+  duration_ms: 0.241018
+  ...
+# Subtest: 06 | blanks never clear; explicit clear blocks export of a used mandatory field
+ok 6 - 06 | blanks never clear; explicit clear blocks export of a used mandatory field
+  ---
+  duration_ms: 0.3899
+  ...
+# Subtest: 07 | unknown field, invalid proposals and a conflicting group reject atomically
+ok 7 - 07 | unknown field, invalid proposals and a conflicting group reject atomically
+  ---
+  duration_ms: 1.074649
+  ...
+# Subtest: 08 | NFC equivalence accepted; Arabic spelling and diacritics are not guessed
+ok 8 - 08 | NFC equivalence accepted; Arabic spelling and diacritics are not guessed
+  ---
+  duration_ms: 0.243083
+  ...
+# Subtest: 09 | Arabic and Persian decimal input, Algerian presentation, exact string arithmetic
+ok 9 - 09 | Arabic and Persian decimal input, Algerian presentation, exact string arithmetic
+  ---
+  duration_ms: 0.594615
+  ...
+# Subtest: 10 | reject ambiguous grouping, excessive precision, scientific, negative, invalid durations
+ok 10 - 10 | reject ambiguous grouping, excessive precision, scientific, negative, invalid durations
+  ---
+  duration_ms: 0.300988
+  ...
+# Subtest: 11 | a Gregorian date must be real; presentation uses the Algerian month name
+ok 11 - 11 | a Gregorian date must be real; presentation uses the Algerian month name
+  ---
+  duration_ms: 0.141875
+  ...
+# Subtest: 12 | interpolation is one-pass: a field value cannot invoke a second variable or markup
+ok 12 - 12 | interpolation is one-pass: a field value cannot invoke a second variable or markup
+  ---
+  duration_ms: 0.267906
+  ...
+# Subtest: 13 | source round trip keeps definitions, values, clause IDs, alignment, repeated links
+ok 13 - 13 | source round trip keeps definitions, values, clause IDs, alignment, repeated links
+  ---
+  duration_ms: 0.842245
+  ...
+# Subtest: 14 | new bracketed names in source are created once and survive label rename by ID
+ok 14 - 14 | new bracketed names in source are created once and survive label rename by ID
+  ---
+  duration_ms: 1.575172
+  ...
+# Subtest: 15 | reject source without proper headings or with malformed slot syntax
+ok 15 - 15 | reject source without proper headings or with malformed slot syntax
+  ---
+  duration_ms: 0.689993
+  ...
+# Subtest: 16 | invalid marks, missing content, title and dangling refs stop the snapshot
+ok 16 - 16 | invalid marks, missing content, title and dangling refs stop the snapshot
+  ---
+  duration_ms: 1.932819
+  ...
+# Subtest: 17 | unused declarations and optional empty fields are distinguished
+ok 17 - 17 | unused declarations and optional empty fields are distinguished
+  ---
+  duration_ms: 0.203902
+  ...
+# Subtest: 18 | warning, not proof: matching party labels and reverse dates are advisory
+ok 18 - 18 | warning, not proof: matching party labels and reverse dates are advisory
+  ---
+  duration_ms: 0.315645
+  ...
+# Subtest: 19 | strict local project envelope, no duplicate field IDs or names, no dangling imports
+ok 19 - 19 | strict local project envelope, no duplicate field IDs or names, no dangling imports
+  ---
+  duration_ms: 0.776268
+  ...
+# Subtest: 20 | local source limits reject missing or too many clauses, overlong texts, illegal XML
+ok 20 - 20 | local source limits reject missing or too many clauses, overlong texts, illegal XML
+  ---
+  duration_ms: 1.010154
+  ...
+# Subtest: 21 | creating an empty template does not alter the original document or the static words
+ok 21 - 21 | creating an empty template does not alter the original document or the static words
+  ---
+  duration_ms: 0.244857
+  ...
+# Subtest: 22 | same-content commit is a no-op, stale writers cannot replace a head
+ok 22 - 22 | same-content commit is a no-op, stale writers cannot replace a head
+  ---
+  duration_ms: 1.015111
+  ...
+# Subtest: 23 | latest thirty revisions are kept and a restore appends, never rewinds head
+ok 23 - 23 | latest thirty revisions are kept and a restore appends, never rewinds head
+  ---
+  duration_ms: 2.691988
+  ...
+# Subtest: 24 | export pin is deep-frozen, detached, revision-bound and yields deterministic ZIP bytes
+ok 24 - 24 | export pin is deep-frozen, detached, revision-bound and yields deterministic ZIP bytes
+  ---
+  duration_ms: 2.257795
+  ...
+# Subtest: 25 | no IndexedDB -> honest volatile state; a diff persists, no-op saves do not diverge
+ok 25 - 25 | no IndexedDB -> honest volatile state; a diff persists, no-op saves do not diverge
+  ---
+  duration_ms: 5.133119
+  ...
+# Subtest: 26 | pending requests serialize; edits while a save is in flight cannot go missing
+ok 26 - 26 | pending requests serialize; edits while a save is in flight cannot go missing
+  ---
+  duration_ms: 1.984078
+  ...
+# Subtest: 27 | independent sessions: stale edit refused, latest data kept, local work can fork
+ok 27 - 27 | independent sessions: stale edit refused, latest data kept, local work can fork
+  ---
+  duration_ms: 1.728126
+  ...
+# Subtest: 28 | grouped keyboard edits: undo, redo, branching undo and no extra revision
+ok 28 - 28 | grouped keyboard edits: undo, redo, branching undo and no extra revision
+  ---
+  duration_ms: 1.060035
+  ...
+# Subtest: 29 | stale receipts do not get mixed into a newer revision; latest 60 receipts survive
+ok 29 - 29 | stale receipts do not get mixed into a newer revision; latest 60 receipts survive
+  ---
+  duration_ms: 9.865006
+  ...
+# Subtest: 30 | refused writes keep dirty state and can be retried without overwriting old content
+ok 30 - 30 | refused writes keep dirty state and can be retried without overwriting old content
+  ---
+  duration_ms: 0.907475
+  ...
+# Subtest: 31 | debounced save commits final text, not every keystroke
+ok 31 - 31 | debounced save commits final text, not every keystroke
+  ---
+  duration_ms: 60.631479
+  ...
+# Subtest: 32 | saved templates contain no field values and do not share mutable references
+ok 32 - 32 | saved templates contain no field values and do not share mutable references
+  ---
+  duration_ms: 1.055397
+  ...
+1..32
+# tests 32
+# suites 0
+# pass 32
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 191.343914

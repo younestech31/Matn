@@ -1,0 +1,21 @@
+test_01_office_isolation_and_reader (__main__.TestEngine.test_01_office_isolation_and_reader) ... ok
+test_02_replay_precedes_revision_check_but_never_permission (__main__.TestEngine.test_02_replay_precedes_revision_check_but_never_permission) ... ok
+test_03_same_key_other_payload_rejected_and_stale_not_written (__main__.TestEngine.test_03_same_key_other_payload_rejected_and_stale_not_written) ... ok
+test_04_equivalent_document_skips_revision_not_receipt (__main__.TestEngine.test_04_equivalent_document_skips_revision_not_receipt) ... ok
+test_05_conflicts_and_invalid_proposals_roll_back_entire_group (__main__.TestEngine.test_05_conflicts_and_invalid_proposals_roll_back_entire_group) ... ok
+test_06_empty_proposal_no_op_explicit_clear_prevents_export (__main__.TestEngine.test_06_empty_proposal_no_op_explicit_clear_prevents_export) ... ok
+test_07_restore_appends_and_keeps_old_revision (__main__.TestEngine.test_07_restore_appends_and_keeps_old_revision) ... ok
+test_08_transaction_receipt_failure_cannot_advance_head (__main__.TestEngine.test_08_transaction_receipt_failure_cannot_advance_head) ... ok
+test_09_immutable_revision_and_forward_only_head (__main__.TestEngine.test_09_immutable_revision_and_forward_only_head) ... ok
+test_10_concurrent_connections_one_wins_one_stale (__main__.TestEngine.test_10_concurrent_connections_one_wins_one_stale) ... ok
+test_11_deduplicated_intent_and_artifact_and_access (__main__.TestEngine.test_11_deduplicated_intent_and_artifact_and_access) ... ok
+test_12_worker_always_renders_pinned_revision_not_latest_head (__main__.TestEngine.test_12_worker_always_renders_pinned_revision_not_latest_head) ... ok
+test_13_renderer_version_mismatch_is_not_silently_substituted (__main__.TestEngine.test_13_renderer_version_mismatch_is_not_silently_substituted) ... ok
+test_14_bad_command_or_project_does_not_create_receipts (__main__.TestEngine.test_14_bad_command_or_project_does_not_create_receipts) ... ok
+test_15_fresh_connection_finds_committed_receipt_after_lost_response (__main__.TestEngine.test_15_fresh_connection_finds_committed_receipt_after_lost_response) ... ok
+test_16_fresh_worker_finds_persistent_intent_after_program_exit (__main__.TestEngine.test_16_fresh_worker_finds_persistent_intent_after_program_exit) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.878s
+
+OK

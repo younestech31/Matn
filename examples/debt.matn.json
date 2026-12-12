@@ -1,0 +1,77 @@
+{
+  "format": "matn-document",
+  "version": 1,
+  "document": {
+    "title": "إقرار بدين",
+    "ref": "DEMO-DEBT",
+    "sample": false,
+    "fields": [
+      {
+        "id": "debtor",
+        "label": "اسم المدين",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": ""
+      },
+      {
+        "id": "lender",
+        "label": "اسم الدائن",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": ""
+      },
+      {
+        "id": "total",
+        "label": "قيمة الدين",
+        "kind": "money",
+        "required": true,
+        "group": "الدين",
+        "value": ""
+      },
+      {
+        "id": "due",
+        "label": "الأجل المقترح",
+        "kind": "date",
+        "required": true,
+        "group": "الدين",
+        "value": ""
+      },
+      {
+        "id": "ref",
+        "label": "مرجع المستند",
+        "kind": "code",
+        "required": true,
+        "group": "المرفقات",
+        "value": ""
+      }
+    ],
+    "sections": [
+      {
+        "id": "persons",
+        "title": "الأطراف",
+        "text": "تتعلّق مسوّدة الإقرار بكلّ من {{debtor}} بصفته المدين و{{lender}} بصفته الدائن.",
+        "align": "right"
+      },
+      {
+        "id": "amount",
+        "title": "مبلغ الدين",
+        "text": "تبلغ قيمة الدين محلّ المراجعة {{total}} وفق المستند ذي المرجع {{ref}}.",
+        "align": "right"
+      },
+      {
+        "id": "due",
+        "title": "الأجل والوفاء",
+        "text": "تاريخ الوفاء المقترح هو {{due}}. تُستكمل كيفية الأداء بين {{debtor}} و{{lender}} قبل اعتماد أي اتفاق.",
+        "align": "right"
+      },
+      {
+        "id": "review",
+        "title": "المراجعة",
+        "text": "تُراجع هوية الطرفين وأصل الدين والمستندات المؤيدة قبل توقيع أي محرّر.",
+        "align": "right"
+      }
+    ]
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "scope": "One authorized test draft, editor 4.x. Outputs of controlled trials, not the general algorithm.",
+  "arrayOrder": [
+    "party.first",
+    "party.repeated",
+    "ref.first",
+    "ref.repeated"
+  ],
+  "blank": "empty string; null means not measured",
+  "reintroduced": "After typing the bracketed source again into the same draft and opening the dynamic form. Not a simple browser reload of resolved text. Trial B used المطابقة; the reintroduced source was the original three-heading fixture with المراجعة.",
+  "cases": [
+    {
+      "id": "A",
+      "title": "تعبئة واحدة لكل اسم",
+      "thirdHeading": "المراجعة",
+      "entered": [
+        "طرف تجريبي ألف",
+        "",
+        "REF-Q7M4",
+        ""
+      ],
+      "rendered": [
+        "طرف تجريبي ألف",
+        "طرف تجريبي ألف",
+        "REF-Q7M4",
+        "REF-Q7M4"
+      ],
+      "reintroduced": null,
+      "docx": false
+    },
+    {
+      "id": "B",
+      "title": "الاسم الأول ثم الثاني",
+      "thirdHeading": "المطابقة",
+      "entered": [
+        "طرف تجريبي ألف",
+        "طرف تجريبي باء",
+        "REF-Q7M4",
+        ""
+      ],
+      "rendered": [
+        "طرف تجريبي ألف",
+        "طرف تجريبي ألف",
+        "REF-Q7M4",
+        "REF-Q7M4"
+      ],
+      "reintroduced": [
+        "طرف تجريبي باء",
+        "طرف تجريبي باء",
+        "",
+        ""
+      ],
+      "docx": false
+    },
+    {
+      "id": "C",
+      "title": "عكس الترتيب",
+      "thirdHeading": "المراجعة",
+      "entered": [
+        "طرف تجريبي باء",
+        "طرف تجريبي ألف",
+        "",
+        "REF-Q7M4"
+      ],
+      "rendered": [
+        "طرف تجريبي باء",
+        "طرف تجريبي باء",
+        "REF-Q7M4",
+        "REF-Q7M4"
+      ],
+      "reintroduced": [
+        "طرف تجريبي ألف",
+        "طرف تجريبي ألف",
+        "REF-Q7M4",
+        "REF-Q7M4"
+      ],
+      "docx": true
+    }
+  ]
+}

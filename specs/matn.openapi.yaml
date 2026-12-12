@@ -1,0 +1,552 @@
+openapi: 3.1.0
+info:
+  title: Matn commands and artifacts — proposed HTTP adapter
+  version: 0.1.0
+  description: Design contract, not a deployed server. Maps a future authenticated boundary onto the included offline
+    command engine. The active office and actor MUST come from trusted server context, never from JSON. The HTML editor
+    does not call this API.
+security:
+- identity: []
+paths:
+  /v1/commands:
+    post:
+      summary: Atomically accept a command and return its receipt
+      operationId: submitCommand
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        description: Per office and principal, one key per logical intent. Reuse with identical input after a timeout
+          only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+            examples:
+              twoInputs:
+                value:
+                  op: bind
+                  draft: D-1
+                  expected: 4
+                  entries:
+                  - key: seller
+                    value: تجربة ألف
+                  - key: seller
+                    value: ''
+              queueDocx:
+                value:
+                  op: export
+                  draft: D-1
+                  expected: 5
+      responses:
+        '200':
+          description: Committed receipt. For export this only confirms the durable intent; it is not a download confirmation.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/WriteReceipt'
+                - $ref: '#/components/schemas/ExportPin'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '409':
+          $ref: '#/components/responses/E409'
+        '413':
+          $ref: '#/components/responses/E413'
+        '422':
+          $ref: '#/components/responses/E422'
+        '503':
+          $ref: '#/components/responses/E503'
+  /v1/drafts/{draft}:
+    get:
+      summary: Read an authorized head or specific immutable revision
+      operationId: readDraft
+      parameters:
+      - in: path
+        name: draft
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+      - name: revision
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+      responses:
+        '200':
+          description: 'Revision plus portable content. The adapter should send Cache-Control: no-store.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '503':
+          $ref: '#/components/responses/E503'
+  /v1/exports/{job}:
+    get:
+      summary: Read an authorized rendered document by immutable job key
+      operationId: readArtifact
+      parameters:
+      - in: path
+        name: job
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+      responses:
+        '200':
+          description: Verified bytes. The file hash is distinct from the project hash.
+          headers:
+            X-Content-SHA256:
+              schema:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+        '202':
+          description: 'PENDING: still an intent without an artifact.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '503':
+          $ref: '#/components/responses/E503'
+components:
+  securitySchemes:
+    identity:
+      type: http
+      scheme: bearer
+      description: Adapter only; user authentication is not included.
+  schemas:
+    Project:
+      type: object
+      additionalProperties: false
+      required:
+      - format
+      - version
+      - document
+      properties:
+        format:
+          const: matn-document
+        version:
+          const: 1
+        document:
+          type: object
+          additionalProperties: false
+          required:
+          - title
+          - ref
+          - sample
+          - fields
+          - sections
+          properties:
+            title:
+              type: string
+              minLength: 0
+              maxLength: 130
+            ref:
+              type: string
+              minLength: 0
+              maxLength: 60
+            sample:
+              type: boolean
+            fields:
+              type: array
+              minItems: 0
+              maxItems: 350
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - id
+                - label
+                - kind
+                - group
+                - required
+                - value
+                properties:
+                  id:
+                    type: string
+                    pattern: ^[A-Za-z][A-Za-z0-9_.-]{0,79}$
+                    not:
+                      enum:
+                      - constructor
+                      - prototype
+                      - __proto__
+                  label:
+                    type: string
+                    minLength: 1
+                    maxLength: 70
+                  kind:
+                    enum:
+                    - person
+                    - text
+                    - date
+                    - money
+                    - area
+                    - number
+                    - duration
+                    - code
+                  group:
+                    type: string
+                    minLength: 1
+                    maxLength: 40
+                  required:
+                    type: boolean
+                  value:
+                    type: string
+                    minLength: 0
+                    maxLength: 400
+            sections:
+              type: array
+              minItems: 1
+              maxItems: 150
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - id
+                - title
+                - text
+                - align
+                properties:
+                  id:
+                    type: string
+                    pattern: ^[A-Za-z][A-Za-z0-9_.-]{0,79}$
+                    not:
+                      enum:
+                      - constructor
+                      - prototype
+                      - __proto__
+                  title:
+                    type: string
+                    minLength: 0
+                    maxLength: 150
+                  text:
+                    type: string
+                    minLength: 0
+                    maxLength: 30000
+                  align:
+                    enum:
+                    - right
+                    - center
+                    - left
+                    - justify
+      description: 'Portable Matn v1 interchange. Internal slot syntax: {{fieldId}}. Raw values are strings. The domain
+        also checks NFC labels, unique keys, source and occurrence bounds, XML characters and document references.
+        A structurally valid draft need not be export-ready.'
+    Create:
+      type: object
+      additionalProperties: false
+      required:
+      - op
+      - draft
+      - project
+      properties:
+        op:
+          const: create
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        project:
+          $ref: '#/components/schemas/Project'
+    Replace:
+      type: object
+      additionalProperties: false
+      required:
+      - op
+      - draft
+      - expected
+      - project
+      properties:
+        op:
+          const: replace
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        expected:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        project:
+          $ref: '#/components/schemas/Project'
+    Bind:
+      type: object
+      additionalProperties: false
+      required:
+      - op
+      - draft
+      - expected
+      - entries
+      properties:
+        op:
+          const: bind
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        expected:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        entries:
+          type: array
+          minItems: 0
+          maxItems: 2500
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - key
+            - value
+            properties:
+              key:
+                type: string
+                pattern: ^[A-Za-z][A-Za-z0-9_.-]{0,79}$
+                not:
+                  enum:
+                  - constructor
+                  - prototype
+                  - __proto__
+              value:
+                type: string
+                minLength: 0
+                maxLength: 400
+        clear:
+          type: array
+          minItems: 0
+          maxItems: 350
+          items:
+            type: string
+            pattern: ^[A-Za-z][A-Za-z0-9_.-]{0,79}$
+            not:
+              enum:
+              - constructor
+              - prototype
+              - __proto__
+    Restore:
+      type: object
+      additionalProperties: false
+      required:
+      - op
+      - draft
+      - expected
+      - fromRevision
+      properties:
+        op:
+          const: restore
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        expected:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        fromRevision:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    Export:
+      type: object
+      additionalProperties: false
+      required:
+      - op
+      - draft
+      - expected
+      properties:
+        op:
+          const: export
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        expected:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    Command:
+      oneOf:
+      - $ref: '#/components/schemas/Create'
+      - $ref: '#/components/schemas/Replace'
+      - $ref: '#/components/schemas/Bind'
+      - $ref: '#/components/schemas/Restore'
+      - $ref: '#/components/schemas/Export'
+    WriteReceipt:
+      type: object
+      additionalProperties: false
+      required:
+      - draft
+      - rev
+      - changed
+      - sha256
+      - ready
+      - errorCount
+      - noteCount
+      properties:
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        rev:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        changed:
+          type: boolean
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        ready:
+          type: boolean
+        errorCount:
+          type: integer
+          minimum: 0
+        noteCount:
+          type: integer
+          minimum: 0
+    ExportPin:
+      type: object
+      additionalProperties: false
+      required:
+      - draft
+      - rev
+      - job
+      - sha256
+      - layout
+      - renderer
+      - format
+      properties:
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        rev:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        job:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        layout:
+          type: string
+          minLength: 1
+          maxLength: 100
+        renderer:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        format:
+          const: docx
+    Snapshot:
+      type: object
+      additionalProperties: false
+      required:
+      - draft
+      - rev
+      - ready
+      - sha256
+      - project
+      properties:
+        draft:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$
+        rev:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        ready:
+          type: boolean
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        project:
+          $ref: '#/components/schemas/Project'
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 50
+        details:
+          type: object
+  responses:
+    E400:
+      description: 'INVALID_COMMAND: malformed data, unsupported command or unexpected property.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E401:
+      description: No authenticated principal. Authentication is not implemented in the offline prototype.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E403:
+      description: 'FORBIDDEN: membership missing, revoked or insufficient for the operation.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E404:
+      description: 'NOT_FOUND: no visible resource within the active office.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E409:
+      description: STALE with the current head, KEY_REUSE or ALREADY_EXISTS. Never silently overwrite.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E413:
+      description: 'TOO_LARGE: limit command bytes before parsing and after normalization.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E422:
+      description: CONFLICT (field keys only), INVALID_VALUE, INVALID_PROJECT or NOT_READY. No partial commit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E503:
+      description: Service or pinned renderer unavailable. Retry transient failures with the same idempotency key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

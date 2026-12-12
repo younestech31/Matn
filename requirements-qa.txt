@@ -1,0 +1,6 @@
+# Optional QA tools. The standalone app and core service have no npm / pip dependencies.
+playwright>=1.50,<2
+python-docx>=1.1,<2
+PyYAML>=6,<7
+jsonschema>=4.20,<5
+openapi-spec-validator==0.7.2

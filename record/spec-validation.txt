@@ -1,0 +1,2 @@
+OK: OpenAPI 3.1 design, JSON Schema 2020-12, 5 portable examples
+OK: five command shapes, five local receipts and a read result matched the proposed schemas. No HTTP server was used.

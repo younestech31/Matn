@@ -1,0 +1,21 @@
+OK 01 | First run: full fictional sale, IndexedDB, six clauses, twelve links
+OK 02 | Sale DOCX: 14 visible body paragraphs exactly equal the preview; parse, CRC, footer and RTL
+OK 03 | Single binding edits all three occurrences; source and links survive auto-save, manual save and reload
+OK 04 | Edited DOCX: HTML/XML-sensitive literal values, Arabic decimal parsing, date, title and multiline body agree
+OK 05 | Restoring an old snapshot appends a new head while preserving earlier history
+OK 06 | Required blank and zero area block both preview download and the direct Word action; audit links focus the error
+OK 07 | Intercepted print call: markup equals the preview; Chromium headless A4 produced a PDF (not physical print proof)
+OK 08 | Portable JSON project import rejects an invalid format and creates a separate document without history
+OK 09 | Saved local template clears typed values and reference while preserving the structure
+OK 10 | Case A: one non-empty value per key fills both positions and saves once
+OK 11 | Case B: group-wide rejection; cancelling discards even the non-conflicting reference edit
+OK 12 | Case C: reverse order also blocks, then explicit choice survives reopen, proposal form and all 8 DOCX paragraphs
+OK 13 | Bracket grammar, duplicate consolidation, field rename by ID, search and per-occurrence navigation
+OK 14 | Editable paragraphs: end-of-line caret, bold selection, alignment, slot insertion and undo/redo
+OK 15 | Clause add, reorder, clone and delete; field add/delete and title metadata persist after reload
+OK 16 | Independent rent and debt starters have separate types, clauses and intentionally empty fields
+OK 17 | Two real tabs share IndexedDB: stale write stopped, local fork preserved, original head intact
+OK 18 | 10 viewport widths 320–1440: no base horizontal overflow; 390px field panel, outline and preview usable
+OK 19 | Sandboxed allow-scripts iframe uses declared temporary memory; preview still usable without IndexedDB
+OK 20 | Zero observed external HTTP(S)/WS requests and zero uncaught page errors during the suite
+PASS | 20 workflows; DOCX paragraph pairs: 36; no external requests.

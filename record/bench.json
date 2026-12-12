@@ -1,0 +1,63 @@
+{
+  "unit": "ms",
+  "note": "Single isolated run. No network, editing UI, storage, Word or printing. Not an SLA or comparison with the sample site.",
+  "iterations": 100,
+  "warmups": 10,
+  "node": "v20.20.2",
+  "results": [
+    {
+      "sections": 6,
+      "fields": 8,
+      "slots": 12,
+      "docxBytes": 18105,
+      "normalizeCheckRender": {
+        "median": 0.09,
+        "p95": 0.287
+      },
+      "resolveBatch": {
+        "median": 0.022,
+        "p95": 0.046
+      },
+      "emitDocx": {
+        "median": 0.148,
+        "p95": 0.363
+      }
+    },
+    {
+      "sections": 60,
+      "fields": 80,
+      "slots": 120,
+      "docxBytes": 136459,
+      "normalizeCheckRender": {
+        "median": 0.734,
+        "p95": 1.284
+      },
+      "resolveBatch": {
+        "median": 0.185,
+        "p95": 0.267
+      },
+      "emitDocx": {
+        "median": 1.216,
+        "p95": 1.766
+      }
+    },
+    {
+      "sections": 150,
+      "fields": 200,
+      "slots": 300,
+      "docxBytes": 333505,
+      "normalizeCheckRender": {
+        "median": 2.368,
+        "p95": 2.815
+      },
+      "resolveBatch": {
+        "median": 0.386,
+        "p95": 0.504
+      },
+      "emitDocx": {
+        "median": 2.844,
+        "p95": 3.34
+      }
+    }
+  ]
+}

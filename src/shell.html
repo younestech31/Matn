@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; font-src data:; img-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>مَتْن — محرّر العقود</title>
+    <style>
+      /*FONTS*/
+      /*STYLES*/
+    </style>
+  </head>
+  <body>
+    <div id="workbench">
+      <header class="top">
+        <div class="brand" aria-label="مَتْن">
+          <svg width="38" height="38" viewBox="0 0 44 44" aria-hidden="true">
+            <rect width="44" height="44" rx="12" fill="#10654f" />
+            <path d="m22 6 12 15-6.5 10h-11L10 21z" fill="#f7fbf6" />
+            <path d="M22 6v14" stroke="#10654f" stroke-width="2" />
+            <circle cx="22" cy="21" r="3.1" fill="#10654f" />
+            <path d="M16 35h12" stroke="#e3bc7d" stroke-width="2.7" stroke-linecap="round" />
+          </svg>
+          <span>مَتْن</span>
+        </div>
+        <span class="divider brand-sep"></span>
+        <div class="crumb">
+          <button id="files" class="textbtn" data-act="files" title="المستندات المحلية">
+            <i data-ic="folder"></i>
+            <span>مستنداتي</span>
+          </button>
+          <span class="crumbmark"><i data-ic="next" data-size="15"></i></span>
+          <button class="edit-name" id="titleEdit" data-act="meta" title="تعديل اسم العقد ومرجعه">
+            <span id="docName">مسودة</span>
+            <i data-ic="pen" data-size="14"></i>
+          </button>
+          <span class="draft-tag">مسودة</span>
+        </div>
+        <div class="top-actions">
+          <button
+            class="saveStatus"
+            id="saveStatus"
+            data-act="save"
+            title="حفظ المراجعة على هذا الجهاز"
+            aria-live="polite"
+          ></button>
+          <span class="divider save-sep"></span>
+          <button
+            class="iconbtn history-btn"
+            data-act="history"
+            title="سجل المراجعات والتصدير"
+            aria-label="سجل المراجعات والتصدير"
+          >
+            <i data-ic="clock" data-size="20"></i>
+          </button>
+          <button class="btn outline preview" data-act="preview" title="معاينة المستند">
+            <i data-ic="eye"></i>
+            <span>معاينة</span>
+          </button>
+          <button class="btn primary" data-act="export" id="exportBtn">
+            <i data-ic="download"></i>
+            <span>تصدير</span>
+            <i data-ic="down" data-size="15"></i>
+          </button>
+        </div>
+      </header>
+      <div class="phoneBar">
+        <button class="textbtn" data-act="outline">
+          <i data-ic="list"></i>
+          البنود
+        </button>
+        <button class="textbtn" data-act="fields">
+          <i data-ic="field"></i>
+          الحقول
+        </button>
+        <button class="textbtn" data-act="issues">
+          <i data-ic="listCheck"></i>
+          التدقيق
+        </button>
+        <button class="textbtn" data-act="history">
+          <i data-ic="clock"></i>
+          المراجعات
+        </button>
+      </div>
+      <div class="desk">
+        <aside id="outline" class="rail right" aria-label="لوحة بنود العقد">
+          <div class="railTitle">
+            <div class="titleline">
+              <strong>فهرس البنود</strong>
+              <b class="number" id="count"></b>
+            </div>
+            <button class="iconbtn rail-x" data-act="closeRails" aria-label="إغلاق">
+              <i data-ic="close"></i>
+            </button>
+          </div>
+          <div class="outline-scroll">
+            <nav id="toc" aria-label="التنقل بين البنود"></nav>
+            <button class="addSect" data-act="addSection">
+              <i data-ic="plus" data-size="17"></i>
+              إضافة بند
+            </button>
+            <div class="toolgroup">
+              <div class="sectionlabel">أدوات المستند</div>
+              <button data-act="source">
+                <i data-ic="code"></i>
+                المصدر النصّي
+              </button>
+              <button data-act="resolve">
+                <i data-ic="link"></i>
+                مراجعة التكرارات
+              </button>
+              <button data-act="saveTemplate">
+                <i data-ic="grid"></i>
+                حفظ كقالب
+              </button>
+            </div>
+          </div>
+          <div class="railFoot">
+            <button class="btn outline" data-act="new">
+              <i data-ic="plus"></i>
+              مستند جديد
+            </button>
+            <button
+              class="iconbtn help"
+              data-act="help"
+              title="دليل الاستخدام"
+              aria-label="دليل الاستخدام"
+            >
+              <i data-ic="help" data-size="20"></i>
+            </button>
+          </div>
+        </aside>
+        <main class="workspace">
+          <div class="toolbar" id="toolbar" role="toolbar" aria-label="أدوات التحرير">
+            <div class="toolset editTools">
+              <button
+                class="iconbtn"
+                id="undoBtn"
+                data-act="undo"
+                title="تراجع Ctrl+Z"
+                aria-label="تراجع"
+              >
+                <i data-ic="redo"></i>
+              </button>
+              <button
+                class="iconbtn"
+                id="redoBtn"
+                data-act="redo"
+                title="إعادة Ctrl+Y"
+                aria-label="إعادة"
+              >
+                <i data-ic="undo"></i>
+              </button>
+              <span class="divider"></span>
+              <button class="iconbtn" data-act="bold" title="نص عريض Ctrl+B" aria-label="نص عريض">
+                <i data-ic="bold"></i>
+              </button>
+              <button
+                class="iconbtn"
+                id="alignBtn"
+                data-act="align"
+                title="محاذاة البند"
+                aria-label="محاذاة البند"
+              >
+                <i data-ic="right"></i>
+                <i data-ic="down" data-size="12"></i>
+              </button>
+              <span class="divider"></span>
+              <button class="chipbtn" data-act="insert" title="أدرج حقلًا في موضع المؤشر">
+                <i data-ic="braces"></i>
+                <span>إدراج حقل</span>
+                <i data-ic="down" data-size="13"></i>
+              </button>
+            </div>
+            <div class="toolset zoomset" dir="ltr">
+              <button class="iconbtn" data-act="zoomOut" aria-label="تصغير" title="تصغير">
+                <i data-ic="minus" data-size="16"></i>
+              </button>
+              <button data-act="zoomReset" id="zoomRead" title="إعادة الحجم إلى 100%">100%</button>
+              <button class="iconbtn" data-act="zoomIn" aria-label="تكبير" title="تكبير">
+                <i data-ic="plus" data-size="16"></i>
+              </button>
+            </div>
+          </div>
+          <div id="paperScroll" tabindex="-1">
+            <div class="paperpad">
+              <article id="paper" class="paper" aria-label="نص المسودة"></article>
+            </div>
+          </div>
+          <footer class="docfoot">
+            <div>
+              <b id="wc"></b>
+              <span>•</span>
+              <b id="sectionState"></b>
+            </div>
+            <div>
+              <span id="rev"></span>
+              <span>•</span>
+              <button class="quiet saveMark" data-act="save">حفظ</button>
+              <button class="quiet" data-act="help">دليل التحرير</button>
+            </div>
+          </footer>
+        </main>
+        <aside id="fields" class="rail left" aria-label="بيانات العقد">
+          <div class="railTitle">
+            <div class="titleline"><strong>بيانات العقد</strong></div>
+            <div class="inline">
+              <button class="small-add" data-act="fieldNew" title="إضافة حقل وربطه بالمتن">
+                <i data-ic="plus" data-size="16"></i>
+                حقل
+              </button>
+              <button class="iconbtn rail-x" data-act="closeRails" aria-label="إغلاق">
+                <i data-ic="close"></i>
+              </button>
+            </div>
+          </div>
+          <div class="tabs">
+            <button class="on" id="fieldsTab" data-act="fields">
+              <span>الحقول</span>
+              <b class="number" id="fieldCount"></b>
+            </button>
+            <button id="issuesTab" data-act="issues">
+              <span>التدقيق</span>
+              <b id="auditBadge"></b>
+            </button>
+          </div>
+          <div id="fieldSearchBar">
+            <label class="search">
+              <i data-ic="search" data-size="17"></i>
+              <input id="fieldSearch" placeholder="بحث في الحقول…" aria-label="بحث في الحقول" />
+              <button data-act="resetSearch" id="clearSearch" hidden aria-label="مسح البحث">
+                <i data-ic="close" data-size="16"></i>
+              </button>
+            </label>
+          </div>
+          <div class="field-scroll" id="fieldScroll">
+            <div id="fieldList"></div>
+            <div id="audit" hidden></div>
+          </div>
+          <div class="progressBox">
+            <div class="progress-title">
+              <span>اكتمال الحقول</span>
+              <b id="progressText"></b>
+            </div>
+            <div class="progressTrack"><div id="progress"></div></div>
+          </div>
+        </aside>
+        <div id="shade" hidden data-act="closeRails"></div>
+      </div>
+    </div>
+    <div id="popup" hidden role="menu"></div>
+    <dialog id="dlg" aria-labelledby="dialogTitle"><div id="dialogContent"></div></dialog>
+    <input type="file" id="import" accept=".json,application/json" hidden />
+    <div id="toaster" aria-live="polite"></div>
+    <div id="printRoot"></div>
+    <script>
+      /*SCRIPTS*/
+    </script>
+  </body>
+</html>

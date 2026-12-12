@@ -1,0 +1,18 @@
+{
+  "format": "matn-document",
+  "version": 1,
+  "document": {
+    "title": "مسوّدة جديدة",
+    "ref": "DEMO-BLANK",
+    "sample": false,
+    "fields": [],
+    "sections": [
+      {
+        "id": "first",
+        "title": "موضوع العقد",
+        "text": "",
+        "align": "right"
+      }
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+erDiagram
+  MEMBER {
+    text office PK
+    text actor PK
+    text permission
+  }
+  DRAFT {
+    text office PK
+    text draft PK
+    int head FK
+  }
+  REVISION {
+    text office PK, FK
+    text draft PK, FK
+    int rev PK
+    text actor
+    text operation
+    text project_json
+    text sha256
+    int ready
+    text saved_utc
+  }
+  COMMAND_RECEIPT {
+    text office PK, FK
+    text actor PK
+    text request_id PK
+    text command_sha256
+    text draft FK
+    int rev FK
+    text response_json
+  }
+  EXPORT_JOB {
+    text office PK, FK
+    text job PK
+    text draft FK
+    int rev FK
+    text layout
+    text renderer_sha
+    text source_sha
+    text format
+  }
+  ARTIFACT {
+    text office PK, FK
+    text job PK, FK
+    text sha256
+    blob docx
+  }
+  DRAFT ||--|{ REVISION : appends
+  REVISION ||--o{ COMMAND_RECEIPT : confirms
+  REVISION ||--o{ EXPORT_JOB : pins
+  EXPORT_JOB ||--o| ARTIFACT : materializes
+  MEMBER ||..o{ COMMAND_RECEIPT : authorizes

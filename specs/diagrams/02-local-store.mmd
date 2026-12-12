@@ -1,0 +1,17 @@
+stateDiagram-v2
+  [*] --> Loaded
+  Loaded --> Dirty: first change
+  Dirty --> Dirty: edit and restart 800ms timer
+  Dirty --> Saving: autosave or explicit save
+  Saving --> Loaded: saved revision or unchanged content
+  Saving --> Dirty: new edits arrived while saving
+  Saving --> Conflict: old expected revision
+  Saving --> Failed: storage unavailable
+  Failed --> Saving: retry with unsaved buffer
+  Conflict --> Loaded: explicit reload, discarding local edits
+  Conflict --> Fork: keep local edits separately
+  Fork --> Loaded: new document, revision 1
+  Loaded --> Preview: current head verified
+  Preview --> Loaded: close or return to repair
+  Preview --> Dispatch: no blocking errors and receipt accepted for pin
+  Dispatch --> Loaded: requested, not delivery proof

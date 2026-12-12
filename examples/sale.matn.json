@@ -1,0 +1,113 @@
+{
+  "format": "matn-document",
+  "version": 1,
+  "document": {
+    "title": "عقد بيع عقار",
+    "ref": "MTN-2026-001",
+    "sample": true,
+    "fields": [
+      {
+        "id": "seller",
+        "label": "اسم البائع",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": "سمير نوري"
+      },
+      {
+        "id": "buyer",
+        "label": "اسم المشتري",
+        "kind": "person",
+        "required": true,
+        "group": "الأطراف",
+        "value": "ليلى مراد"
+      },
+      {
+        "id": "city",
+        "label": "مدينة التحرير",
+        "kind": "text",
+        "required": true,
+        "group": "بيانات العقد",
+        "value": "وهران"
+      },
+      {
+        "id": "date",
+        "label": "تاريخ التحرير",
+        "kind": "date",
+        "required": true,
+        "group": "بيانات العقد",
+        "value": "2026-12-12"
+      },
+      {
+        "id": "address",
+        "label": "عنوان العقار",
+        "kind": "text",
+        "required": true,
+        "group": "العقار",
+        "value": "حيّ الصفاء، وهران"
+      },
+      {
+        "id": "area",
+        "label": "المساحة",
+        "kind": "area",
+        "required": true,
+        "group": "العقار",
+        "value": "125"
+      },
+      {
+        "id": "price",
+        "label": "ثمن البيع",
+        "kind": "money",
+        "required": true,
+        "group": "تفاصيل البيع",
+        "value": "12500000"
+      },
+      {
+        "id": "delivery",
+        "label": "تاريخ التسليم",
+        "kind": "date",
+        "required": true,
+        "group": "تفاصيل البيع",
+        "value": "2027-01-15"
+      }
+    ],
+    "sections": [
+      {
+        "id": "parties",
+        "title": "أطراف العقد",
+        "text": "حُرّرت هذه المسوّدة بمدينة {{city}} بتاريخ {{date}}، بين كلّ من:\n**الطرف الأول:** {{seller}}، ويُشار إليه فيما يلي بـ«البائع».\n**الطرف الثاني:** {{buyer}}، ويُشار إليه فيما يلي بـ«المشتري».",
+        "align": "right"
+      },
+      {
+        "id": "purpose",
+        "title": "موضوع البيع",
+        "text": "اتّفق {{seller}} و{{buyer}} على بيع العقار المبيّن في البند التالي، وفق الشروط الواردة في هذه المسوّدة.",
+        "align": "right"
+      },
+      {
+        "id": "property",
+        "title": "تعيين العقار",
+        "text": "يتعلّق البيع بشقّة سكنية تقع في {{address}}، تبلغ مساحتها الإجمالية {{area}}. تُراجع بيانات التعيين على ضوء مستندات الملكية.",
+        "align": "right"
+      },
+      {
+        "id": "payment",
+        "title": "الثمن وطريقة الدفع",
+        "text": "حُدّد الثمن الإجمالي للعقار بمبلغ {{price}}. يتعيّن على الطرفين تحديد طريقة الدفع وإرفاق ما يثبتها قبل اعتماد الصيغة النهائية.",
+        "align": "right"
+      },
+      {
+        "id": "handover",
+        "title": "تسليم العقار",
+        "text": "يُقترح أن يسلّم {{seller}} مفاتيح العقار إلى {{buyer}} بتاريخ {{delivery}}، مع إثبات حالة العقار عند التسليم.",
+        "align": "right"
+      },
+      {
+        "id": "review",
+        "title": "أحكام ختامية",
+        "text": "تُعرض هذه الصيغة على الطرفين للمراجعة. لا تمثّل هذه المسوّدة توثيقًا للبيع ولا إثباتًا لانتقال الملكية.",
+        "align": "right"
+      }
+    ]
+  }
+}
