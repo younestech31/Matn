@@ -1,0 +1,14 @@
+{
+  "name": "matn",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "python3 build.py",
+    "lint": "python3 verify.py"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
