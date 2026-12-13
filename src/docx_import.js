@@ -191,14 +191,59 @@
     }
     if (current && (current.bodyLines.length || !sections.length)) sections.push(current);
 
+    const docStyle = extractDocStyle(files, docXml);
     return {
       warnings,
+      docStyle,
       sections: sections.map((s, idx) => ({
         title: s.title || `بند مستورد ${idx + 1}`,
         text: s.bodyLines.join('\n') || s.title,
         align: s.align || 'right',
       })),
     };
+  }
+
+  function extractDocStyle(files, docXml) {
+    const styleEntry = files.get('word/styles.xml');
+    const styleXml = styleEntry ? dec.decode(styleEntry) : '';
+    const fontMatch =
+      styleXml.match(/<w:rFonts\b[^>]*\bw:cs="([^"]+)"/) ||
+      styleXml.match(/<w:rFonts\b[^>]*\bw:ascii="([^"]+)"/) ||
+      docXml.match(/<w:rFonts\b[^>]*\bw:cs="([^"]+)"/) ||
+      docXml.match(/<w:rFonts\b[^>]*\bw:ascii="([^"]+)"/);
+    const marMatch = docXml.match(/<w:pgMar\b[^>]*>/);
+    const readAttr = (tag, attr) => {
+      if (!tag) return null;
+      const m = tag.match(new RegExp(`\\b${attr}="(\\d+)"`));
+      return m ? Number(m[1]) : null;
+    };
+    const headerKey = [...files.keys()].find((k) => /^word\/header\d*\.xml$/.test(k));
+    const footerKey = [...files.keys()].find((k) => /^word\/footer\d*\.xml$/.test(k));
+    const extractPartText = (key) => {
+      if (!key) return '';
+      const xml = dec.decode(files.get(key));
+      const parts = [];
+      const pm = xml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g) || [];
+      for (const p of pm) {
+        const info = extractParagraphInfo(p);
+        if (info.plain) parts.push(info.plain);
+      }
+      return parts.join(' · ').slice(0, 180);
+    };
+    const style = {};
+    if (fontMatch && fontMatch[1]) style.fontFamily = fontMatch[1].slice(0, 80);
+    if (marMatch) {
+      const top = readAttr(marMatch[0], 'w:top');
+      const right = readAttr(marMatch[0], 'w:right');
+      const bottom = readAttr(marMatch[0], 'w:bottom');
+      const left = readAttr(marMatch[0], 'w:left');
+      if (top && right && bottom && left) style.mar = { top, right, bottom, left };
+    }
+    const headerText = extractPartText(headerKey);
+    if (headerText) style.headerText = headerText;
+    const footerText = extractPartText(footerKey);
+    if (footerText) style.footerText = footerText;
+    return style;
   }
 
   function restoreFieldTokens(importedText, originalSection, fields, allSections = []) {
@@ -305,20 +350,27 @@
     };
   }
 
-  function applyImportDiff(doc, diffReport) {
+  function applyImportDiff(doc, diffReport, options = {}) {
     const next = C.clone(doc);
+    const oldById = new Map((doc.sections || []).map((s) => [s.id, s]));
     const nextSections = [];
     for (const d of diffReport.diffs) {
       if (d.status === 'removed') continue;
-      nextSections.push({
+      const oldSec = oldById.get(d.sid);
+      const item = {
         id: d.sid,
         title: d.title,
         text: d.newText,
         align: d.align || 'right',
-      });
+      };
+      if (oldSec?.clauseCode) item.clauseCode = oldSec.clauseCode;
+      nextSections.push(item);
     }
     if (!nextSections.length) throw new Error('لا يمكن استيراد مستند بلا بنود.');
     next.sections = nextSections;
+    if (options.applyDocStyle && options.docStyle && Object.keys(options.docStyle).length) {
+      next.docStyle = C.clone(options.docStyle);
+    }
     return C.cleanProject(next);
   }
 

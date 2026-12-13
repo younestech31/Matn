@@ -19,8 +19,34 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 LAYOUT = "matn-draft-a4-1"
+SCHEMA_VERSION = 2
 MAX_REQUEST_BYTES = 2_200_000
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
+LIFECYCLE_STATES = ("DRAFT", "VALIDATED", "SIGNED", "REGISTERED", "PUBLISHED", "ARCHIVED")
+ALLOWED_TRANSITIONS = {
+    "DRAFT": ("VALIDATED",),
+    "VALIDATED": ("SIGNED", "DRAFT"),
+    "SIGNED": ("REGISTERED",),
+    "REGISTERED": ("PUBLISHED", "ARCHIVED"),
+    "PUBLISHED": ("ARCHIVED",),
+    "ARCHIVED": (),
+}
+PERSON_KINDS = ("individual", "group", "company", "minor", "representative")
+
+
+def _load_doc_roles() -> dict[str, dict]:
+    roles_path = HERE.parent / "src" / "domain" / "doc-roles.json"
+    if roles_path.exists():
+        data = json.loads(roles_path.read_text("utf-8"))
+        return {item["roleId"]: item for item in data if isinstance(item, dict) and "roleId" in item}
+    return {
+        "ORIGINAL": {"roleId": "ORIGINAL", "requiresNonDraft": False},
+        "EXTRACT": {"roleId": "EXTRACT", "requiresNonDraft": False},
+        "LAND_REG_EXTRACT": {"roleId": "LAND_REG_EXTRACT", "requiresNonDraft": True},
+        "MORTGAGE_INSCRIPTION": {"roleId": "MORTGAGE_INSCRIPTION", "requiresNonDraft": True},
+        "BOAL": {"roleId": "BOAL", "requiresNonDraft": True},
+        "ENFORCEABLE_COPY": {"roleId": "ENFORCEABLE_COPY", "requiresNonDraft": True},
+    }
 
 
 class Refused(Exception):
@@ -131,12 +157,191 @@ def validate_command(cmd: dict) -> None:
 
 class Engine:
     def __init__(self, filename: Path | str = ":memory:"):
+        self._filename = filename
         self.db = sqlite3.connect(filename, isolation_level=None, timeout=10.0)
         self.db.row_factory = sqlite3.Row
         self.db.executescript((HERE / "schema.sql").read_text("utf-8"))
+        self._migrate_if_needed()
 
     def close(self) -> None:
         self.db.close()
+
+    def _is_file_backed(self) -> bool:
+        raw = str(self._filename)
+        return raw != ":memory:" and not raw.startswith("file::memory:")
+
+    def create_backup(self, dest: Path | str) -> Path:
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        if tmp.exists():
+            tmp.unlink()
+        dst = sqlite3.connect(tmp, isolation_level=None, timeout=10.0)
+        try:
+            self.db.backup(dst)
+        finally:
+            dst.close()
+        tmp.replace(target)
+        return target
+
+    def _table_columns(self, table: str) -> set[str]:
+        rows = self.db.execute(f"PRAGMA table_info({table})").fetchall()
+        return {row["name"] for row in rows}
+
+    def _migrate_if_needed(self) -> None:
+        version = int(self.db.execute("PRAGMA user_version").fetchone()[0])
+        if version > SCHEMA_VERSION:
+            raise Refused(
+                "UNSUPPORTED_SCHEMA_VERSION", version=version, supported=SCHEMA_VERSION
+            )
+
+        draft_cols = self._table_columns("draft")
+        rev_cols = self._table_columns("revision")
+        rev_sql_row = self.db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='revision'"
+        ).fetchone()
+        rev_sql = rev_sql_row["sql"] if rev_sql_row and rev_sql_row["sql"] else ""
+        needs_v2_upgrade = (
+            "state" not in draft_cols
+            or "chain_hash" not in rev_cols
+            or "prev_hash" not in rev_cols
+            or "meta_json" not in rev_cols
+            or "actor_id" not in rev_cols
+            or "state" not in rev_cols
+            or "'transition'" not in rev_sql
+        )
+
+        if version == SCHEMA_VERSION and not needs_v2_upgrade:
+            return
+
+        if not needs_v2_upgrade and version == 0:
+            with self.transaction():
+                self.db.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
+                    (SCHEMA_VERSION, "v2-lifecycle-chain-parties-migrations"),
+                )
+                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+
+        if self._is_file_backed():
+            bak_path = Path(str(self._filename) + ".pre-v2.bak")
+            if not bak_path.exists():
+                self.create_backup(bak_path)
+
+        self.db.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with self.transaction():
+                if "state" not in draft_cols:
+                    self.db.execute(
+                        "ALTER TABLE draft ADD COLUMN state TEXT NOT NULL DEFAULT 'DRAFT' "
+                        "CHECK (state IN ('DRAFT', 'VALIDATED', 'SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED'))"
+                    )
+
+                self.db.execute("DROP TRIGGER IF EXISTS revision_no_update")
+                self.db.execute("DROP TRIGGER IF EXISTS revision_no_delete")
+                self.db.execute("DROP TABLE IF EXISTS revision_v2")
+                self.db.execute(
+                    """
+                    CREATE TABLE revision_v2 (
+                      office        TEXT NOT NULL,
+                      draft         TEXT NOT NULL,
+                      rev           INTEGER NOT NULL CHECK (rev > 0),
+                      actor         TEXT NOT NULL,
+                      actor_id      TEXT NOT NULL DEFAULT '',
+                      operation     TEXT NOT NULL CHECK (operation IN ('create', 'replace', 'bind', 'restore', 'transition', 'bind_party')),
+                      state         TEXT NOT NULL DEFAULT 'DRAFT'
+                                    CHECK (state IN ('DRAFT', 'VALIDATED', 'SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED')),
+                      project_json  TEXT NOT NULL CHECK (json_valid(project_json)),
+                      meta_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(meta_json)),
+                      sha256        TEXT NOT NULL CHECK (length(sha256)=64),
+                      prev_hash     TEXT NOT NULL DEFAULT '',
+                      chain_hash    TEXT NOT NULL DEFAULT '',
+                      ready         INTEGER NOT NULL CHECK (ready IN (0, 1)),
+                      saved_utc     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                      PRIMARY KEY (office, draft, rev),
+                      FOREIGN KEY (office, draft) REFERENCES draft (office, draft)
+                    )
+                    """
+                )
+
+                old_rows = self.db.execute(
+                    "SELECT * FROM revision ORDER BY office ASC, draft ASC, rev ASC"
+                ).fetchall()
+                prev_by_doc: dict[tuple[str, str], str] = {}
+                for row in old_rows:
+                    key = (row["office"], row["draft"])
+                    prev_hash = prev_by_doc.get(key, "0" * 64)
+                    actor_id = (
+                        row["actor_id"]
+                        if "actor_id" in row.keys() and row["actor_id"]
+                        else row["actor"]
+                    )
+                    state = (
+                        row["state"]
+                        if "state" in row.keys() and row["state"]
+                        else "DRAFT"
+                    )
+                    meta_json = (
+                        row["meta_json"]
+                        if "meta_json" in row.keys() and row["meta_json"]
+                        else "{}"
+                    )
+                    chain_hash = self._compute_chain_hash(
+                        prev_hash, row["sha256"], meta_json, state
+                    )
+                    saved_utc = (
+                        row["saved_utc"]
+                        if "saved_utc" in row.keys() and row["saved_utc"]
+                        else "1970-01-01T00:00:00.000Z"
+                    )
+                    self.db.execute(
+                        """
+                        INSERT INTO revision_v2 (
+                          office,draft,rev,actor,actor_id,operation,state,
+                          project_json,meta_json,sha256,prev_hash,chain_hash,ready,saved_utc
+                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            row["office"],
+                            row["draft"],
+                            row["rev"],
+                            row["actor"],
+                            actor_id,
+                            row["operation"],
+                            state,
+                            row["project_json"],
+                            meta_json,
+                            row["sha256"],
+                            prev_hash,
+                            chain_hash,
+                            row["ready"],
+                            saved_utc,
+                        ),
+                    )
+                    prev_by_doc[key] = chain_hash
+
+                self.db.execute("DROP TABLE revision")
+                self.db.execute("ALTER TABLE revision_v2 RENAME TO revision")
+                self.db.execute(
+                    "CREATE TRIGGER revision_no_update BEFORE UPDATE ON revision "
+                    "BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_REVISION'); END"
+                )
+                self.db.execute(
+                    "CREATE TRIGGER revision_no_delete BEFORE DELETE ON revision "
+                    "BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_REVISION'); END"
+                )
+
+                fk_errors = self.db.execute("PRAGMA foreign_key_check").fetchall()
+                if fk_errors:
+                    raise Refused("MIGRATION_FK_ERROR")
+
+                self.db.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
+                    (SCHEMA_VERSION, "v1-to-v2-lifecycle-chain-parties"),
+                )
+                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        finally:
+            self.db.execute("PRAGMA foreign_keys = ON")
 
     @contextmanager
     def transaction(self):
@@ -156,7 +361,11 @@ class Engine:
         row = self._get(
             "SELECT permission FROM member WHERE office=? AND actor=?", (actor.office, actor.principal)
         )
-        if not row or (write and row["permission"] != "writer"):
+        if not row:
+            raise Refused("FORBIDDEN")
+        if write and row["permission"] == "reader":
+            raise Refused("FORBIDDEN")
+        if write and row["permission"] != "writer":
             raise Refused("FORBIDDEN")
 
     def _head(self, office: str, draft: str) -> int:
@@ -224,11 +433,17 @@ class Engine:
             )
             return response
 
+    def _compute_chain_hash(self, prev_hash: str, sha: str, meta_json: str, state: str) -> str:
+        meta_sha = digest(canonical(json.loads(meta_json or "{}")))
+        return digest(f"{prev_hash}:{sha}:{meta_sha}:{state}")
+
     def _write(self, actor: Actor, cmd: dict, head: int) -> dict:
         office = actor.office
         draft = cmd["draft"]
         op = cmd["op"]
         prior = self._revision(office, draft, head) if head else None
+        prior_state = prior["state"] if prior else "DRAFT"
+        prior_meta_json = prior["meta_json"] if prior else "{}"
         if op == "bind":
             checked = js(
                 op=op,
@@ -246,11 +461,30 @@ class Engine:
         changed = not prior or prior["sha256"] != sha
         new_rev = head + int(changed)
         if changed:
+            prev_hash = prior["chain_hash"] if prior else ("0" * 64)
+            chain_hash = self._compute_chain_hash(prev_hash, sha, prior_meta_json, prior_state)
             if not head:
-                self.db.execute("INSERT INTO draft(office,draft,head) VALUES(?,?,1)", (office, draft))
+                self.db.execute(
+                    "INSERT INTO draft(office,draft,head,state) VALUES(?,?,1,?)",
+                    (office, draft, prior_state),
+                )
             self.db.execute(
-                "INSERT INTO revision (office,draft,rev,actor,operation,project_json,sha256,ready) VALUES(?,?,?,?,?,?,?,?)",
-                (office, draft, new_rev, actor.principal, op, snapshot, sha, int(checked["ready"])),
+                "INSERT INTO revision (office,draft,rev,actor,actor_id,operation,state,project_json,meta_json,sha256,prev_hash,chain_hash,ready) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    office,
+                    draft,
+                    new_rev,
+                    actor.principal,
+                    actor.principal,
+                    op,
+                    prior_state,
+                    snapshot,
+                    prior_meta_json,
+                    sha,
+                    prev_hash,
+                    chain_hash,
+                    int(checked["ready"]),
+                ),
             )
             if head:
                 cur = self.db.execute(
@@ -268,6 +502,264 @@ class Engine:
             "errorCount": checked["errorCount"],
             "noteCount": checked["noteCount"],
         }
+
+    def verify_chain(self, actor_or_office: Actor | str, draft: str) -> dict:
+        if isinstance(actor_or_office, Actor):
+            self._check(actor_or_office)
+            office = actor_or_office.office
+        else:
+            office = actor_or_office
+        checked_id(draft)
+        rows = self.db.execute(
+            "SELECT rev, project_json, sha256, state, prev_hash, chain_hash, meta_json FROM revision WHERE office=? AND draft=? ORDER BY rev ASC",
+            (office, draft),
+        ).fetchall()
+        if not rows:
+            raise Refused("NOT_FOUND")
+        prev_chain = "0" * 64
+        for idx, row in enumerate(rows):
+            if digest(row["project_json"]) != row["sha256"]:
+                return {"ok": False, "brokenAtRev": row["rev"], "reason": "CONTENT_CHECKSUM"}
+            if row["prev_hash"] != prev_chain:
+                return {"ok": False, "brokenAtRev": row["rev"], "reason": "BROKEN_PREV_HASH"}
+            expected_chain = self._compute_chain_hash(
+                row["prev_hash"], row["sha256"], row["meta_json"], row["state"]
+            )
+            if row["chain_hash"] != expected_chain:
+                return {"ok": False, "brokenAtRev": row["rev"], "reason": "BROKEN_CHAIN_HASH"}
+            prev_chain = row["chain_hash"]
+        return {
+            "ok": True,
+            "checked": len(rows),
+            "tailHash": rows[-1]["chain_hash"],
+            "state": rows[-1]["state"],
+        }
+
+    def transition(
+        self, actor: Actor, draft: str, target_state: str, expected: int, note: str = ""
+    ) -> dict:
+        checked_id(draft)
+        if target_state not in LIFECYCLE_STATES or not positive(expected):
+            raise Refused("INVALID_COMMAND")
+        with self.transaction():
+            self._check(actor, write=True)
+            head = self._head(actor.office, draft)
+            if not head:
+                raise Refused("NOT_FOUND")
+            if head != expected:
+                raise Refused("STALE", head=head)
+            prior = self._revision(actor.office, draft, head)
+            current = prior["state"]
+            if current == target_state:
+                return {
+                    "draft": draft,
+                    "rev": head,
+                    "state": current,
+                    "changed": False,
+                    "sha256": prior["sha256"],
+                    "chainHash": prior["chain_hash"],
+                }
+            if target_state not in ALLOWED_TRANSITIONS.get(current, ()):
+                raise Refused("INVALID_TRANSITION", current=current, target=target_state)
+            meta = json.loads(prior["meta_json"] or "{}")
+            log = meta.get("stateLog")
+            if not isinstance(log, list):
+                log = []
+            log.append({"from": current, "to": target_state, "actor": actor.principal, "note": note})
+            meta["status"] = target_state
+            meta["stateLog"] = log
+            meta_json = canonical(meta)
+            new_rev = head + 1
+            prev_hash = prior["chain_hash"]
+            chain_hash = self._compute_chain_hash(prev_hash, prior["sha256"], meta_json, target_state)
+            self.db.execute(
+                "INSERT INTO revision (office,draft,rev,actor,actor_id,operation,state,project_json,meta_json,sha256,prev_hash,chain_hash,ready) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    actor.office,
+                    draft,
+                    new_rev,
+                    actor.principal,
+                    actor.principal,
+                    "transition",
+                    target_state,
+                    prior["project_json"],
+                    meta_json,
+                    prior["sha256"],
+                    prev_hash,
+                    chain_hash,
+                    prior["ready"],
+                ),
+            )
+            cur = self.db.execute(
+                "UPDATE draft SET head=?, state=? WHERE office=? AND draft=? AND head=?",
+                (new_rev, target_state, actor.office, draft, head),
+            )
+            if cur.rowcount != 1:
+                raise Refused("STALE", head=self._head(actor.office, draft))
+            return {
+                "draft": draft,
+                "rev": new_rev,
+                "state": target_state,
+                "changed": True,
+                "sha256": prior["sha256"],
+                "chainHash": chain_hash,
+            }
+
+    def export_check(
+        self, actor: Actor, draft: str, document_role: str = "ORIGINAL", mode: str = "draft"
+    ) -> dict:
+        self._check(actor)
+        checked_id(draft)
+        roles = _load_doc_roles()
+        role = roles.get(document_role)
+        if not role:
+            raise Refused("INVALID_COMMAND")
+        head = self._head(actor.office, draft)
+        if not head:
+            raise Refused("NOT_FOUND")
+        row = self._revision(actor.office, draft, head)
+        state = row["state"]
+        if state == "DRAFT" and (role.get("requiresNonDraft") or mode == "final"):
+            raise Refused("DRAFT_EXPORT_FORBIDDEN", state=state, role=document_role, mode=mode)
+        if not row["ready"]:
+            raise Refused("NOT_READY")
+        return {
+            "ok": True,
+            "draft": draft,
+            "rev": row["rev"],
+            "state": state,
+            "role": document_role,
+            "mode": mode,
+        }
+
+    def register_person(
+        self, actor: Actor, person_id: str, kind: str, name: str, payload: dict | None = None
+    ) -> dict:
+        checked_id(person_id)
+        if kind not in PERSON_KINDS or not isinstance(name, str) or not name.strip():
+            raise Refused("INVALID_COMMAND")
+        payload_json = canonical(payload or {})
+        with self.transaction():
+            self._check(actor, write=True)
+            row = self._get(
+                "SELECT COALESCE(MAX(version), 0) AS v FROM person WHERE office=? AND id=?",
+                (actor.office, person_id),
+            )
+            version = int(row["v"]) + 1
+            self.db.execute(
+                "INSERT INTO person (office,id,version,kind,name,payload_json) VALUES(?,?,?,?,?,?)",
+                (actor.office, person_id, version, kind, name.strip(), payload_json),
+            )
+            return {
+                "office": actor.office,
+                "id": person_id,
+                "version": version,
+                "kind": kind,
+                "name": name.strip(),
+            }
+
+    def bind_party(
+        self,
+        actor: Actor,
+        draft: str,
+        role_key: str,
+        person_id: str,
+        expected: int,
+        person_version: int | None = None,
+    ) -> dict:
+        checked_id(draft)
+        checked_id(role_key)
+        checked_id(person_id)
+        if not positive(expected):
+            raise Refused("INVALID_COMMAND")
+        with self.transaction():
+            self._check(actor, write=True)
+            head = self._head(actor.office, draft)
+            if not head:
+                raise Refused("NOT_FOUND")
+            if head != expected:
+                raise Refused("STALE", head=head)
+            prior = self._revision(actor.office, draft, head)
+            if person_version is None:
+                prow = self._get(
+                    "SELECT * FROM person WHERE office=? AND id=? ORDER BY version DESC LIMIT 1",
+                    (actor.office, person_id),
+                )
+            else:
+                prow = self._get(
+                    "SELECT * FROM person WHERE office=? AND id=? AND version=?",
+                    (actor.office, person_id, person_version),
+                )
+            if not prow:
+                raise Refused("NOT_FOUND")
+            snapshot = {
+                "partyId": prow["id"],
+                "version": prow["version"],
+                "kind": prow["kind"],
+                "name": prow["name"],
+                "payload": json.loads(prow["payload_json"]),
+            }
+            proj = json.loads(prior["project_json"])
+            roles_map = proj["document"].get("partyRoles")
+            if not isinstance(roles_map, dict):
+                roles_map = {}
+            roles_map[role_key] = snapshot
+            proj["document"]["partyRoles"] = roles_map
+            checked = js(op="check", project=proj)
+            new_snapshot_json = canonical(checked["project"])
+            sha = digest(new_snapshot_json)
+            new_rev = head + 1
+            prev_hash = prior["chain_hash"]
+            chain_hash = self._compute_chain_hash(
+                prev_hash, sha, prior["meta_json"], prior["state"]
+            )
+            self.db.execute(
+                "INSERT INTO revision (office,draft,rev,actor,actor_id,operation,state,project_json,meta_json,sha256,prev_hash,chain_hash,ready) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    actor.office,
+                    draft,
+                    new_rev,
+                    actor.principal,
+                    actor.principal,
+                    "bind_party",
+                    prior["state"],
+                    new_snapshot_json,
+                    prior["meta_json"],
+                    sha,
+                    prev_hash,
+                    chain_hash,
+                    int(checked["ready"]),
+                ),
+            )
+            cur = self.db.execute(
+                "UPDATE draft SET head=? WHERE office=? AND draft=? AND head=?",
+                (new_rev, actor.office, draft, head),
+            )
+            if cur.rowcount != 1:
+                raise Refused("STALE", head=self._head(actor.office, draft))
+            snap_json = canonical(snapshot)
+            self.db.execute(
+                """
+                INSERT INTO party_role (office,draft,role_key,person_id,person_version,snapshot_json,bound_rev)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(office,draft,role_key) DO UPDATE SET
+                  person_id=excluded.person_id,
+                  person_version=excluded.person_version,
+                  snapshot_json=excluded.snapshot_json,
+                  bound_rev=excluded.bound_rev
+                """,
+                (actor.office, draft, role_key, prow["id"], prow["version"], snap_json, new_rev),
+            )
+            return {
+                "draft": draft,
+                "rev": new_rev,
+                "roleKey": role_key,
+                "personId": prow["id"],
+                "personVersion": prow["version"],
+                "snapshot": snapshot,
+                "sha256": sha,
+                "chainHash": chain_hash,
+            }
 
     def _pin(self, actor: Actor, draft: str, head: int) -> dict:
         r = self._revision(actor.office, draft, head)

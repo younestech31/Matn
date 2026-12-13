@@ -39,6 +39,48 @@
         "sample": {
           "type": "boolean"
         },
+        "contractTypeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "partyRoles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
+        "docStyle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fontFamily": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "mar": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "top": { "type": "number" },
+                "right": { "type": "number" },
+                "bottom": { "type": "number" },
+                "left": { "type": "number" }
+              }
+            },
+            "headerText": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 180
+            },
+            "footerText": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 180
+            }
+          }
+        },
         "fields": {
           "type": "array",
           "minItems": 0,
@@ -141,6 +183,11 @@
                   "left",
                   "justify"
                 ]
+              },
+              "clauseCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
               }
             }
           }

@@ -2826,7 +2826,7 @@ button[data-act='preview']:focus-visible {
             <span id="docName">مسودة</span>
             <i data-ic="pen" data-size="14"></i>
           </button>
-          <span class="draft-tag">مسودة</span>
+          <span class="draft-tag" id="docStateTag">مسودة</span>
         </div>
         <div class="top-actions">
           <button
@@ -3066,6 +3066,8 @@ button[data-act='preview']:focus-visible {
       hidden
     />
     <input type="file" id="importBackupInput" accept=".json,application/json" hidden />
+    <input type="file" id="importContractTypeInput" accept=".json,application/json" hidden />
+    <input type="file" id="importTemplatePkgInput" accept=".json,application/json" hidden />
     <div id="toaster" aria-live="polite"></div>
     <div id="printRoot"></div>
     <script>
@@ -3148,6 +3150,119 @@ button[data-act='preview']:focus-visible {
   const die = (s) => {
     throw new Error(s);
   };
+  const LIFECYCLE_STATES = ['DRAFT', 'VALIDATED', 'SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED'];
+  const STATE_LABELS = {
+    DRAFT: 'مسودة (DRAFT)',
+    VALIDATED: 'مصادَق عليها (VALIDATED)',
+    SIGNED: 'موقّعة (SIGNED)',
+    REGISTERED: 'مسجّلة (REGISTERED)',
+    PUBLISHED: 'مُشهَرة (PUBLISHED)',
+    ARCHIVED: 'مؤرشفة (ARCHIVED)',
+  };
+  const ALLOWED_TRANSITIONS = {
+    DRAFT: ['VALIDATED'],
+    VALIDATED: ['SIGNED', 'DRAFT'],
+    SIGNED: ['REGISTERED'],
+    REGISTERED: ['PUBLISHED', 'ARCHIVED'],
+    PUBLISHED: ['ARCHIVED'],
+    ARCHIVED: [],
+  };
+  function canonical(value) {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+    const keys = Object.keys(value).sort();
+    return (
+      '{' +
+      keys
+        .filter((k) => value[k] !== undefined)
+        .map((k) => JSON.stringify(k) + ':' + canonical(value[k]))
+        .join(',') +
+      '}'
+    );
+  }
+  const shaK = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const utf8Enc = new TextEncoder();
+  function sha256(input) {
+    const bytes = input instanceof Uint8Array ? input : utf8Enc.encode(typeof input === 'string' ? input : canonical(input));
+    const bitLen = bytes.length * 8;
+    const padLen = ((bytes.length + 9 + 63) >> 6) << 6;
+    const msg = new Uint8Array(padLen);
+    msg.set(bytes);
+    msg[bytes.length] = 0x80;
+    const hi = Math.floor(bitLen / 0x100000000);
+    const lo = bitLen >>> 0;
+    msg[padLen - 8] = (hi >>> 24) & 255;
+    msg[padLen - 7] = (hi >>> 16) & 255;
+    msg[padLen - 6] = (hi >>> 8) & 255;
+    msg[padLen - 5] = hi & 255;
+    msg[padLen - 4] = (lo >>> 24) & 255;
+    msg[padLen - 3] = (lo >>> 16) & 255;
+    msg[padLen - 2] = (lo >>> 8) & 255;
+    msg[padLen - 1] = lo & 255;
+    let h0 = 0x6a09e667,
+      h1 = 0xbb67ae85,
+      h2 = 0x3c6ef372,
+      h3 = 0xa54ff53a,
+      h4 = 0x510e527f,
+      h5 = 0x9b05688c,
+      h6 = 0x1f83d9ab,
+      h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    const rotr = (n, c) => (n >>> c) | (n << (32 - c));
+    for (let off = 0; off < padLen; off += 64) {
+      for (let i = 0; i < 16; i++) {
+        const j = off + i * 4;
+        w[i] = ((msg[j] << 24) | (msg[j + 1] << 16) | (msg[j + 2] << 8) | msg[j + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0,
+        b = h1,
+        c = h2,
+        d = h3,
+        e = h4,
+        f = h5,
+        g = h6,
+        h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + shaK[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+      h5 = (h5 + f) >>> 0;
+      h6 = (h6 + g) >>> 0;
+      h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, '0')).join('');
+  }
   function valueCheck(f, raw = f.value) {
     let v = norm(raw);
     if (!v) return { empty: true, value: '', error: f.required ? 'هذا الحقل مطلوب' : '' };
@@ -3275,16 +3390,56 @@ button[data-act='preview']:focus-visible {
         value: line(f.value, 400),
       };
     });
-    const sections = obj.sections.map((s) => ({
-      id: key(s.id, heads),
-      title: line(s.title, 150),
-      text: str(s.text, 30000),
-      align: ['right', 'justify', 'left', 'center'].includes(s.align) ? s.align : 'right',
-    }));
+    const sections = obj.sections.map((s) => {
+      const out = {
+        id: key(s.id, heads),
+        title: line(s.title, 150),
+        text: str(s.text, 30000),
+        align: ['right', 'justify', 'left', 'center'].includes(s.align) ? s.align : 'right',
+      };
+      if (typeof s.clauseCode === 'string' && s.clauseCode.trim()) {
+        out.clauseCode = line(s.clauseCode.trim(), 100);
+      }
+      return out;
+    });
     if (sections.reduce((t, s) => t + s.text.length, 0) > 250000) die('حجم المستند أكبر من حد التجربة.');
     if (sections.reduce((a, s) => a + slots(s.text).length, 0) > 2500)
       die('أقصى عدد لمواضع الحقول هو 2500');
-    return { title: line(obj.title, 130), ref: line(obj.ref, 60), sample: !!obj.sample, fields, sections };
+    const clean = { title: line(obj.title, 130), ref: line(obj.ref, 60), sample: !!obj.sample, fields, sections };
+    if (typeof obj.contractTypeId === 'string' && obj.contractTypeId.trim()) {
+      clean.contractTypeId = line(obj.contractTypeId.trim(), 80);
+    }
+    if (obj.partyRoles && typeof obj.partyRoles === 'object' && !Array.isArray(obj.partyRoles)) {
+      const roles = {};
+      for (const [k, v] of Object.entries(obj.partyRoles)) {
+        if (/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(k) && v && typeof v === 'object') {
+          roles[k] = clone(v);
+        }
+      }
+      if (Object.keys(roles).length) clean.partyRoles = roles;
+    }
+    if (obj.docStyle && typeof obj.docStyle === 'object' && !Array.isArray(obj.docStyle)) {
+      const st = {};
+      if (typeof obj.docStyle.fontFamily === 'string' && obj.docStyle.fontFamily.trim()) {
+        st.fontFamily = line(obj.docStyle.fontFamily.trim(), 80);
+      }
+      if (obj.docStyle.mar && typeof obj.docStyle.mar === 'object') {
+        st.mar = {
+          top: Number(obj.docStyle.mar.top) || 1134,
+          right: Number(obj.docStyle.mar.right) || 1191,
+          bottom: Number(obj.docStyle.mar.bottom) || 1247,
+          left: Number(obj.docStyle.mar.left) || 1191,
+        };
+      }
+      if (typeof obj.docStyle.headerText === 'string' && obj.docStyle.headerText.trim()) {
+        st.headerText = line(obj.docStyle.headerText.trim(), 180);
+      }
+      if (typeof obj.docStyle.footerText === 'string' && obj.docStyle.footerText.trim()) {
+        st.footerText = line(obj.docStyle.footerText.trim(), 180);
+      }
+      if (Object.keys(st).length) clean.docStyle = st;
+    }
+    return clean;
   }
   function assess(doc) {
     const errors = [],
@@ -3499,19 +3654,88 @@ button[data-act='preview']:focus-visible {
       changes.push('ترتيب البنود أو عددها');
     return changes;
   }
-  function commit(before, d, expected, why = 'تعديل', time = Date.now()) {
+  function commit(before, d, expected, why = 'تعديل', time = Date.now(), nextMeta = undefined) {
     let doc = cleanProject(d),
       head = before?.rev || 0,
-      prior = before?.doc;
+      prior = before?.doc,
+      priorMeta = before?.meta || {},
+      effectiveMeta = nextMeta !== undefined ? clone(nextMeta) : clone(priorMeta);
     if (head !== expected) die('STALE');
-    if (prior && JSON.stringify(doc) === JSON.stringify(prior)) return before;
-    let next = { rev: head + 1, why, time, doc };
+    if (
+      prior &&
+      canonical(doc) === canonical(prior) &&
+      canonical(effectiveMeta) === canonical(priorMeta) &&
+      before?.sha256
+    ) {
+      return before;
+    }
+    const prevHash = before?.sha256 || '0'.repeat(64);
+    const revSha = sha256(canonical({ doc, meta: effectiveMeta, prevHash }));
+    let next = { rev: head + 1, why, time, doc, meta: effectiveMeta, prevHash, sha256: revSha };
     return {
       ...next,
       id: before?.id || id(),
       history: [...(before?.history || []), next].slice(-30),
       events: before?.events || [],
+      ...(before?.approvals ? { approvals: clone(before.approvals) } : {}),
     };
+  }
+  function verifyChain(history = []) {
+    if (!Array.isArray(history) || !history.length) {
+      return { ok: true, checked: 0, tailHash: null };
+    }
+    for (let i = 0; i < history.length; i++) {
+      const entry = history[i];
+      if (!entry || typeof entry !== 'object') {
+        return { ok: false, brokenAtRev: i + 1, reason: 'سجل مراجعة غير صالح' };
+      }
+      if (i > 0 && entry.prevHash !== history[i - 1].sha256) {
+        return {
+          ok: false,
+          brokenAtRev: entry.rev,
+          reason: 'انقطاع سلسلة prevHash عند المراجعة ' + entry.rev,
+        };
+      }
+      const expected = sha256(
+        canonical({
+          doc: entry.doc,
+          meta: entry.meta || {},
+          prevHash: entry.prevHash || '0'.repeat(64),
+        }),
+      );
+      if (entry.sha256 !== expected) {
+        return {
+          ok: false,
+          brokenAtRev: entry.rev,
+          reason: 'تطابق SHA-256 مكسور عند المراجعة ' + entry.rev,
+        };
+      }
+    }
+    return { ok: true, checked: history.length, tailHash: history.at(-1).sha256 };
+  }
+  function transitionState(record, targetState, actor = '', note = '', time = Date.now()) {
+    if (!record) die('لا يوجد سجل مستند نشط');
+    if (!LIFECYCLE_STATES.includes(targetState)) die('حالة مستند غير معروفة: ' + targetState);
+    const current = record.meta?.status || 'DRAFT';
+    if (current === targetState) return record;
+    const allowed = ALLOWED_TRANSITIONS[current] || [];
+    if (!allowed.includes(targetState)) {
+      die(`انتقال حالة غير مسموح: من ${current} إلى ${targetState}`);
+    }
+    const prevLog = Array.isArray(record.meta?.stateLog) ? record.meta.stateLog : [];
+    const nextMeta = {
+      ...(record.meta || {}),
+      status: targetState,
+      stateLog: [...prevLog, { from: current, to: targetState, actor, note, time }],
+    };
+    return commit(
+      record,
+      record.doc,
+      record.rev,
+      'انتقال الحالة: ' + (STATE_LABELS[targetState] || targetState),
+      time,
+      nextMeta,
+    );
   }
   function project(d) {
     return { format: 'matn-document', version: 1, document: cleanProject(d) };
@@ -3539,12 +3763,16 @@ button[data-act='preview']:focus-visible {
     }
     return x;
   }
-  function snap(record, expected, layoutVersion = 'matn-a4-v1') {
+  function snap(record, expected, layoutVersion = 'matn-a4-v1', opts = {}) {
     if (!record || record.rev !== expected) die('STALE');
     if (layoutVersion !== 'matn-a4-v1') die('إصدار التخطيط غير مدعوم: ' + layoutVersion);
     if (!assess(record.doc).ready) die('يلزم معالجة الملاحظات المانعة أولًا');
     let view = render(record.doc);
-    return freeze({ id: record.id, revision: record.rev, stamp: record.time, layoutVersion, view });
+    if (opts && opts.banner) view = { ...view, banner: opts.banner };
+    const out = { id: record.id, revision: record.rev, stamp: record.time, layoutVersion, view };
+    if (opts && opts.documentRole) out.documentRole = opts.documentRole;
+    if (opts && opts.masterStyle) out.masterStyle = clone(opts.masterStyle);
+    return freeze(out);
   }
   return {
     clone,
@@ -3571,10 +3799,823 @@ button[data-act='preview']:focus-visible {
     reconcile,
     difference,
     commit,
+    verifyChain,
+    transitionState,
+    canonical,
+    sha256,
+    LIFECYCLE_STATES,
+    STATE_LABELS,
+    ALLOWED_TRANSITIONS,
     project,
     importProject,
     freshTemplate,
     snap,
+  };
+});
+
+;
+/* Matn — Arabic legal grammar helpers, conditional clauses, and live cross-references.
+   Deterministic rules only; no network, DOM, or probabilistic guessing. */
+(function (root, factory) {
+  const deps =
+    typeof module === 'object' && module.exports ? require('./core.js') : root.MatnCore;
+  const api = factory(deps);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnGrammar = api;
+})(globalThis, function (C) {
+  'use strict';
+
+  const ROLE_FORMS = {
+    seller: {
+      m: { sg: 'بائع', duNom: 'بائعان', duAcc: 'بائعين', plNom: 'بائعون', plAcc: 'بائعين' },
+      f: { sg: 'بائعة', duNom: 'بائعتان', duAcc: 'بائعتين', plNom: 'بائعات', plAcc: 'بائعات' },
+    },
+    buyer: {
+      m: { sg: 'مشترٍ', defSg: 'مشتري', duNom: 'مشتريان', duAcc: 'مشتريين', plNom: 'مشترون', plAcc: 'مشترين' },
+      f: { sg: 'مشترية', duNom: 'مشتريتان', duAcc: 'مشتريتين', plNom: 'مشتريات', plAcc: 'مشتريات' },
+    },
+    owner: {
+      m: { sg: 'مؤجر', duNom: 'مؤجران', duAcc: 'مؤجرين', plNom: 'مؤجرون', plAcc: 'مؤجرين' },
+      f: { sg: 'مؤجرة', duNom: 'مؤجرتان', duAcc: 'مؤجرتين', plNom: 'مؤجرات', plAcc: 'مؤجرات' },
+    },
+    tenant: {
+      m: { sg: 'مستأجر', duNom: 'مستأجران', duAcc: 'مستأجرين', plNom: 'مستأجرون', plAcc: 'مستأجرين' },
+      f: { sg: 'مستأجرة', duNom: 'مستأجرتان', duAcc: 'مستأجرتين', plNom: 'مستأجرات', plAcc: 'مستأجرات' },
+    },
+    debtor: {
+      m: { sg: 'مدين', duNom: 'مدينان', duAcc: 'مدينين', plNom: 'مدينون', plAcc: 'مدينين' },
+      f: { sg: 'مدينة', duNom: 'مدينتان', duAcc: 'مدينتين', plNom: 'مدينات', plAcc: 'مدينات' },
+    },
+    lender: {
+      m: { sg: 'دائن', duNom: 'دائنان', duAcc: 'دائنين', plNom: 'دائنون', plAcc: 'دائنين' },
+      f: { sg: 'دائنة', duNom: 'دائنتان', duAcc: 'دائنتين', plNom: 'دائنات', plAcc: 'دائنات' },
+    },
+    guarantor: {
+      m: { sg: 'كفيل', duNom: 'كفيلان', duAcc: 'كفيلين', plNom: 'كفلاء', plAcc: 'كفلاء' },
+      f: { sg: 'كفيلة', duNom: 'كفيلتان', duAcc: 'كفيلتين', plNom: 'كفيلات', plAcc: 'كفيلات' },
+    },
+    party: {
+      m: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
+      f: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
+    },
+    agent: {
+      m: { sg: 'وكيل', duNom: 'وكيلان', duAcc: 'وكيلين', plNom: 'وكلاء', plAcc: 'وكلاء' },
+      f: { sg: 'وكيلة', duNom: 'وكيلتان', duAcc: 'وكيلتين', plNom: 'وكيلات', plAcc: 'وكيلات' },
+    },
+    present: {
+      m: { sg: 'حاضر', duNom: 'حاضران', duAcc: 'حاضرين', plNom: 'حاضرون', plAcc: 'حاضرين' },
+      f: { sg: 'حاضرة', duNom: 'حاضرتان', duAcc: 'حاضرتين', plNom: 'حاضرات', plAcc: 'حاضرات' },
+    },
+  };
+
+  function inflect(roleKey, opts = {}) {
+    const entry = ROLE_FORMS[roleKey];
+    if (!entry) return '';
+    const gender = opts.gender === 'f' ? 'f' : 'm';
+    const count = opts.count || 'singular';
+    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
+    const def = !!opts.definite;
+    const g = entry[gender];
+    let form;
+    if (count === 'dual') form = gramCase === 'acc' ? g.duAcc : g.duNom;
+    else if (count === 'plural') form = gramCase === 'acc' ? g.plAcc : g.plNom;
+    else form = def && g.defSg ? g.defSg : g.sg;
+    return def ? 'ال' + form : form;
+  }
+
+  function agreePhrase(roleKey, opts = {}) {
+    const noun = inflect(roleKey, opts);
+    if (!noun) return '';
+    const gender = opts.gender === 'f' ? 'f' : 'm';
+    const count = opts.count || 'singular';
+    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
+    const adjForms = {
+      m: { sg: 'المذكور', duNom: 'المذكوران', duAcc: 'المذكورين', plNom: 'المذكورون', plAcc: 'المذكورين' },
+      f: { sg: 'المذكورة', duNom: 'المذكورتان', duAcc: 'المذكورتين', plNom: 'المذكورات', plAcc: 'المذكورات' },
+    };
+    const pronForms = {
+      m: { sg: 'إليه', du: 'إليهما', pl: 'إليهم' },
+      f: { sg: 'إليها', du: 'إليهما', pl: 'إليهن' },
+    };
+    const ag = adjForms[gender];
+    const adj =
+      count === 'dual'
+        ? gramCase === 'acc'
+          ? ag.duAcc
+          : ag.duNom
+        : count === 'plural'
+          ? gramCase === 'acc'
+            ? ag.plAcc
+            : ag.plNom
+          : ag.sg;
+    const pg = pronForms[gender];
+    const pron = count === 'dual' ? pg.du : count === 'plural' ? pg.pl : pg.sg;
+    return `${noun} ${adj} المشار ${pron}`;
+  }
+
+  function countPhrase(rawCount, forms = {}) {
+    const n = Number(rawCount);
+    if (!Number.isInteger(n) || n < 0) return String(rawCount ?? '');
+    const sg = forms.sg || 'بند';
+    const du = forms.du || sg + 'ان';
+    const pl = forms.pl || sg + 'ات';
+    const acc = forms.acc || sg + 'ًا';
+    const oneAdj = forms.gender === 'f' ? 'واحدة' : 'واحد';
+    if (n === 1) return `${sg} ${oneAdj}`;
+    if (n === 2) return du;
+    const mod100 = n % 100;
+    if (mod100 >= 3 && mod100 <= 10) return `${n} ${pl}`;
+    if (mod100 >= 11 && mod100 <= 99) return `${n} ${acc}`;
+    return `${n} ${sg}`;
+  }
+
+  function compareNumeric(a, b) {
+    const clean = (x) => C.norm(x).replace(/[٠-٩]/g, (n) => n.charCodeAt(0) - 1632).replace(/[۰-۹]/g, (n) => n.charCodeAt(0) - 1776).replace(/[٫,]/g, '.');
+    const na = Number(clean(a));
+    const nb = Number(clean(b));
+    if (!Number.isFinite(na) || !Number.isFinite(nb)) return null;
+    return na - nb;
+  }
+
+  function evalCondition(cond, doc) {
+    if (!cond || !cond.fieldId) return true;
+    const f = (doc?.fields || []).find((x) => x.id === cond.fieldId);
+    if (!f) return false;
+    const check = C.valueCheck(f);
+    const val = check.empty ? '' : check.value;
+    const target = C.norm(cond.value ?? '');
+    switch (cond.op || 'filled') {
+      case 'filled':
+        return !check.empty && !check.error;
+      case 'empty':
+        return check.empty;
+      case 'eq':
+        return val === target;
+      case 'neq':
+        return val !== target;
+      case 'gt': {
+        const d = compareNumeric(val, target);
+        return d !== null && d > 0;
+      }
+      case 'lt': {
+        const d = compareNumeric(val, target);
+        return d !== null && d < 0;
+      }
+      default:
+        return true;
+    }
+  }
+
+  const CLAUSE_REF = /\{\{ref\.([A-Za-z][A-Za-z0-9_.-]{0,79})\}\}/g;
+
+  function applyRules(doc, rulesBySection = {}) {
+    const hiddenIds = new Set();
+    const visibleSections = [];
+    const errors = [];
+    const fieldIds = new Set((doc.fields || []).map((f) => f.id));
+    for (const [idx, s] of (doc.sections || []).entries()) {
+      const cond = rulesBySection[s.id];
+      if (cond && cond.fieldId && !fieldIds.has(cond.fieldId)) {
+        errors.push({
+          sid: s.id,
+          message: `شرط ظهور «${s.title || C.prefix(idx)}» يشير إلى حقل محذوف (${cond.fieldId})`,
+        });
+        visibleSections.push(C.clone(s));
+        continue;
+      }
+      if (evalCondition(cond, doc)) visibleSections.push(C.clone(s));
+      else hiddenIds.add(s.id);
+    }
+    const visibleIndex = new Map(visibleSections.map((s, idx) => [s.id, idx]));
+    const allIds = new Set((doc.sections || []).map((s) => s.id));
+    const resolvedSections = visibleSections.map((s, idx) => {
+      const text = s.text.replace(CLAUSE_REF, (_, targetId) => {
+        if (!allIds.has(targetId)) {
+          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» إلى بند غير موجود` });
+          return `[إحالة مفقودة: ${targetId}]`;
+        }
+        if (hiddenIds.has(targetId)) {
+          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» تشير إلى بند مخفي بالشرط` });
+          return `[بند مخفي: ${targetId}]`;
+        }
+        return C.prefix(visibleIndex.get(targetId));
+      });
+      return { ...s, text };
+    });
+    return {
+      doc: { ...C.clone(doc), sections: resolvedSections },
+      visibleSections: resolvedSections,
+      hiddenIds: [...hiddenIds],
+      errors,
+    };
+  }
+
+  return {
+    ROLE_FORMS,
+    inflect,
+    agreePhrase,
+    countPhrase,
+    evalCondition,
+    applyRules,
+  };
+});
+
+;
+globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_estate","title":"بيع عقار","shortLabel":"بيع عقار","description":"ستة بنود وحقول مفرّغة لبيانات البيع العقاري مع بند شفعة شرطي.","icon":"house","category":"standard","defaultTitle":"عقد بيع عقار","isSample":false,"defaultRole":"ORIGINAL","tariffClass":"TARIFF_SALE_REAL_ESTATE_01","tariffNote":"رسوم التسجيل والشهر العقاري وأتعاب التوثيق تُراجع مهنيًا حسب الوعاء العقاري.","deadlines":{"editToDepositDays":30,"depositToPublishDays":15,"notice":"المدد الإجرائية للمتابعة: الإيداع والتسجيل ثم الإشهار العقاري."},"requiredDocuments":["سند الملكية الأصلي المشهَر","شهادات الميلاد وبطاقات الهوية للأطراف","شهادة الوضعية الجبائية للعقار","شهادة التعمير أو رخصة البناء عند الاقتضاء"],"clauseCodes":["SALE_REAL_ESTATE.PARTIES","SALE_REAL_ESTATE.PURPOSE","SALE_REAL_ESTATE.PROPERTY","SALE_REAL_ESTATE.PAYMENT","SALE_REAL_ESTATE.HANDOVER","SALE_REAL_ESTATE.FINAL"]},{"contractTypeId":"rent_residential","title":"إيجار سكني","shortLabel":"إيجار سكني","description":"خمسة بنود للعين المؤجرة والمدة والأجرة.","icon":"doc","category":"standard","defaultTitle":"عقد إيجار سكني","isSample":false,"defaultRole":"ORIGINAL","tariffClass":"TARIFF_RENT_RESIDENTIAL_02","tariffNote":"رسوم التسجيل الثابتة أو النسبية وأتعاب التحرير تُراجع حسب المدة والأجرة.","deadlines":{"editToDepositDays":30,"depositToPublishDays":0,"notice":"التسجيل لدى مفتشية التسجيل ضمن المهلة التنظيمية."},"requiredDocuments":["ما يثبت صفة المؤجر أو ملكيته للعين","وثائق هوية المؤجر والمستأجر"],"clauseCodes":["RENT_RESIDENTIAL.PARTIES","RENT_RESIDENTIAL.PLACE","RENT_RESIDENTIAL.DURATION","RENT_RESIDENTIAL.RENT","RENT_RESIDENTIAL.HANDOVER"]},{"contractTypeId":"debt_ack","title":"إقرار بدين","shortLabel":"إقرار بدين","description":"أربعة بنود للأطراف والمبلغ والأجل.","icon":"coins","category":"standard","defaultTitle":"إقرار بدين","isSample":false,"defaultRole":"ORIGINAL","tariffClass":"TARIFF_DEBT_ACK_03","tariffNote":"يُقدّر الرسم حسب مبلغ الدين المؤكّد وأصل السند.","deadlines":{"editToDepositDays":30,"depositToPublishDays":0,"notice":"يُراجع تاريخ الاستحقاق وضمانات الوفاء."},"requiredDocuments":["مستند أصل الدين أو الحوالة","وثائق هوية المدين والدائن"],"clauseCodes":["DEBT_ACK.PERSONS","DEBT_ACK.AMOUNT","DEBT_ACK.DUE","DEBT_ACK.REVIEW"]},{"contractTypeId":"commercial_lease","title":"إيجار تجاري","shortLabel":"إيجار تجاري","description":"عقد إيجار محل تجاري مع تحديد النشاط والأجرة والمدة.","icon":"grid","category":"standard","defaultTitle":"عقد إيجار محل تجاري","isSample":false,"defaultRole":"ORIGINAL","tariffClass":"TARIFF_COMMERCIAL_LEASE_04","tariffNote":"يُراجع الرسم النسبي للإيجار التجاري وحق التمديد وفق السجل التجاري.","deadlines":{"editToDepositDays":30,"depositToPublishDays":15,"notice":"إيداع نسخة للتسجيل وتحيين السجل التجاري عند الاقتضاء."},"requiredDocuments":["سند ملكية المحل التجاري","مستخرج السجل التجاري للمستأجر","بطاقات الهوية والصفة التمثيلية"],"clauseCodes":["COMMERCIAL_LEASE.PARTIES","COMMERCIAL_LEASE.PREMISES","COMMERCIAL_LEASE.DURATION","COMMERCIAL_LEASE.RENT","COMMERCIAL_LEASE.FINAL"]},{"contractTypeId":"blank_draft","title":"مستند فارغ","shortLabel":"مستند فارغ","description":"ابدأ ببند واحد أو الصق المصدر النصّي.","icon":"pen","category":"standard","defaultTitle":"مسوّدة جديدة","isSample":false,"defaultRole":"SIMPLE_COPY","tariffClass":"TARIFF_CUSTOM_00","tariffNote":"تُحدّد التعريفة بعد تصنيف موضوع المحرّر.","deadlines":{"editToDepositDays":30,"depositToPublishDays":0,"notice":"مسوّدة حرة."},"requiredDocuments":[],"clauseCodes":["BLANK.FIRST"]},{"contractTypeId":"binding_lab","title":"تجربة التكرار","shortLabel":"تجربة التكرار","description":"اختبر القيم المتعارضة بالحالات A وB وC.","icon":"link","category":"lab","defaultTitle":"تجربة ربط المتغيرات","isSample":true,"defaultRole":"SIMPLE_COPY","tariffClass":"TARIFF_LAB_NONE","tariffNote":"بيانات اختبارية فقط.","deadlines":{"editToDepositDays":0,"depositToPublishDays":0,"notice":"مختبر تحقق من التعارض."},"requiredDocuments":[],"clauseCodes":["LAB.ATTEND","LAB.DEFINE","LAB.REVIEW"]},{"contractTypeId":"sale_sample","title":"مثال بيع مكتمل","shortLabel":"مثال بيع مكتمل","description":"مستند جديد ببيانات تجريبية جاهزة.","icon":"scales","category":"lab","defaultTitle":"عقد بيع عقار","isSample":true,"defaultRole":"ORIGINAL","tariffClass":"TARIFF_SALE_REAL_ESTATE_01","tariffNote":"بيانات اختبارية اصطناعية غير معتمدة.","deadlines":{"editToDepositDays":30,"depositToPublishDays":15,"notice":"نموذج تجريبي مكتمل."},"requiredDocuments":["سند الملكية الأصلي المشهَر","بطاقات الهوية للأطراف"],"clauseCodes":["SALE_REAL_ESTATE.PARTIES","SALE_REAL_ESTATE.PURPOSE","SALE_REAL_ESTATE.PROPERTY","SALE_REAL_ESTATE.PAYMENT","SALE_REAL_ESTATE.HANDOVER","SALE_REAL_ESTATE.FINAL"]}],"clauses":[{"clauseCode":"SALE_REAL_ESTATE.PARTIES","sectionId":"parties","title":"أطراف العقد","text":"حُرّرت هذه المسوّدة بمدينة {{city}} بتاريخ {{date}}، بين كلّ من:\n**الطرف الأول:** {{seller}}، ويُشار إليه فيما يلي بـ«البائع».\n**الطرف الثاني:** {{buyer}}، ويُشار إليه فيما يلي بـ«المشتري».","align":"right","isMandatory":true,"legalBasis":"تعيين المتعاقدين والأهلية والصفة","sensitivity":"identity","variables":["city","date","seller","buyer"],"version":1},{"clauseCode":"SALE_REAL_ESTATE.PURPOSE","sectionId":"purpose","title":"موضوع البيع","text":"اتّفق {{seller}} و{{buyer}} على بيع العقار المبيّن في البند التالي، وفق الشروط الواردة في هذه المسوّدة.","align":"right","isMandatory":true,"legalBasis":"الإيجاب والقبول ومحل التصرف العقاري","sensitivity":"normal","variables":["seller","buyer"],"version":1},{"clauseCode":"SALE_REAL_ESTATE.PROPERTY","sectionId":"property","title":"تعيين العقار","text":"يتعلّق البيع بشقّة سكنية تقع في {{address}}، تبلغ مساحتها الإجمالية {{area}}. تُراجع بيانات التعيين على ضوء مستندات الملكية.","align":"right","isMandatory":true,"legalBasis":"تعيين العقار تعيينًا نافيًا للجهالة وفق سند الملكية","sensitivity":"normal","variables":["address","area"],"version":1},{"clauseCode":"SALE_REAL_ESTATE.PAYMENT","sectionId":"payment","title":"الثمن وطريقة الدفع","text":"حُدّد الثمن الإجمالي للعقار بمبلغ {{price}}. يتعيّن على الطرفين تحديد طريقة الدفع وإرفاق ما يثبتها قبل اعتماد الصيغة النهائية.","align":"right","isMandatory":true,"legalBasis":"الثمن النقدي وإثبات وسائل الأداء النظامية","sensitivity":"financial","variables":["price"],"version":1},{"clauseCode":"SALE_REAL_ESTATE.HANDOVER","sectionId":"handover","title":"تسليم العقار","text":"يُقترح أن يسلّم {{seller}} مفاتيح العقار إلى {{buyer}} بتاريخ {{delivery}}، مع إثبات حالة العقار عند التسليم.","align":"right","isMandatory":false,"legalBasis":"الالتزام بالتسليم ومحضر الحيازة","sensitivity":"normal","variables":["seller","buyer","delivery"],"version":1},{"clauseCode":"SALE_REAL_ESTATE.FINAL","sectionId":"review","title":"أحكام ختامية","text":"تُعرض هذه الصيغة على الطرفين للمراجعة. لا تمثّل هذه المسوّدة توثيقًا للبيع ولا إثباتًا لانتقال الملكية.","align":"right","isMandatory":true,"legalBasis":"بيان الحدود المهنية للمسودة وقواعد الشهر","sensitivity":"normal","variables":[],"version":1},{"clauseCode":"SALE_REAL_ESTATE.PREEMPTION","sectionId":"preemption","title":"التصريح بحق الشفعة والارتفاقات","text":"يصرّح {{seller}} بأن العقار الواقع في {{address}} خالٍ من أي نزاع حول حق الشفعة أو ارتفاقات غير مبيّنة، ويُشار إلى مرجع الشهر {{rera_ref}} عند الاقتضاء.","align":"right","isMandatory":false,"legalBasis":"أحكام الشفعة والارتفاقات العقارية","conditionExpr":{"fieldId":"rera_ref","op":"filled","value":""},"sensitivity":"normal","variables":["seller","address","rera_ref"],"version":1},{"clauseCode":"RENT_RESIDENTIAL.PARTIES","sectionId":"parties","title":"أطراف الإيجار","text":"تتعلّق هذه المسوّدة بالمؤجر {{owner}} والمستأجر {{tenant}}.","align":"right","isMandatory":true,"legalBasis":"تعيين المؤجر والمستأجر","sensitivity":"identity","variables":["owner","tenant"],"version":1},{"clauseCode":"RENT_RESIDENTIAL.PLACE","sectionId":"place","title":"وصف السكن","text":"محلّ الإيجار سكن بعنوان {{address}}، وعدد غرفه {{rooms}}.","align":"right","isMandatory":true,"legalBasis":"تعيين العين المؤجرة","sensitivity":"normal","variables":["address","rooms"],"version":1},{"clauseCode":"RENT_RESIDENTIAL.DURATION","sectionId":"duration","title":"مدة الإيجار","text":"يقترح الطرفان مدة قدرها {{duration}} تبدأ بتاريخ {{start}}.","align":"right","isMandatory":true,"legalBasis":"تحديد المدة الابتدائية للإيجار السكني","sensitivity":"normal","variables":["duration","start"],"version":1},{"clauseCode":"RENT_RESIDENTIAL.RENT","sectionId":"rent","title":"الأجرة","text":"الأجرة الشهرية المقترحة هي {{rent}}. تُستكمل شروط الأداء والضمان بعد المراجعة.","align":"right","isMandatory":true,"legalBasis":"تقدير بدل الإيجار ودورية السداد","sensitivity":"financial","variables":["rent"],"version":1},{"clauseCode":"RENT_RESIDENTIAL.HANDOVER","sectionId":"handover","title":"حالة السكن","text":"يُعدّ {{owner}} و{{tenant}} محضرًا يصف حالة السكن عند التسليم.","align":"right","isMandatory":false,"legalBasis":"وصف حالة الأماكن عند الدخول","sensitivity":"normal","variables":["owner","tenant"],"version":1},{"clauseCode":"DEBT_ACK.PERSONS","sectionId":"persons","title":"الأطراف","text":"تتعلّق مسوّدة الإقرار بكلّ من {{debtor}} بصفته المدين و{{lender}} بصفته الدائن.","align":"right","isMandatory":true,"legalBasis":"تعيين المدين والدائن","sensitivity":"identity","variables":["debtor","lender"],"version":1},{"clauseCode":"DEBT_ACK.AMOUNT","sectionId":"amount","title":"مبلغ الدين","text":"تبلغ قيمة الدين محلّ المراجعة {{total}} وفق المستند ذي المرجع {{ref}}.","align":"right","isMandatory":true,"legalBasis":"تحديد مبلغ الالتزام وأصل السند","sensitivity":"financial","variables":["total","ref"],"version":1},{"clauseCode":"DEBT_ACK.DUE","sectionId":"due","title":"الأجل والوفاء","text":"تاريخ الوفاء المقترح هو {{due}}. تُستكمل كيفية الأداء بين {{debtor}} و{{lender}} قبل اعتماد أي اتفاق.","align":"right","isMandatory":true,"legalBasis":"أجل الاستحقاق ومكان الوفاء","sensitivity":"normal","variables":["due","debtor","lender"],"version":1},{"clauseCode":"DEBT_ACK.REVIEW","sectionId":"review","title":"المراجعة","text":"تُراجع هوية الطرفين وأصل الدين والمستندات المؤيدة قبل توقيع أي محرّر.","align":"right","isMandatory":true,"legalBasis":"تدقيق المؤيدات والأهلية","sensitivity":"normal","variables":[],"version":1},{"clauseCode":"COMMERCIAL_LEASE.PARTIES","sectionId":"parties","title":"أطراف الإيجار التجاري","text":"أُعدّت هذه المسوّدة بين المؤجر {{owner}} والمستأجر التاجر {{tenant}} بمدينة {{city}} بتاريخ {{date}}.","align":"right","isMandatory":true,"legalBasis":"الصفة التجارية والأهلية التعاقدية","sensitivity":"identity","variables":["owner","tenant","city","date"],"version":1},{"clauseCode":"COMMERCIAL_LEASE.PREMISES","sectionId":"premises","title":"المحل التجاري والنشاط","text":"يؤجّر {{owner}} إلى {{tenant}} المحل التجاري الكائن في {{address}} بمساحة {{area}} لممارسة نشاط {{activity}}.","align":"right","isMandatory":true,"legalBasis":"تعيين المحل والنشاط المرخص","sensitivity":"normal","variables":["owner","tenant","address","area","activity"],"version":1},{"clauseCode":"COMMERCIAL_LEASE.DURATION","sectionId":"duration","title":"المدة وبداية الاستغلال","text":"تحدّد مدة الإيجار التجاري بـ{{duration}} تبتدئ من {{start}}.","align":"right","isMandatory":true,"legalBasis":"أحكام مدة الإيجار التجاري","sensitivity":"normal","variables":["duration","start"],"version":1},{"clauseCode":"COMMERCIAL_LEASE.RENT","sectionId":"payment","title":"بدل الإيجار التجاري","text":"حُدّدت الأجرة الشهرية بمبلغ {{rent}} وتُراعى التعديلات الاتفاقية عند التحرير النهائي.","align":"right","isMandatory":true,"legalBasis":"بدل الإيجار التجاري ووسائل الدفع","sensitivity":"financial","variables":["rent"],"version":1},{"clauseCode":"COMMERCIAL_LEASE.FINAL","sectionId":"final","title":"أحكام ختامية","text":"تُستكمل بيانات السجل التجاري والضمانات قبل المصادقة النهائية.","align":"right","isMandatory":true,"legalBasis":"ضوابط الإثبات والسجل التجاري","sensitivity":"normal","variables":[],"version":1},{"clauseCode":"BLANK.FIRST","sectionId":"first","title":"موضوع العقد","text":"","align":"right","isMandatory":false,"legalBasis":"مسوّدة عامة","sensitivity":"normal","variables":[],"version":1},{"clauseCode":"LAB.ATTEND","sectionId":"attend","title":"حضر","text":"الطرف التجريبي: {{name}}.","align":"right","isMandatory":true,"legalBasis":"مختبر التحقق","sensitivity":"identity","variables":["name"],"version":1},{"clauseCode":"LAB.DEFINE","sectionId":"define","title":"التعيين","text":"مرجع التجربة: {{reference}}.","align":"right","isMandatory":true,"legalBasis":"مختبر التحقق","sensitivity":"normal","variables":["reference"],"version":1},{"clauseCode":"LAB.REVIEW","sectionId":"review","title":"المراجعة","text":"الطرف: {{name}}، المرجع: {{reference}}. بيانات افتراضية لا تُعتمد.","align":"right","isMandatory":true,"legalBasis":"مختبر التحقق","sensitivity":"normal","variables":["name","reference"],"version":1}],"variables":[{"key":"seller","label":"اسم البائع","kind":"person","group":"الأطراف","required":true,"sampleValue":"سمير نوري","usedIn":["sale_real_estate","sale_sample"],"roleOverrides":{}},{"key":"buyer","label":"اسم المشتري","kind":"person","group":"الأطراف","required":true,"sampleValue":"ليلى مراد","usedIn":["sale_real_estate","sale_sample"],"roleOverrides":{}},{"key":"owner","label":"اسم المؤجر","kind":"person","group":"الأطراف","required":true,"sampleValue":"","usedIn":["rent_residential","commercial_lease"],"roleOverrides":{}},{"key":"tenant","label":"اسم المستأجر","kind":"person","group":"الأطراف","required":true,"sampleValue":"","usedIn":["rent_residential","commercial_lease"],"roleOverrides":{}},{"key":"debtor","label":"اسم المدين","kind":"person","group":"الأطراف","required":true,"sampleValue":"","usedIn":["debt_ack"],"roleOverrides":{}},{"key":"lender","label":"اسم الدائن","kind":"person","group":"الأطراف","required":true,"sampleValue":"","usedIn":["debt_ack"],"roleOverrides":{}},{"key":"city","label":"مدينة التحرير","kind":"text","group":"بيانات العقد","required":true,"sampleValue":"وهران","usedIn":["sale_real_estate","sale_sample","commercial_lease"],"roleOverrides":{}},{"key":"date","label":"تاريخ التحرير","kind":"date","group":"بيانات العقد","required":true,"sampleValue":"2026-12-12","usedIn":["sale_real_estate","sale_sample","commercial_lease"],"roleOverrides":{}},{"key":"address","label":"عنوان العقار","kind":"text","group":"العقار","required":true,"sampleValue":"حيّ الصفاء، وهران","usedIn":["sale_real_estate","sale_sample","rent_residential","commercial_lease"],"labelByType":{"rent_residential":"عنوان السكن","commercial_lease":"عنوان المحل التجاري"},"groupByType":{"rent_residential":"العين المؤجرة","commercial_lease":"العين المؤجرة"},"roleOverrides":{}},{"key":"area","label":"المساحة","kind":"area","group":"العقار","required":true,"sampleValue":"125","usedIn":["sale_real_estate","sale_sample","commercial_lease"],"roleOverrides":{"SIMPLE_COPY":{"required":false},"LAND_REG_EXTRACT":{"required":true}}},{"key":"price","label":"ثمن البيع","kind":"money","group":"تفاصيل البيع","required":true,"sampleValue":"12500000","usedIn":["sale_real_estate","sale_sample"],"roleOverrides":{"EXTRACT":{"required":false,"redact":true},"SALE_CERT":{"required":false,"redact":true},"PURCHASE_CERT":{"required":false,"redact":true},"MARRIAGE_NOTICE":{"required":false,"redact":true},"GIFT_EXTRACT":{"required":false,"redact":true}}},{"key":"delivery","label":"تاريخ التسليم","kind":"date","group":"تفاصيل البيع","required":true,"sampleValue":"2027-01-15","usedIn":["sale_real_estate","sale_sample"],"roleOverrides":{"EXTRACT":{"required":false},"SALE_CERT":{"required":false}}},{"key":"rooms","label":"عدد الغرف","kind":"number","group":"العين المؤجرة","required":true,"sampleValue":"","usedIn":["rent_residential"],"roleOverrides":{}},{"key":"start","label":"بداية الإيجار","kind":"date","group":"مدة الإيجار","required":true,"sampleValue":"","usedIn":["rent_residential","commercial_lease"],"roleOverrides":{}},{"key":"duration","label":"مدة الإيجار","kind":"duration","group":"مدة الإيجار","required":true,"sampleValue":"","usedIn":["rent_residential","commercial_lease"],"roleOverrides":{}},{"key":"rent","label":"الإيجار الشهري","kind":"money","group":"الأجرة","required":true,"sampleValue":"","usedIn":["rent_residential","commercial_lease"],"roleOverrides":{"RENT_EXTRACT":{"required":false,"redact":true},"EXTRACT":{"required":false,"redact":true}}},{"key":"activity","label":"النشاط التجاري","kind":"text","group":"العين المؤجرة","required":true,"sampleValue":"","usedIn":["commercial_lease"],"roleOverrides":{}},{"key":"total","label":"قيمة الدين","kind":"money","group":"الدين","required":true,"sampleValue":"","usedIn":["debt_ack"],"roleOverrides":{"EXTRACT":{"required":false,"redact":true}}},{"key":"due","label":"الأجل المقترح","kind":"date","group":"الدين","required":true,"sampleValue":"","usedIn":["debt_ack"],"roleOverrides":{}},{"key":"ref","label":"مرجع المستند","kind":"code","group":"المرفقات","required":true,"sampleValue":"","usedIn":["debt_ack"],"roleOverrides":{}},{"key":"rera_ref","label":"مرجع الإشهار / التعيين العقاري","kind":"code","group":"الشهر العقاري","required":false,"sampleValue":"","usedIn":[],"roleOverrides":{"LAND_REG_EXTRACT":{"required":true},"MORTGAGE_INSCRIPTION":{"required":true},"ORIGINAL":{"required":false}}},{"key":"name","label":"اسم الطرف","kind":"person","group":"بيانات الاختبار","required":true,"sampleValue":"طرف تجريبي ألف","usedIn":["binding_lab"],"roleOverrides":{}},{"key":"reference","label":"مرجع الملف","kind":"code","group":"بيانات الاختبار","required":true,"sampleValue":"REF-01","usedIn":["binding_lab"],"roleOverrides":{}}],"docRoles":[{"roleId":"ORIGINAL","title":"أصل العقد (نسخة أصلية)","legacyCopyRole":"original","banner":"نسخة أصلية للمراجعة","headerTemplate":"أصل المحرّر التوثيقي · {{ref}}","footerTemplate":"نسخة أصلية كاملة العناصر والأطراف","requiresNonDraft":false,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«محجوب»","signatures":[{"label":"توقيع الطرف الأول"},{"label":"توقيع الطرف الثاني"},{"label":"توقيع الموثّق"}],"attestation":"تشمل النسخة الأصلية كافة البنود والبيانات المالية والتوقيعات.","masterStyle":{"fontFamily":"Amiri","mar":{"top":1134,"right":1304,"bottom":1247,"left":1304}}},{"roleId":"REFERENCE_COPY","title":"ملف عقد مرجعي","legacyCopyRole":"standard","banner":"ملف مرجعي للتنسيق والوراثة","headerTemplate":"الملف المرجعي للعقد · {{ref}}","footerTemplate":"نموذج مرجعي تُورّث منه الترويسة والتذييل والأنماط","requiresNonDraft":false,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«محجوب»","signatures":[{"label":"اعتماد الصياغة المرجعية — الموثّق"}],"attestation":"ملف مرجعي لإعداد العقد والأنماط الموروثة.","masterStyle":{"fontFamily":"Amiri","mar":{"top":1134,"right":1191,"bottom":1247,"left":1191}}},{"roleId":"SIMPLE_COPY","title":"نسخة عادية (بسيطة)","legacyCopyRole":"standard","banner":"","headerTemplate":"نسخة مراجعة · {{ref}}","footerTemplate":"نسخة مطابقة للمراجعة الداخلية","requiresNonDraft":false,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«محجوب»","signatures":[{"label":"توقيع الطرف الأول"},{"label":"توقيع الطرف الثاني"}],"attestation":"","masterStyle":{"fontFamily":"Arial","mar":{"top":1134,"right":1191,"bottom":1247,"left":1191}}},{"roleId":"EXTRACT","title":"مستخرج مطابق","legacyCopyRole":"extract","banner":"مستخرج مطابق للمراجعة","headerTemplate":"مستخرج مطابق من أصل العقد · {{ref}}","footerTemplate":"مستخرج رسمي مختصر دون كشف الثمن أو البيانات المالية المحجوبة","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["payment","amount"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT","DEBT_ACK.AMOUNT","COMMERCIAL_LEASE.RENT","RENT_RESIDENTIAL.RENT"],"redactFields":["price","total","rent","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة في المستخرج»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"مستخرج مطابق يُبرز الأطراف والمحل مع حجب الحقول المالية وبنود الثمن (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"SALE_CERT","title":"شهادة بيع","legacyCopyRole":"extract","banner":"شهادة بيع — دون كشف الثمن","headerTemplate":"شهادة بيع عقارية · {{ref}}","footerTemplate":"شهادة تثبت انتقال الحق دون بيان الثمن المالي","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["payment"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT"],"redactFields":["price","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"شهادة بيع صادرة عن المكتب دون ذكر الثمن (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"PURCHASE_CERT","title":"شهادة شراء","legacyCopyRole":"extract","banner":"شهادة شراء — دون كشف الثمن","headerTemplate":"شهادة شراء · {{ref}}","footerTemplate":"شهادة تفيد صفة المشتري وتعيين المبيع دون تفصيل الثمن","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["payment"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT"],"redactFields":["price","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"شهادة شراء موجّهة للإدارة أو البنك دون إفشاء الثمن (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"LAND_REG_EXTRACT","title":"إجراء الشهر العقاري","legacyCopyRole":"extract","banner":"مستخرج موجه لمصلحة الشهر العقاري","headerTemplate":"إيداع لإجراء الشهر العقاري · {{ref}}","footerTemplate":"يُقدّم ضمن مهلة الإيداع والشهر العقاري القانونية","requiresNonDraft":true,"clausesMode":"filter","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"وثيقة إجراء إشهار عقاري متضمنة تعيين العقار والأطراف ومراجع الملكية.","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"TAX_SITUATION","title":"الوضعية الجبائية","legacyCopyRole":"standard","banner":"بيان الوضعية الجبائية للتسجيل","headerTemplate":"ملحق التصريح الجبائي والتسجيل · {{ref}}","footerTemplate":"معدّ للتصريح لدى مصالح التسجيل والطابع","requiresNonDraft":false,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"بيان مخصص لتقدير الوعاء وحقوق التسجيل.","masterStyle":{"fontFamily":"IBM Plex Sans Arabic","mar":{"top":1134,"right":1191,"bottom":1247,"left":1191}}},{"roleId":"MORTGAGE_INSCRIPTION","title":"قيد رهن عقاري","legacyCopyRole":"extract","banner":"جدول قيد رهن عقاري","headerTemplate":"قيد رهن عقاري · {{ref}}","footerTemplate":"يتضمن الدائن المرتهن والمدين الراهن ومبلغ الضمان والعقار المرهون","requiresNonDraft":true,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"},{"label":"مصلحة المحافظة العقارية"}],"attestation":"مستند قيد ضمان عيني عقاري.","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"BOAL","title":"نشر إعلان BOAL","legacyCopyRole":"extract","banner":"ملخص للنشر في النشرة الرسمية للإعلانات القانونية","headerTemplate":"إعلان للنشر الرسمي BOAL · {{ref}}","footerTemplate":"خلاصة موجزة مخصّصة للنشر الرسمي دون التفاصيل المالية الخاصة","requiresNonDraft":true,"clausesMode":"filter","omitClauseIds":["payment","handover"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT","SALE_REAL_ESTATE.HANDOVER"],"redactFields":["price","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"مستخرج إشهار قانوني مهيّأ للنشر في النشرة الرسمية (حقول محجوبة).","masterStyle":{"fontFamily":"IBM Plex Sans Arabic","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"MEETING_MINUTES","title":"محضر اجتماع / جمعية","legacyCopyRole":"standard","banner":"محضر مداولة أو اجتماع رسمي","headerTemplate":"محضر اجتماع · {{ref}}","footerTemplate":"يُوقّع من رئيس الجلسة وأمين السر والموثّق عند الاقتضاء","requiresNonDraft":false,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"رئيس الجلسة"},{"label":"أمين السر"},{"label":"الموثّق"}],"attestation":"محضر يثبت جدول الأعمال والقرارات المتخذة.","masterStyle":{"fontFamily":"Amiri","mar":{"top":1134,"right":1191,"bottom":1247,"left":1191}}},{"roleId":"MARRIAGE_NOTICE","title":"إخطار بالزواج / الحالة المدنية","legacyCopyRole":"extract","banner":"إخطار إداري للحالة المدنية","headerTemplate":"إخطار للحالة المدنية · {{ref}}","footerTemplate":"يقتصر على بيان الهوية والواقعة دون شروط مالية","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["payment","amount","rent"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT","DEBT_ACK.AMOUNT","RENT_RESIDENTIAL.RENT","COMMERCIAL_LEASE.RENT"],"redactFields":["price","total","rent","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"إخطار مقتضب بالحالة المدنية والأهلية دون تفاصيل مالية (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"ENFORCEABLE_COPY","title":"نسخة تنفيذية (الصيغة التنفيذية)","legacyCopyRole":"original","banner":"نسخة ممهورة بالصيغة التنفيذية — تتطلّب مصادقة/توقيعًا","headerTemplate":"النسخة التنفيذية الأولى · {{ref}}","footerTemplate":"تُسلّم النسخة التنفيذية لمرة واحدة بعد التوقيع والمصادقة","requiresNonDraft":true,"clausesMode":"all","omitClauseIds":[],"omitClauseCodes":[],"redactFields":[],"redactKinds":[],"redactedPlaceholder":"«حقول محجوبة»","signatures":[{"label":"توقيع وختم الموثّق — النسخة التنفيذية"}],"attestation":"النسخة التنفيذية: محظور إصدارها في مرحلة المسودة (DRAFT).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1134,"right":1304,"bottom":1247,"left":1304}}},{"roleId":"GIFT_EXTRACT","title":"مستخرج هبة","legacyCopyRole":"extract","banner":"مستخرج عقد هبة — حقول محجوبة","headerTemplate":"مستخرج هبة · {{ref}}","footerTemplate":"مستخرج مقتصر على الواهب والموهوب له وتعيين الموهوب","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["payment","amount"],"omitClauseCodes":["SALE_REAL_ESTATE.PAYMENT"],"redactFields":["price","total","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة في المستخرج»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"مستخرج هبة دون بيان القيم المالية المحجوبة (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}},{"roleId":"RENT_EXTRACT","title":"مستخرج إيجار","legacyCopyRole":"extract","banner":"مستخرج عقد إيجار — حقول محجوبة","headerTemplate":"مستخرج إيجار · {{ref}}","footerTemplate":"يثبت أطراف الإيجار والعين والمدة مع حجب تفاصيل الأجرة عند الاقتضاء","requiresNonDraft":false,"clausesMode":"filter","omitClauseIds":["rent","payment"],"omitClauseCodes":["RENT_RESIDENTIAL.RENT","COMMERCIAL_LEASE.RENT"],"redactFields":["rent","price","fees.total"],"redactKinds":["money"],"redactedPlaceholder":"«حقول محجوبة في المستخرج»","signatures":[{"label":"توقيع الموثّق"}],"attestation":"مستخرج إيجار دون إفشاء البنود المالية المحجوبة (حقول محجوبة).","masterStyle":{"fontFamily":"Amiri","mar":{"top":1020,"right":1020,"bottom":1134,"left":1020}}}]};
+;
+/* Matn — Declarative Domain Catalog, Document Roles, Versioning, & Portable Templates.
+   Zero external dependencies; consumes JSON catalogs in src/domain/. */
+(function (root, factory) {
+  let core = null;
+  let grammar = null;
+  if (typeof module === 'object' && module.exports) {
+    core = require('./core.js');
+    try {
+      grammar = require('./grammar.js');
+    } catch {
+      grammar = null;
+    }
+  } else {
+    core = root.MatnCore;
+    grammar = root.MatnGrammar || null;
+  }
+  const api = factory(core, grammar, root);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnDomain = api;
+})(globalThis, function (C, G, root) {
+  'use strict';
+
+  function loadRawDomain() {
+    if (root.__MATN_DOMAIN__) {
+      return C.clone(root.__MATN_DOMAIN__);
+    }
+    if (typeof require === 'function') {
+      return {
+        contractTypes: C.clone(require('./domain/contract-types.json')),
+        clauses: C.clone(require('./domain/clauses.json')),
+        variables: C.clone(require('./domain/variables.json')),
+        docRoles: C.clone(require('./domain/doc-roles.json')),
+      };
+    }
+    return { contractTypes: [], clauses: [], variables: [], docRoles: [] };
+  }
+
+  const raw = loadRawDomain();
+  const state = {
+    contractTypes: Array.isArray(raw.contractTypes) ? raw.contractTypes : [],
+    clauses: Array.isArray(raw.clauses) ? raw.clauses : [],
+    variables: Array.isArray(raw.variables) ? raw.variables : [],
+    docRoles: Array.isArray(raw.docRoles) ? raw.docRoles : [],
+  };
+
+  function die(msg) {
+    throw new Error(msg);
+  }
+
+  function listContractTypes(opts = {}) {
+    const items = state.contractTypes.map((x) => C.clone(x));
+    return opts.includeLab === false ? items.filter((x) => x.category !== 'lab') : items;
+  }
+
+  function getContractType(typeId) {
+    const found = state.contractTypes.find((x) => x.contractTypeId === typeId);
+    return found ? C.clone(found) : null;
+  }
+
+  function listClauses(typeId = null) {
+    if (!typeId) return state.clauses.map((x) => C.clone(x));
+    const ct = getContractType(typeId);
+    if (!ct) return [];
+    const prefix = typeId.toUpperCase() + '.';
+    return state.clauses
+      .filter((c) => ct.clauseCodes.includes(c.clauseCode) || c.clauseCode.startsWith(prefix))
+      .map((x) => C.clone(x));
+  }
+
+  function getClause(clauseCode) {
+    const found = state.clauses.find((x) => x.clauseCode === clauseCode);
+    return found ? C.clone(found) : null;
+  }
+
+  function effectiveVariables(typeId, roleId = 'ORIGINAL') {
+    const vars = state.variables.filter(
+      (v) => Array.isArray(v.usedIn) && v.usedIn.includes(typeId),
+    );
+    return vars.map((v) => {
+      const ov = (v.roleOverrides && v.roleOverrides[roleId]) || {};
+      return {
+        key: v.key,
+        label: (v.labelByType && v.labelByType[typeId]) || v.label,
+        kind: v.kind,
+        group: (v.groupByType && v.groupByType[typeId]) || v.group || 'أخرى',
+        required: typeof ov.required === 'boolean' ? ov.required : !!v.required,
+        redact: !!ov.redact,
+        sampleValue: v.sampleValue || '',
+      };
+    });
+  }
+
+  function validateContractTypeInput(obj) {
+    if (!obj || typeof obj !== 'object') die('تعريف نوع العقد غير صالح');
+    const contractType = obj.contractType || obj;
+    if (
+      typeof contractType.contractTypeId !== 'string' ||
+      !/^[a-z][a-z0-9_]{1,60}$/.test(contractType.contractTypeId)
+    ) {
+      die('معرّف نوع العقد (contractTypeId) غير صالح');
+    }
+    if (typeof contractType.title !== 'string' || !contractType.title.trim()) {
+      die('عنوان نوع العقد مطلوب');
+    }
+    if (!Array.isArray(contractType.clauseCodes) || !contractType.clauseCodes.length) {
+      die('يجب أن يحتوي نوع العقد على clauseCodes واحد على الأقل');
+    }
+    const clauses = Array.isArray(obj.clauses) ? obj.clauses : [];
+    const variables = Array.isArray(obj.variables) ? obj.variables : [];
+    for (const c of clauses) {
+      if (!c.clauseCode || !c.title || typeof c.text !== 'string') {
+        die('تعريف البند غير مكتمل في JSON');
+      }
+    }
+    for (const v of variables) {
+      if (!v.key || !v.label || !Object.hasOwn(C.types, v.kind)) {
+        die('تعريف المتغيّر غير صالح في JSON');
+      }
+    }
+    return { contractType: C.clone(contractType), clauses: C.clone(clauses), variables: C.clone(variables) };
+  }
+
+  function registerContractTypeJson(rawInput) {
+    const parsed = typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
+    const { contractType, clauses, variables } = validateContractTypeInput(parsed);
+    const typeId = contractType.contractTypeId;
+
+    for (const c of clauses) {
+      const idx = state.clauses.findIndex((x) => x.clauseCode === c.clauseCode);
+      const entry = {
+        sectionId: c.sectionId || c.clauseCode.split('.').pop().toLowerCase(),
+        align: c.align || 'right',
+        isMandatory: c.isMandatory !== false,
+        legalBasis: c.legalBasis || '',
+        sensitivity: c.sensitivity || 'normal',
+        variables: Array.isArray(c.variables) ? c.variables : [],
+        version: Number(c.version) || 1,
+        ...c,
+      };
+      if (idx >= 0) state.clauses[idx] = entry;
+      else state.clauses.push(entry);
+    }
+
+    for (const v of variables) {
+      const idx = state.variables.findIndex((x) => x.key === v.key);
+      if (idx >= 0) {
+        const existing = state.variables[idx];
+        const used = new Set([...(existing.usedIn || []), ...(v.usedIn || [typeId])]);
+        existing.usedIn = [...used];
+        if (v.roleOverrides) {
+          existing.roleOverrides = { ...(existing.roleOverrides || {}), ...v.roleOverrides };
+        }
+        if (v.label && v.label !== existing.label) {
+          existing.labelByType = { ...(existing.labelByType || {}), [typeId]: v.label };
+        }
+        if (v.group && v.group !== existing.group) {
+          existing.groupByType = { ...(existing.groupByType || {}), [typeId]: v.group };
+        }
+      } else {
+        state.variables.push({
+          ...v,
+          required: v.required !== false,
+          usedIn: Array.isArray(v.usedIn) && v.usedIn.length ? v.usedIn : [typeId],
+          roleOverrides: v.roleOverrides || {},
+        });
+      }
+    }
+
+    // Check all clauseCodes resolve
+    for (const code of contractType.clauseCodes) {
+      if (!state.clauses.some((c) => c.clauseCode === code)) {
+        die('البند المشار إليه غير موجود في الكتالوج: ' + code);
+      }
+    }
+
+    const ctEntry = {
+      shortLabel: contractType.title,
+      description: contractType.description || '',
+      icon: contractType.icon || 'doc',
+      category: contractType.category || 'standard',
+      defaultTitle: contractType.defaultTitle || contractType.title,
+      isSample: !!contractType.isSample,
+      defaultRole: contractType.defaultRole || 'ORIGINAL',
+      tariffClass: contractType.tariffClass || 'TARIFF_CUSTOM_00',
+      tariffNote: contractType.tariffNote || '',
+      deadlines: contractType.deadlines || { editToDepositDays: 30, depositToPublishDays: 0, notice: '' },
+      requiredDocuments: Array.isArray(contractType.requiredDocuments) ? contractType.requiredDocuments : [],
+      ...contractType,
+    };
+    const existingIdx = state.contractTypes.findIndex((x) => x.contractTypeId === typeId);
+    if (existingIdx >= 0) state.contractTypes[existingIdx] = ctEntry;
+    else state.contractTypes.push(ctEntry);
+    return C.clone(ctEntry);
+  }
+
+  function buildDraftFromType(typeId, roleId = null) {
+    const ct = getContractType(typeId);
+    if (!ct) die('نوع عقد غير معروف: ' + typeId);
+    const activeRole = roleId || ct.defaultRole || 'ORIGINAL';
+    const sections = [];
+    const referencedKeys = new Set();
+    const usedIds = new Set();
+
+    for (const code of ct.clauseCodes) {
+      const clause = getClause(code);
+      if (!clause) die('بند مفقود: ' + code);
+      let sid = clause.sectionId || code.split('.').pop().toLowerCase();
+      while (usedIds.has(sid)) sid = sid + '_' + (usedIds.size + 1);
+      usedIds.add(sid);
+      sections.push({
+        id: sid,
+        clauseCode: clause.clauseCode,
+        title: clause.title,
+        text: clause.text,
+        align: clause.align || 'right',
+      });
+      for (const s of C.slots(clause.text)) referencedKeys.add(s.key);
+      for (const k of clause.variables || []) referencedKeys.add(k);
+    }
+
+    const catalogVars = effectiveVariables(typeId, activeRole);
+    const varByKey = new Map(catalogVars.map((v) => [v.key, v]));
+    // Also check any global variable used in referencedKeys
+    for (const key of referencedKeys) {
+      if (!varByKey.has(key)) {
+        const gv = state.variables.find((x) => x.key === key);
+        if (gv) {
+          const ov = (gv.roleOverrides && gv.roleOverrides[activeRole]) || {};
+          varByKey.set(key, {
+            key: gv.key,
+            label: (gv.labelByType && gv.labelByType[typeId]) || gv.label,
+            kind: gv.kind,
+            group: (gv.groupByType && gv.groupByType[typeId]) || gv.group || 'أخرى',
+            required: typeof ov.required === 'boolean' ? ov.required : !!gv.required,
+            sampleValue: gv.sampleValue || '',
+          });
+        }
+      }
+    }
+
+    const fields = [];
+    for (const v of varByKey.values()) {
+      fields.push({
+        id: v.key,
+        label: v.label,
+        kind: v.kind,
+        group: v.group,
+        required: !!v.required,
+        value: ct.isSample ? v.sampleValue || '' : '',
+      });
+    }
+
+    const roleObj = getDocumentRole(activeRole);
+    const draft = {
+      title: ct.defaultTitle || ct.title,
+      ref: ct.contractTypeId === 'sale_sample' ? 'MTN-2026-001' : '',
+      sample: !!ct.isSample,
+      contractTypeId: ct.contractTypeId,
+      fields,
+      sections,
+    };
+    if (roleObj?.masterStyle) {
+      draft.docStyle = C.clone(roleObj.masterStyle);
+    }
+    return C.cleanProject(draft);
+  }
+
+  /* ── W2: Template Compatibility & Non-Destructive Upgrade ── */
+  function templateCompatibilityReport(doc, currentMeta = {}, allTemplates = []) {
+    if (!doc) return { hasUpdate: false, currentVersion: 1, latestTemplate: null, newClauses: [], newVariables: [] };
+    const familyId = currentMeta.templateFamilyId || doc.contractTypeId || null;
+    const currentVersion = Number(currentMeta.templateVersion) || 1;
+    const candidates = (allTemplates || []).filter((t) => {
+      if (!t || !t.doc) return false;
+      if (familyId && (t.familyId === familyId || t.doc.contractTypeId === familyId)) return true;
+      return !familyId && currentMeta.templateId && t.familyId === currentMeta.templateId;
+    });
+    if (!candidates.length) {
+      return { hasUpdate: false, currentVersion, latestTemplate: null, newClauses: [], newVariables: [] };
+    }
+    candidates.sort((a, b) => (Number(b.version) || 1) - (Number(a.version) || 1));
+    const latest = candidates[0];
+    const latestVersion = Number(latest.version) || 1;
+    if (latestVersion <= currentVersion) {
+      return { hasUpdate: false, currentVersion, latestTemplate: null, newClauses: [], newVariables: [] };
+    }
+
+    const existingCodes = new Set(doc.sections.map((s) => s.clauseCode).filter(Boolean));
+    const existingIds = new Set(doc.sections.map((s) => s.id));
+    const existingTitles = new Set(doc.sections.map((s) => C.label(s.title)));
+    const existingFieldIds = new Set(doc.fields.map((f) => f.id));
+
+    const newClauses = (latest.doc.sections || []).filter((s) => {
+      if (s.clauseCode && existingCodes.has(s.clauseCode)) return false;
+      if (existingIds.has(s.id) || existingTitles.has(C.label(s.title))) return false;
+      return true;
+    });
+    const newVariables = (latest.doc.fields || []).filter((f) => !existingFieldIds.has(f.id));
+
+    return {
+      hasUpdate: true,
+      currentVersion,
+      latestVersion,
+      latestTemplate: C.clone(latest),
+      newClauses: C.clone(newClauses),
+      newVariables: C.clone(newVariables),
+      existingPreserved: doc.sections.length,
+    };
+  }
+
+  function upgradeDraftFromTemplate(doc, currentMeta = {}, targetTemplate) {
+    if (!targetTemplate || !targetTemplate.doc) die('القالب الهدف غير صالح للترقية');
+    const nextDoc = C.clone(doc);
+    const existingCodes = new Set(nextDoc.sections.map((s) => s.clauseCode).filter(Boolean));
+    const existingIds = new Set(nextDoc.sections.map((s) => s.id));
+    const existingTitles = new Set(nextDoc.sections.map((s) => C.label(s.title)));
+    const existingFieldIds = new Set(nextDoc.fields.map((f) => f.id));
+    const existingLabels = new Set(nextDoc.fields.map((f) => C.label(f.label)));
+
+    const addedFields = [];
+    for (const f of targetTemplate.doc.fields || []) {
+      if (!existingFieldIds.has(f.id) && !existingLabels.has(C.label(f.label))) {
+        const nf = C.clone(f);
+        nf.value = '';
+        nextDoc.fields.push(nf);
+        existingFieldIds.add(nf.id);
+        existingLabels.add(C.label(nf.label));
+        addedFields.push(nf);
+      }
+    }
+
+    const addedSections = [];
+    for (const s of targetTemplate.doc.sections || []) {
+      if (s.clauseCode && existingCodes.has(s.clauseCode)) continue;
+      if (existingIds.has(s.id) || existingTitles.has(C.label(s.title))) continue;
+      const ns = C.clone(s);
+      nextDoc.sections.push(ns);
+      if (ns.clauseCode) existingCodes.add(ns.clauseCode);
+      existingIds.add(ns.id);
+      existingTitles.add(C.label(ns.title));
+      addedSections.push(ns);
+    }
+
+    const nextMeta = {
+      ...C.clone(currentMeta || {}),
+      templateId: targetTemplate.id,
+      templateFamilyId: targetTemplate.familyId || targetTemplate.id,
+      templateVersion: Number(targetTemplate.version) || 1,
+    };
+    return {
+      doc: C.cleanProject(nextDoc),
+      meta: nextMeta,
+      addedSections,
+      addedFields,
+    };
+  }
+
+  /* ── W3: 15 Document Roles, Draft Guards & Redaction Before snap() ── */
+  function listDocumentRoles() {
+    return state.docRoles.map((x) => C.clone(x));
+  }
+
+  function getDocumentRole(roleId) {
+    if (!roleId) return null;
+    const direct = state.docRoles.find((x) => x.roleId === roleId);
+    if (direct) return C.clone(direct);
+    const byLegacy = state.docRoles.find((x) => x.legacyCopyRole === roleId);
+    return byLegacy ? C.clone(byLegacy) : null;
+  }
+
+  function canExportRole(status = 'DRAFT', roleId = 'ORIGINAL', mode = 'draft') {
+    const role = getDocumentRole(roleId);
+    if (!role) return { ok: false, reason: 'دور وثيقة غير معروف: ' + roleId };
+    const st = status || 'DRAFT';
+    if (st === 'DRAFT' && role.requiresNonDraft) {
+      return {
+        ok: false,
+        reason: `يُمنع إصدار «${role.title}» (${role.roleId}) أثناء حالة المسودة (DRAFT). انتقل إلى VALIDATED أو SIGNED أولًا.`,
+      };
+    }
+    if (st === 'DRAFT' && mode === 'final') {
+      return {
+        ok: false,
+        reason: 'يُمنع التصدير النهائي في حالة المسودة (DRAFT). التصدير المتاح للمسودة هو مسودة مراجعة فقط.',
+      };
+    }
+    return { ok: true, role };
+  }
+
+  function resolveTemplateText(tpl, doc) {
+    if (!tpl) return '';
+    return String(tpl)
+      .replace(/\{\{ref\}\}/g, doc.ref || 'بدون مرجع')
+      .replace(/\{\{title\}\}/g, doc.title || '');
+  }
+
+  function prepareRoleView(doc, roleId = 'ORIGINAL', meta = {}, options = {}) {
+    const status = meta?.status || 'DRAFT';
+    const check = canExportRole(status, roleId, options.mode || 'draft');
+    if (!check.ok) die(check.reason);
+    const role = check.role;
+
+    let working = C.clone(doc);
+
+    // 1. Evaluate conditional clauses (meta.sectionRules + clause conditionExpr)
+    if (G && typeof G.applyRules === 'function') {
+      const fieldIds = new Set((working.fields || []).map((f) => f.id));
+      const rules = { ...(meta?.sectionRules || {}) };
+      for (const s of working.sections || []) {
+        if (!rules[s.id] && s.clauseCode) {
+          const cl = getClause(s.clauseCode);
+          if (cl?.conditionExpr && fieldIds.has(cl.conditionExpr.fieldId)) {
+            rules[s.id] = cl.conditionExpr;
+          }
+        }
+      }
+      if (Object.keys(rules).length) {
+        const applied = G.applyRules(working, rules);
+        working = applied.doc;
+      }
+    }
+
+    // 2. Determine omitted clauses & redacted fields
+    const omitIds = new Set(role.omitClauseIds || []);
+    const omitCodes = new Set(role.omitClauseCodes || []);
+    const omittedClauses = [];
+    working.sections = (working.sections || []).filter((s) => {
+      const drop = omitIds.has(s.id) || (s.clauseCode && omitCodes.has(s.clauseCode));
+      if (drop) omittedClauses.push(s.clauseCode || s.id);
+      return !drop;
+    });
+
+    if (!working.sections.length) {
+      working.sections.push({
+        id: 'summary',
+        title: 'ملخص الوثيقة',
+        text: `ملخص إجرائي للوثيقة «${working.title}» وفق دور «${role.title}».`,
+        align: 'right',
+      });
+    }
+
+    const redactKeys = new Set(role.redactFields || []);
+    const redactKinds = new Set(role.redactKinds || []);
+    for (const v of state.variables) {
+      if (v.roleOverrides && v.roleOverrides[role.roleId]?.redact) {
+        redactKeys.add(v.key);
+      }
+    }
+
+    const placeholder = role.redactedPlaceholder || '«حقول محجوبة»';
+    const redactedFields = [];
+    for (const f of working.fields || []) {
+      if (redactKeys.has(f.id) || redactKinds.has(f.kind)) {
+        redactedFields.push(f.id);
+        f.kind = 'text';
+        f.required = false;
+        f.value = placeholder;
+      }
+    }
+
+    // Normalize {{key|filter}} tokens if any custom template used filter syntax
+    for (const s of working.sections) {
+      s.text = s.text.replace(/\{\{([A-Za-z][A-Za-z0-9_.-]{0,79})\|[^}]+\}\}/g, '{{$1}}');
+    }
+
+    // 3. Append role attestation & signatures block before C.snap()
+    if (options.includeAttestation !== false) {
+      const sigLines = [];
+      if (role.attestation) sigLines.push(role.attestation);
+      if (Array.isArray(role.signatures) && role.signatures.length) {
+        sigLines.push(
+          ...role.signatures.map((sig, i) => `**توقيع ${i + 1}:** ${sig.label}`),
+        );
+      }
+      if (sigLines.length && !working.sections.some((s) => s.id === 'role_attestation')) {
+        working.sections.push({
+          id: 'role_attestation',
+          title: 'الاعتماد والتوقيعات',
+          text: sigLines.join('\n'),
+          align: 'right',
+        });
+      }
+    }
+
+    // 4. Merge masterStyle inheritance: referenceDoc.docStyle <- doc.docStyle <- role.masterStyle
+    const refStyle = options.referenceDoc?.docStyle || {};
+    const docStyle = working.docStyle || {};
+    const roleStyle = role.masterStyle || {};
+    const masterStyle = {
+      fontFamily: docStyle.fontFamily || refStyle.fontFamily || roleStyle.fontFamily || 'Arial',
+      mar: docStyle.mar || refStyle.mar || roleStyle.mar || { top: 1134, right: 1191, bottom: 1247, left: 1191 },
+      headerText:
+        docStyle.headerText ||
+        refStyle.headerText ||
+        resolveTemplateText(role.headerTemplate, working),
+      footerText:
+        docStyle.footerText ||
+        refStyle.footerText ||
+        resolveTemplateText(role.footerTemplate, working),
+    };
+
+    return {
+      doc: C.cleanProject(working),
+      role,
+      banner: role.banner || '',
+      legacyCopyRole: role.legacyCopyRole || 'standard',
+      masterStyle,
+      omittedClauses,
+      redactedFields,
+    };
+  }
+
+  /* ── W6: Portable Signed Template Package (matn.template/1) ── */
+  function exportPortableTemplate(tpl) {
+    if (!tpl || !tpl.doc) die('لا يمكن تصدير قالب فارغ');
+    const coreDoc = C.cleanProject(tpl.doc);
+    const payload = {
+      format: 'matn.template/1',
+      version: 1,
+      id: tpl.id || C.id(),
+      familyId: tpl.familyId || tpl.id || coreDoc.contractTypeId || 'custom',
+      templateVersion: Number(tpl.version) || 1,
+      name: C.label(tpl.name || coreDoc.title),
+      contractTypeId: tpl.contractTypeId || coreDoc.contractTypeId || null,
+      role: tpl.role || 'REFERENCE_COPY',
+      masterStyle: tpl.masterStyle || coreDoc.docStyle || null,
+      document: C.freshTemplate(coreDoc),
+    };
+    const sha256 = C.sha256(C.canonical(payload));
+    return { ...payload, sha256 };
+  }
+
+  function importPortableTemplate(rawInput, existingTemplates = []) {
+    const pkg = typeof rawInput === 'string' ? JSON.parse(rawInput) : C.clone(rawInput);
+    if (!pkg || pkg.format !== 'matn.template/1' || pkg.version !== 1) {
+      die('صيغة القالب غير مدعومة؛ يلزم matn.template/1');
+    }
+    if (typeof pkg.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(pkg.sha256)) {
+      die('بصمة SHA-256 مفقودة أو غير صالحة في حزمة القالب');
+    }
+    const { sha256: claimedSha, ...payload } = pkg;
+    const computedSha = C.sha256(C.canonical(payload));
+    if (computedSha !== claimedSha) {
+      die('فشل التحقق من سلامة حزمة القالب (تعديل غير مصرح أو تلف في البيانات)');
+    }
+    const cleanDoc = C.cleanProject(pkg.document);
+    if (C.listSlots(cleanDoc).some((t) => !cleanDoc.fields.some((f) => f.id === t.key))) {
+      die('القالب المستورد يحتوي إشارة إلى متغيّر غير معرّف');
+    }
+    const list = Array.isArray(existingTemplates) ? existingTemplates : [];
+    const targetFamily = pkg.familyId || pkg.id;
+    const targetVer = Number(pkg.templateVersion) || 1;
+    if (list.some((t) => t.id === pkg.id)) {
+      die('تم رفض الاستيراد: معرّف القالب مكرر (' + pkg.id + ')');
+    }
+    if (
+      list.some(
+        (t) =>
+          (t.familyId || t.id) === targetFamily &&
+          (Number(t.version) || 1) === targetVer,
+      )
+    ) {
+      die(`تم رفض الاستيراد: نفس العائلة والإصدار (${targetFamily} v${targetVer}) موجود مسبقًا`);
+    }
+    return {
+      id: pkg.id,
+      name: C.label(pkg.name || cleanDoc.title),
+      doc: cleanDoc,
+      contractTypeId: pkg.contractTypeId || cleanDoc.contractTypeId || null,
+      familyId: targetFamily,
+      version: targetVer,
+      role: pkg.role || 'REFERENCE_COPY',
+      masterStyle: pkg.masterStyle || cleanDoc.docStyle || null,
+      frozenSha256: computedSha,
+    };
+  }
+
+  return {
+    listContractTypes,
+    getContractType,
+    listClauses,
+    getClause,
+    effectiveVariables,
+    registerContractTypeJson,
+    buildDraftFromType,
+    templateCompatibilityReport,
+    upgradeDraftFromTemplate,
+    listDocumentRoles,
+    getDocumentRole,
+    canExportRole,
+    prepareRoleView,
+    exportPortableTemplate,
+    importPortableTemplate,
   };
 });
 
@@ -3796,12 +4837,30 @@ button[data-act='preview']:focus-visible {
         /[&<>"']/g,
         (t) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[t],
       );
-  function run(text, bold = false, sz = 27, color = '142C34') {
+  const SEG_RE = /([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9_.\/:-]*(?:\s+[A-Za-z\u00C0-\u024F0-9_.\/:-]+)*)/g;
+  function splitBiDiSegments(line) {
+    if (!line) return [{ text: '', rtl: false }];
+    const hasArabic = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(line);
+    if (!hasArabic) return [{ text: line, rtl: false }];
+    const out = [];
+    for (const part of line.split(SEG_RE)) {
+      if (!part) continue;
+      const isLatin = /^[A-Za-z\u00C0-\u024F]/.test(part);
+      out.push({ text: part, rtl: !isLatin && hasArabic });
+    }
+    return out.length ? out : [{ text: line, rtl: hasArabic }];
+  }
+  function run(text, bold = false, sz = 27, color = '142C34', font = 'Arial') {
+    const f = esc(font || 'Arial');
     return text
       .split('\n')
-      .map(
-        (s) =>
-          `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>${/[\u0600-\u06FF]/.test(s) ? '<w:rtl/>' : ''}<w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr><w:t xml:space="preserve">${esc(s)}</w:t></w:r>`,
+      .map((line) =>
+        splitBiDiSegments(line)
+          .map(
+            (seg) =>
+              `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}"/>${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>${seg.rtl ? '<w:rtl/>' : ''}<w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr><w:t xml:space="preserve">${esc(seg.text)}</w:t></w:r>`,
+          )
+          .join(''),
       )
       .join('<w:r><w:br/></w:r>');
   }
@@ -3839,12 +4898,17 @@ button[data-act='preview']:focus-visible {
       throw new Error('نوع النسخة غير مدعوم: ' + copyRole);
     }
     const profile = COPY_PROFILES[copyRole];
+    const ms = options.masterStyle || snap.masterStyle || null;
+    const fontFamily = ms?.fontFamily || 'Arial';
+    const headerText = ms?.headerText || '';
+    const footerOverride = ms?.footerText || '';
     let v = snap.view;
     const files = {};
     const add = (p, data) => (files[p] = xml + data);
+    const hasHeader = Boolean(headerText);
     add(
       '[Content_Types].xml',
-      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`,
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>${hasHeader ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}</Types>`,
     );
     add(
       '_rels/.rels',
@@ -3852,39 +4916,46 @@ button[data-act='preview']:focus-visible {
     );
     add(
       'word/_rels/document.xml.rels',
-      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${r}/footer" Target="footer1.xml"/></Relationships>`,
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${r}/footer" Target="footer1.xml"/>${hasHeader ? `<Relationship Id="rId3" Type="${r}/header" Target="header1.xml"/>` : ''}</Relationships>`,
     );
+    const escFont = esc(fontFamily);
     add(
       'word/styles.xml',
-      `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:cs="Arial"/><w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr></w:style></w:styles>`,
+      `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rFonts w:ascii="${escFont}" w:hAnsi="${escFont}" w:cs="${escFont}"/><w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr></w:style></w:styles>`,
     );
-    const notice = profile.banner ? `${profile.banner}   •   ${v.notice}` : v.notice;
+    const activeBanner = options.banner !== undefined ? options.banner : v.banner !== undefined ? v.banner : profile.banner;
+    const notice = activeBanner ? `${activeBanner}   •   ${v.notice}` : v.notice;
+    if (hasHeader) {
+      add('word/header1.xml', `<w:hdr xmlns:w="${w}">${para(run(headerText, false, 19, '57726E', fontFamily), 'center')}</w:hdr>`);
+    }
+    const footerLine = footerOverride ? `${footerOverride}   •   ${notice}` : notice;
     add(
       'word/footer1.xml',
-      `<w:ftr xmlns:w="${w}">${para(run(notice + '   /   صفحة ', false, 19, '57726E') + '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>', 'center')}</w:ftr>`,
+      `<w:ftr xmlns:w="${w}">${para(run(footerLine + '   /   صفحة ', false, 19, '57726E', fontFamily) + '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>', 'center')}</w:ftr>`,
     );
     let content = para(
-      run(notice, false, 20, '667B78') +
-        run('   •   ' + v.ref, false, 20, '667B78') +
-        run('   •   مراجعة ' + snap.revision, false, 20, '667B78'),
+      run(notice, false, 20, '667B78', fontFamily) +
+        run('   •   ' + v.ref, false, 20, '667B78', fontFamily) +
+        run('   •   مراجعة ' + snap.revision, false, 20, '667B78', fontFamily),
       'center',
       0,
       80,
     );
-    content += para(run(v.title, true, 40, '103F38'), 'center', 0, 190, true);
+    content += para(run(v.title, true, 40, '103F38', fontFamily), 'center', 0, 190, true);
     for (const part of v.sections) {
-      content += para(run(part.head, true, 30, '125548'), 'right', 170, 40, true);
-      content += para(part.runs.map((x) => run(x.text, x.bold)).join(''), part.align);
+      content += para(run(part.head, true, 30, '125548', fontFamily), 'right', 170, 40, true);
+      content += para(part.runs.map((x) => run(x.text, x.bold, 27, '142C34', fontFamily)).join(''), part.align);
     }
-    const m = profile.mar;
+    const m = ms?.mar || profile.mar;
     add(
       'word/document.xml',
-      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
+      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr>${hasHeader ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}<w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
     );
     return archive(files);
   }
   return {
     make,
+    splitBiDiSegments,
     layoutVersion: LAYOUT_VERSION,
     COPY_PROFILES,
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -3992,11 +5063,16 @@ button[data-act='preview']:focus-visible {
         q.onerror = () => reject(q.error);
       });
     }
-    async function saveTemplateVersion(title, d, familyId = '') {
+    async function saveTemplateVersion(title, d, familyId = '', extra = {}) {
       const existing = await getAll('templates');
-      const fid = familyId || C.id();
+      const fid = familyId || d?.contractTypeId || C.id();
       const familyVersions = existing.filter((x) => (x.familyId || x.id) === fid);
       const nextVersion = familyVersions.reduce((m, x) => Math.max(m, Number(x.version) || 1), 0) + 1;
+      const cleanTplDoc = C.freshTemplate(d);
+      const frozenSha256 =
+        typeof C.sha256 === 'function'
+          ? C.sha256(C.canonical({ familyId: fid, version: nextVersion, title, doc: cleanTplDoc }))
+          : '';
       const t = {
         id: C.id(),
         familyId: fid,
@@ -4004,7 +5080,27 @@ button[data-act='preview']:focus-visible {
         time: Date.now(),
         title,
         schemaVersion: 1,
-        doc: C.freshTemplate(d),
+        contractTypeId: extra.contractTypeId || cleanTplDoc.contractTypeId || null,
+        role: extra.role || 'REFERENCE_COPY',
+        masterStyle: extra.masterStyle || cleanTplDoc.docStyle || null,
+        frozenSha256,
+        doc: cleanTplDoc,
+      };
+      return update('templates', t.id, () => t);
+    }
+    async function importTemplate(tplObj) {
+      const t = {
+        id: tplObj.id || C.id(),
+        familyId: tplObj.familyId || tplObj.id || C.id(),
+        version: Math.max(1, Number(tplObj.version) || 1),
+        time: Number(tplObj.time) || Date.now(),
+        title: C.label(tplObj.name || tplObj.title || tplObj.doc?.title || 'قالب مستورد'),
+        schemaVersion: 1,
+        contractTypeId: tplObj.contractTypeId || tplObj.doc?.contractTypeId || null,
+        role: tplObj.role || 'REFERENCE_COPY',
+        masterStyle: tplObj.masterStyle || tplObj.doc?.docStyle || null,
+        frozenSha256: tplObj.frozenSha256 || '',
+        doc: C.freshTemplate(tplObj.doc),
       };
       return update('templates', t.id, () => t);
     }
@@ -4092,8 +5188,9 @@ button[data-act='preview']:focus-visible {
       persistent: !!db,
       all: async () => (await getAll('drafts')).sort((a, b) => b.time - a.time),
       templates: async () => (await getAll('templates')).sort((a, b) => b.time - a.time),
-      addTemplate: (title, d, familyId = '') => saveTemplateVersion(title, d, familyId),
+      addTemplate: (title, d, familyId = '', extra = {}) => saveTemplateVersion(title, d, familyId, extra),
       saveTemplateVersion,
+      importTemplate,
       deleteTemplate: (id) => remove('templates', id),
       parties: async () => (await getAll('parties')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
       saveParty: (party) => update('parties', party.id, () => C.clone(party)),
@@ -4101,16 +5198,33 @@ button[data-act='preview']:focus-visible {
       load,
       save: (key, d, expected, note, extraMeta = null) =>
         update('drafts', key, (old) => {
-          const committed = C.commit(old, d, expected, note);
-          const meta = extraMeta ? C.clone(extraMeta) : old?.meta || {};
+          const baseMeta = extraMeta ? C.clone(extraMeta) : C.clone(old?.meta || {});
+          const nextDoc = C.clone(d);
+          if (baseMeta.partyRoles && Object.keys(baseMeta.partyRoles).length) {
+            nextDoc.partyRoles = C.clone(baseMeta.partyRoles);
+          }
+          const committed = C.commit(old, nextDoc, expected, note, Date.now(), baseMeta);
           const approvals = old?.approvals || [];
-          return { ...committed, id: key, meta, approvals };
+          return { ...committed, id: key, meta: committed.meta || baseMeta, approvals };
         }),
-      saveMeta: (key, updater) =>
+      saveMeta: (key, updater, note = 'تحديث بيانات الوثيقة') =>
         update('drafts', key, (old) => {
           if (!old) throw new Error('المستند غير موجود');
           const nextMeta = updater(C.clone(old.meta || {}), old);
-          return { ...old, meta: nextMeta };
+          const nextDoc = C.clone(old.doc);
+          if (nextMeta?.partyRoles && Object.keys(nextMeta.partyRoles).length) {
+            nextDoc.partyRoles = C.clone(nextMeta.partyRoles);
+          } else {
+            delete nextDoc.partyRoles;
+          }
+          const committed = C.commit(old, nextDoc, old.rev, note, Date.now(), nextMeta);
+          return { ...committed, id: key, meta: committed.meta || nextMeta, approvals: old.approvals || [] };
+        }),
+      transitionState: (key, targetState, actor = '', note = '') =>
+        update('drafts', key, (old) => {
+          if (!old) throw new Error('المستند غير موجود');
+          const next = C.transitionState(old, targetState, actor, note);
+          return { ...next, id: key, approvals: old.approvals || [] };
         }),
       approve: (key, rev, reviewer, note = '') =>
         update('drafts', key, (old) => {
@@ -4200,6 +5314,182 @@ button[data-act='preview']:focus-visible {
   }
   global.MatnStore = { create };
 })(globalThis);
+
+;
+/* Matn — Unified StorageAdapter interface (M26).
+   Decouples core/session/UI logic from the underlying storage backend (local IndexedDB/memory or future LAN office adapter). */
+(function (root, factory) {
+  let core = null;
+  if (typeof module === 'object' && module.exports) {
+    core = require('./core.js');
+  } else {
+    core = root.MatnCore;
+  }
+  const api = factory(core);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.MatnStorageAdapter = api;
+})(globalThis, function (C) {
+  'use strict';
+
+  const REQUIRED_METHODS = [
+    'all',
+    'load',
+    'save',
+    'saveMeta',
+    'transitionState',
+    'approve',
+    'record',
+    'recordArtifact',
+    'enqueueExportJob',
+    'completeExportJob',
+    'failExportJob',
+    'dismissExportJob',
+    'pendingExportJobs',
+    'allExportJobs',
+    'templates',
+    'saveTemplateVersion',
+    'importTemplate',
+    'deleteTemplate',
+    'parties',
+    'saveParty',
+    'deleteParty',
+    'artifacts',
+    'restoreBackup',
+  ];
+
+  function assertAdapterContract(adapter) {
+    if (!adapter || typeof adapter !== 'object') {
+      throw new Error('كائن StorageAdapter غير صالح.');
+    }
+    for (const name of REQUIRED_METHODS) {
+      if (typeof adapter[name] !== 'function') {
+        throw new Error(`StorageAdapter يفتقد الدالة المطلوبة: ${name}`);
+      }
+    }
+    return adapter;
+  }
+
+  function createLocalAdapter(store) {
+    if (!store) throw new Error('يلزم تمرير مخزن محلي إلى createLocalAdapter.');
+    const adapter = {
+      kind: store.persistent ? 'indexeddb' : 'memory',
+      mode: 'standalone',
+      persistent: !!store.persistent,
+      capabilities: Object.freeze({
+        offline: true,
+        multiWindowStaleCheck: !!store.persistent,
+        atomicBackupRestore: true,
+        lanSync: false,
+      }),
+      all: () => store.all(),
+      load: (key) => store.load(key),
+      save: (key, doc, expected, note, extraMeta) => store.save(key, doc, expected, note, extraMeta),
+      saveMeta: (key, updater, note) => store.saveMeta(key, updater, note),
+      transitionState: (key, targetState, actor, note) =>
+        store.transitionState(key, targetState, actor, note),
+      approve: (key, rev, reviewer, note) => store.approve(key, rev, reviewer, note),
+      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
+        store.record(key, rev, type, layoutVersion, sha256, copyRole),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
+        typeof store.recordArtifact === 'function'
+          ? store.recordArtifact(key, rev, type, layoutVersion, sha256, copyRole)
+          : Promise.resolve(null),
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
+        typeof store.enqueueExportJob === 'function'
+          ? store.enqueueExportJob(key, rev, type, layoutVersion, copyRole)
+          : Promise.resolve(null),
+      completeExportJob: (jobId, sha256) =>
+        typeof store.completeExportJob === 'function'
+          ? store.completeExportJob(jobId, sha256)
+          : Promise.resolve(null),
+      failExportJob: (jobId, errMsg) =>
+        typeof store.failExportJob === 'function'
+          ? store.failExportJob(jobId, errMsg)
+          : Promise.resolve(null),
+      dismissExportJob: (jobId) =>
+        typeof store.dismissExportJob === 'function' ? store.dismissExportJob(jobId) : Promise.resolve(true),
+      pendingExportJobs: () =>
+        typeof store.pendingExportJobs === 'function' ? store.pendingExportJobs() : Promise.resolve([]),
+      allExportJobs: () =>
+        typeof store.allExportJobs === 'function' ? store.allExportJobs() : Promise.resolve([]),
+      templates: () => store.templates(),
+      saveTemplateVersion: (title, doc, familyId, extra) =>
+        store.saveTemplateVersion(title, doc, familyId, extra),
+      importTemplate: (tplObj) => store.importTemplate(tplObj),
+      deleteTemplate: (id) => store.deleteTemplate(id),
+      parties: () => store.parties(),
+      saveParty: (party) => store.saveParty(party),
+      deleteParty: (id) => store.deleteParty(id),
+      artifacts: () => store.artifacts(),
+      restoreBackup: (payload, mode) => store.restoreBackup(payload, mode),
+    };
+    return assertAdapterContract(adapter);
+  }
+
+  /* Generic transport-backed StorageAdapter contract for future local SQLite IPC or LAN office server (M7).
+     Uses an injected invoke(op, params) transport so core/editor stay network-free in standalone mode. */
+  function createTransportAdapter(invoke, options = {}) {
+    if (typeof invoke !== 'function') {
+      throw new Error('يلزم توفير دالة نقل صالحة لـ createTransportAdapter.');
+    }
+    const call = (op, params = {}) => Promise.resolve(invoke(op, C ? C.clone(params) : params));
+    const adapter = {
+      kind: options.kind || 'transport',
+      mode: options.mode || 'lan-optional',
+      persistent: options.persistent !== false,
+      capabilities: Object.freeze({
+        offline: !!options.offline,
+        multiWindowStaleCheck: true,
+        atomicBackupRestore: true,
+        lanSync: options.mode === 'lan-optional',
+      }),
+      all: () => call('drafts.all'),
+      load: (key) => call('drafts.load', { key }),
+      save: (key, doc, expected, note, extraMeta) =>
+        call('drafts.save', { key, doc, expected, note, extraMeta }),
+      saveMeta: async (key, updater, note) => {
+        if (typeof updater === 'function') {
+          const current = await call('drafts.load', { key });
+          const nextMeta = updater(C ? C.clone((current && current.meta) || {}) : (current && current.meta) || {});
+          return call('drafts.saveMeta', { key, meta: nextMeta, note });
+        }
+        return call('drafts.saveMeta', { key, meta: updater, note });
+      },
+      transitionState: (key, targetState, actor, note) =>
+        call('drafts.transitionState', { key, targetState, actor, note }),
+      approve: (key, rev, reviewer, note) => call('drafts.approve', { key, rev, reviewer, note }),
+      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
+        call('exports.record', { key, rev, type, layoutVersion, sha256, copyRole }),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
+        call('exports.recordArtifact', { key, rev, type, layoutVersion, sha256, copyRole }),
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
+        call('exports.enqueue', { key, rev, type, layoutVersion, copyRole }),
+      completeExportJob: (jobId, sha256) => call('exports.complete', { jobId, sha256 }),
+      failExportJob: (jobId, errMsg) => call('exports.fail', { jobId, errMsg }),
+      dismissExportJob: (jobId) => call('exports.dismiss', { jobId }),
+      pendingExportJobs: () => call('exports.pending'),
+      allExportJobs: () => call('exports.allJobs'),
+      templates: () => call('templates.all'),
+      saveTemplateVersion: (title, doc, familyId, extra) =>
+        call('templates.saveVersion', { title, doc, familyId, extra }),
+      importTemplate: (tplObj) => call('templates.import', { tplObj }),
+      deleteTemplate: (id) => call('templates.delete', { id }),
+      parties: () => call('parties.all'),
+      saveParty: (party) => call('parties.save', { party }),
+      deleteParty: (id) => call('parties.delete', { id }),
+      artifacts: () => call('artifacts.all'),
+      restoreBackup: (payload, mode) => call('backup.restore', { payload, mode }),
+    };
+    return assertAdapterContract(adapter);
+  }
+
+  return {
+    REQUIRED_METHODS: Object.freeze([...REQUIRED_METHODS]),
+    assertAdapterContract,
+    createLocalAdapter,
+    createTransportAdapter,
+  };
+});
 
 ;
 /* A single editor session: staged edits and undo are distinct from persisted revisions.
@@ -4357,10 +5647,20 @@ button[data-act='preview']:focus-visible {
       if (record.id === next.id && record.rev === next.rev) record = next;
       return next;
     }
-    async function updateMeta(updater) {
+    async function updateMeta(updater, note = 'تحديث بيانات الوثيقة') {
       const r = await verified();
-      const next = await store.saveMeta(r.id, updater);
+      const next = await store.saveMeta(r.id, updater, note);
       record = next;
+      doc = C.clone(next.doc);
+      notify();
+      return next;
+    }
+    async function transitionState(targetState, actor = '', note = '') {
+      const r = await verified();
+      const next = await store.transitionState(r.id, targetState, actor, note);
+      record = next;
+      doc = C.clone(next.doc);
+      notify();
       return next;
     }
     async function approve(rev, reviewer, note = '') {
@@ -4380,6 +5680,7 @@ button[data-act='preview']:focus-visible {
       beginExport,
       receipt,
       updateMeta,
+      transitionState,
       approve,
       get doc() {
         return doc;
@@ -4876,213 +6177,6 @@ button[data-act='preview']:focus-visible {
 });
 
 ;
-/* Matn — Arabic legal grammar helpers, conditional clauses, and live cross-references.
-   Deterministic rules only; no network, DOM, or probabilistic guessing. */
-(function (root, factory) {
-  const deps =
-    typeof module === 'object' && module.exports ? require('./core.js') : root.MatnCore;
-  const api = factory(deps);
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.MatnGrammar = api;
-})(globalThis, function (C) {
-  'use strict';
-
-  const ROLE_FORMS = {
-    seller: {
-      m: { sg: 'بائع', duNom: 'بائعان', duAcc: 'بائعين', plNom: 'بائعون', plAcc: 'بائعين' },
-      f: { sg: 'بائعة', duNom: 'بائعتان', duAcc: 'بائعتين', plNom: 'بائعات', plAcc: 'بائعات' },
-    },
-    buyer: {
-      m: { sg: 'مشترٍ', defSg: 'مشتري', duNom: 'مشتريان', duAcc: 'مشتريين', plNom: 'مشترون', plAcc: 'مشترين' },
-      f: { sg: 'مشترية', duNom: 'مشتريتان', duAcc: 'مشتريتين', plNom: 'مشتريات', plAcc: 'مشتريات' },
-    },
-    owner: {
-      m: { sg: 'مؤجر', duNom: 'مؤجران', duAcc: 'مؤجرين', plNom: 'مؤجرون', plAcc: 'مؤجرين' },
-      f: { sg: 'مؤجرة', duNom: 'مؤجرتان', duAcc: 'مؤجرتين', plNom: 'مؤجرات', plAcc: 'مؤجرات' },
-    },
-    tenant: {
-      m: { sg: 'مستأجر', duNom: 'مستأجران', duAcc: 'مستأجرين', plNom: 'مستأجرون', plAcc: 'مستأجرين' },
-      f: { sg: 'مستأجرة', duNom: 'مستأجرتان', duAcc: 'مستأجرتين', plNom: 'مستأجرات', plAcc: 'مستأجرات' },
-    },
-    debtor: {
-      m: { sg: 'مدين', duNom: 'مدينان', duAcc: 'مدينين', plNom: 'مدينون', plAcc: 'مدينين' },
-      f: { sg: 'مدينة', duNom: 'مدينتان', duAcc: 'مدينتين', plNom: 'مدينات', plAcc: 'مدينات' },
-    },
-    lender: {
-      m: { sg: 'دائن', duNom: 'دائنان', duAcc: 'دائنين', plNom: 'دائنون', plAcc: 'دائنين' },
-      f: { sg: 'دائنة', duNom: 'دائنتان', duAcc: 'دائنتين', plNom: 'دائنات', plAcc: 'دائنات' },
-    },
-    guarantor: {
-      m: { sg: 'كفيل', duNom: 'كفيلان', duAcc: 'كفيلين', plNom: 'كفلاء', plAcc: 'كفلاء' },
-      f: { sg: 'كفيلة', duNom: 'كفيلتان', duAcc: 'كفيلتين', plNom: 'كفيلات', plAcc: 'كفيلات' },
-    },
-    party: {
-      m: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
-      f: { sg: 'طرف', duNom: 'طرفان', duAcc: 'طرفين', plNom: 'أطراف', plAcc: 'أطراف' },
-    },
-    agent: {
-      m: { sg: 'وكيل', duNom: 'وكيلان', duAcc: 'وكيلين', plNom: 'وكلاء', plAcc: 'وكلاء' },
-      f: { sg: 'وكيلة', duNom: 'وكيلتان', duAcc: 'وكيلتين', plNom: 'وكيلات', plAcc: 'وكيلات' },
-    },
-    present: {
-      m: { sg: 'حاضر', duNom: 'حاضران', duAcc: 'حاضرين', plNom: 'حاضرون', plAcc: 'حاضرين' },
-      f: { sg: 'حاضرة', duNom: 'حاضرتان', duAcc: 'حاضرتين', plNom: 'حاضرات', plAcc: 'حاضرات' },
-    },
-  };
-
-  function inflect(roleKey, opts = {}) {
-    const entry = ROLE_FORMS[roleKey];
-    if (!entry) return '';
-    const gender = opts.gender === 'f' ? 'f' : 'm';
-    const count = opts.count || 'singular';
-    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
-    const def = !!opts.definite;
-    const g = entry[gender];
-    let form;
-    if (count === 'dual') form = gramCase === 'acc' ? g.duAcc : g.duNom;
-    else if (count === 'plural') form = gramCase === 'acc' ? g.plAcc : g.plNom;
-    else form = def && g.defSg ? g.defSg : g.sg;
-    return def ? 'ال' + form : form;
-  }
-
-  function agreePhrase(roleKey, opts = {}) {
-    const noun = inflect(roleKey, opts);
-    if (!noun) return '';
-    const gender = opts.gender === 'f' ? 'f' : 'm';
-    const count = opts.count || 'singular';
-    const gramCase = opts.grammaticalCase === 'acc' ? 'acc' : 'nom';
-    const adjForms = {
-      m: { sg: 'المذكور', duNom: 'المذكوران', duAcc: 'المذكورين', plNom: 'المذكورون', plAcc: 'المذكورين' },
-      f: { sg: 'المذكورة', duNom: 'المذكورتان', duAcc: 'المذكورتين', plNom: 'المذكورات', plAcc: 'المذكورات' },
-    };
-    const pronForms = {
-      m: { sg: 'إليه', du: 'إليهما', pl: 'إليهم' },
-      f: { sg: 'إليها', du: 'إليهما', pl: 'إليهن' },
-    };
-    const ag = adjForms[gender];
-    const adj =
-      count === 'dual'
-        ? gramCase === 'acc'
-          ? ag.duAcc
-          : ag.duNom
-        : count === 'plural'
-          ? gramCase === 'acc'
-            ? ag.plAcc
-            : ag.plNom
-          : ag.sg;
-    const pg = pronForms[gender];
-    const pron = count === 'dual' ? pg.du : count === 'plural' ? pg.pl : pg.sg;
-    return `${noun} ${adj} المشار ${pron}`;
-  }
-
-  function countPhrase(rawCount, forms = {}) {
-    const n = Number(rawCount);
-    if (!Number.isInteger(n) || n < 0) return String(rawCount ?? '');
-    const sg = forms.sg || 'بند';
-    const du = forms.du || sg + 'ان';
-    const pl = forms.pl || sg + 'ات';
-    const acc = forms.acc || sg + 'ًا';
-    const oneAdj = forms.gender === 'f' ? 'واحدة' : 'واحد';
-    if (n === 1) return `${sg} ${oneAdj}`;
-    if (n === 2) return du;
-    const mod100 = n % 100;
-    if (mod100 >= 3 && mod100 <= 10) return `${n} ${pl}`;
-    if (mod100 >= 11 && mod100 <= 99) return `${n} ${acc}`;
-    return `${n} ${sg}`;
-  }
-
-  function compareNumeric(a, b) {
-    const clean = (x) => C.norm(x).replace(/[٠-٩]/g, (n) => n.charCodeAt(0) - 1632).replace(/[۰-۹]/g, (n) => n.charCodeAt(0) - 1776).replace(/[٫,]/g, '.');
-    const na = Number(clean(a));
-    const nb = Number(clean(b));
-    if (!Number.isFinite(na) || !Number.isFinite(nb)) return null;
-    return na - nb;
-  }
-
-  function evalCondition(cond, doc) {
-    if (!cond || !cond.fieldId) return true;
-    const f = (doc?.fields || []).find((x) => x.id === cond.fieldId);
-    if (!f) return false;
-    const check = C.valueCheck(f);
-    const val = check.empty ? '' : check.value;
-    const target = C.norm(cond.value ?? '');
-    switch (cond.op || 'filled') {
-      case 'filled':
-        return !check.empty && !check.error;
-      case 'empty':
-        return check.empty;
-      case 'eq':
-        return val === target;
-      case 'neq':
-        return val !== target;
-      case 'gt': {
-        const d = compareNumeric(val, target);
-        return d !== null && d > 0;
-      }
-      case 'lt': {
-        const d = compareNumeric(val, target);
-        return d !== null && d < 0;
-      }
-      default:
-        return true;
-    }
-  }
-
-  const CLAUSE_REF = /\{\{ref\.([A-Za-z][A-Za-z0-9_.-]{0,79})\}\}/g;
-
-  function applyRules(doc, rulesBySection = {}) {
-    const hiddenIds = new Set();
-    const visibleSections = [];
-    const errors = [];
-    const fieldIds = new Set((doc.fields || []).map((f) => f.id));
-    for (const [idx, s] of (doc.sections || []).entries()) {
-      const cond = rulesBySection[s.id];
-      if (cond && cond.fieldId && !fieldIds.has(cond.fieldId)) {
-        errors.push({
-          sid: s.id,
-          message: `شرط ظهور «${s.title || C.prefix(idx)}» يشير إلى حقل محذوف (${cond.fieldId})`,
-        });
-        visibleSections.push(C.clone(s));
-        continue;
-      }
-      if (evalCondition(cond, doc)) visibleSections.push(C.clone(s));
-      else hiddenIds.add(s.id);
-    }
-    const visibleIndex = new Map(visibleSections.map((s, idx) => [s.id, idx]));
-    const allIds = new Set((doc.sections || []).map((s) => s.id));
-    const resolvedSections = visibleSections.map((s, idx) => {
-      const text = s.text.replace(CLAUSE_REF, (_, targetId) => {
-        if (!allIds.has(targetId)) {
-          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» إلى بند غير موجود` });
-          return `[إحالة مفقودة: ${targetId}]`;
-        }
-        if (hiddenIds.has(targetId)) {
-          errors.push({ sid: s.id, message: `إحالة في «${s.title || C.prefix(idx)}» تشير إلى بند مخفي بالشرط` });
-          return `[بند مخفي: ${targetId}]`;
-        }
-        return C.prefix(visibleIndex.get(targetId));
-      });
-      return { ...s, text };
-    });
-    return {
-      doc: { ...C.clone(doc), sections: resolvedSections },
-      visibleSections: resolvedSections,
-      hiddenIds: [...hiddenIds],
-      errors,
-    };
-  }
-
-  return {
-    ROLE_FORMS,
-    inflect,
-    agreePhrase,
-    countPhrase,
-    evalCondition,
-    applyRules,
-  };
-});
-
-;
 /* Matn — local party & representation registry with immutable per-draft snapshots.
    Two people with identical names keep separate IDs and never auto-merge. */
 (function (root, factory) {
@@ -5466,12 +6560,18 @@ button[data-act='preview']:focus-visible {
     }
     const cleanDoc = C.cleanProject(rawDraft.doc);
     const history = Array.isArray(rawDraft.history)
-      ? rawDraft.history.map((h) => ({
-          rev: Number(h.rev),
-          why: C.label(h.why || 'تعديل'),
-          time: Number(h.time) || 0,
-          doc: C.cleanProject(h.doc),
-        }))
+      ? rawDraft.history.map((h) => {
+          const item = {
+            rev: Number(h.rev),
+            why: C.label(h.why || 'تعديل'),
+            time: Number(h.time) || 0,
+            doc: C.cleanProject(h.doc),
+          };
+          if (h.meta && typeof h.meta === 'object') item.meta = C.clone(h.meta);
+          if (typeof h.prevHash === 'string' && h.prevHash) item.prevHash = h.prevHash;
+          if (typeof h.sha256 === 'string' && h.sha256) item.sha256 = h.sha256;
+          return item;
+        })
       : [];
     const events = Array.isArray(rawDraft.events)
       ? rawDraft.events.map((e) => {
@@ -5495,7 +6595,7 @@ button[data-act='preview']:focus-visible {
           notice: C.label(a.notice || 'اعتماد مراجعة داخلي محلي — لا يمثل توقيعًا رسميًا'),
         }))
       : [];
-    return {
+    const draftOut = {
       id: rawDraft.id,
       rev: Number(rawDraft.rev) || 1,
       why: C.label(rawDraft.why || ''),
@@ -5506,13 +6606,16 @@ button[data-act='preview']:focus-visible {
       approvals,
       meta: rawDraft.meta && typeof rawDraft.meta === 'object' ? C.clone(rawDraft.meta) : {},
     };
+    if (typeof rawDraft.prevHash === 'string' && rawDraft.prevHash) draftOut.prevHash = rawDraft.prevHash;
+    if (typeof rawDraft.sha256 === 'string' && rawDraft.sha256) draftOut.sha256 = rawDraft.sha256;
+    return draftOut;
   }
 
   function sanitizeTemplate(rawTpl) {
     if (!rawTpl || typeof rawTpl !== 'object' || typeof rawTpl.id !== 'string' || !rawTpl.id) {
       throw new Error('قالب غير صالح داخل النسخة الاحتياطية.');
     }
-    return {
+    const tplOut = {
       id: rawTpl.id,
       familyId: String(rawTpl.familyId || rawTpl.id),
       version: Math.max(1, Number(rawTpl.version) || 1),
@@ -5521,6 +6624,11 @@ button[data-act='preview']:focus-visible {
       schemaVersion: 1,
       doc: C.cleanProject(rawTpl.doc),
     };
+    if (rawTpl.contractTypeId) tplOut.contractTypeId = String(rawTpl.contractTypeId);
+    if (rawTpl.role) tplOut.role = String(rawTpl.role);
+    if (rawTpl.masterStyle && typeof rawTpl.masterStyle === 'object') tplOut.masterStyle = C.clone(rawTpl.masterStyle);
+    if (rawTpl.frozenSha256) tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    return tplOut;
   }
 
   function sanitizeParty(rawParty) {
@@ -6006,14 +7114,59 @@ button[data-act='preview']:focus-visible {
     }
     if (current && (current.bodyLines.length || !sections.length)) sections.push(current);
 
+    const docStyle = extractDocStyle(files, docXml);
     return {
       warnings,
+      docStyle,
       sections: sections.map((s, idx) => ({
         title: s.title || `بند مستورد ${idx + 1}`,
         text: s.bodyLines.join('\n') || s.title,
         align: s.align || 'right',
       })),
     };
+  }
+
+  function extractDocStyle(files, docXml) {
+    const styleEntry = files.get('word/styles.xml');
+    const styleXml = styleEntry ? dec.decode(styleEntry) : '';
+    const fontMatch =
+      styleXml.match(/<w:rFonts\b[^>]*\bw:cs="([^"]+)"/) ||
+      styleXml.match(/<w:rFonts\b[^>]*\bw:ascii="([^"]+)"/) ||
+      docXml.match(/<w:rFonts\b[^>]*\bw:cs="([^"]+)"/) ||
+      docXml.match(/<w:rFonts\b[^>]*\bw:ascii="([^"]+)"/);
+    const marMatch = docXml.match(/<w:pgMar\b[^>]*>/);
+    const readAttr = (tag, attr) => {
+      if (!tag) return null;
+      const m = tag.match(new RegExp(`\\b${attr}="(\\d+)"`));
+      return m ? Number(m[1]) : null;
+    };
+    const headerKey = [...files.keys()].find((k) => /^word\/header\d*\.xml$/.test(k));
+    const footerKey = [...files.keys()].find((k) => /^word\/footer\d*\.xml$/.test(k));
+    const extractPartText = (key) => {
+      if (!key) return '';
+      const xml = dec.decode(files.get(key));
+      const parts = [];
+      const pm = xml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g) || [];
+      for (const p of pm) {
+        const info = extractParagraphInfo(p);
+        if (info.plain) parts.push(info.plain);
+      }
+      return parts.join(' · ').slice(0, 180);
+    };
+    const style = {};
+    if (fontMatch && fontMatch[1]) style.fontFamily = fontMatch[1].slice(0, 80);
+    if (marMatch) {
+      const top = readAttr(marMatch[0], 'w:top');
+      const right = readAttr(marMatch[0], 'w:right');
+      const bottom = readAttr(marMatch[0], 'w:bottom');
+      const left = readAttr(marMatch[0], 'w:left');
+      if (top && right && bottom && left) style.mar = { top, right, bottom, left };
+    }
+    const headerText = extractPartText(headerKey);
+    if (headerText) style.headerText = headerText;
+    const footerText = extractPartText(footerKey);
+    if (footerText) style.footerText = footerText;
+    return style;
   }
 
   function restoreFieldTokens(importedText, originalSection, fields, allSections = []) {
@@ -6120,20 +7273,27 @@ button[data-act='preview']:focus-visible {
     };
   }
 
-  function applyImportDiff(doc, diffReport) {
+  function applyImportDiff(doc, diffReport, options = {}) {
     const next = C.clone(doc);
+    const oldById = new Map((doc.sections || []).map((s) => [s.id, s]));
     const nextSections = [];
     for (const d of diffReport.diffs) {
       if (d.status === 'removed') continue;
-      nextSections.push({
+      const oldSec = oldById.get(d.sid);
+      const item = {
         id: d.sid,
         title: d.title,
         text: d.newText,
         align: d.align || 'right',
-      });
+      };
+      if (oldSec?.clauseCode) item.clauseCode = oldSec.clauseCode;
+      nextSections.push(item);
     }
     if (!nextSections.length) throw new Error('لا يمكن استيراد مستند بلا بنود.');
     next.sections = nextSections;
+    if (options.applyDocStyle && options.docStyle && Object.keys(options.docStyle).length) {
+      next.docStyle = C.clone(options.docStyle);
+    }
     return C.cleanProject(next);
   }
 
@@ -7055,6 +8215,7 @@ button[data-act='preview']:focus-visible {
   'use strict';
   const C = MatnCore,
     T = MatnTemplates,
+    DM = typeof MatnDomain !== 'undefined' ? MatnDomain : null,
     S = MatnSurface,
     G = MatnGrammar,
     P = MatnParties,
@@ -7097,16 +8258,19 @@ button[data-act='preview']:focus-visible {
     templateChoices = [],
     switches = 0,
     pendingDocxDiff = null,
+    pendingDocxParsed = null,
     pendingBackup = null,
     pendingEncryptedBackup = null,
     cachedParties = [],
     editingPartyId = '',
     activeCopyRole = 'standard',
+    activeDocRoleId = '',
     reviewReport = null,
     reviewTargetRev = 0,
     reviewDecisions = {},
     reviewSensConfirms = {};
   const doc = () => session.doc;
+  const docStatus = () => session.record?.meta?.status || 'DRAFT';
   const docRules = () => session.record?.meta?.sectionRules || {};
   const docPartyRoles = () => session.record?.meta?.partyRoles || {};
   const docApprovals = () => session.record?.approvals || [];
@@ -7428,6 +8592,9 @@ button[data-act='preview']:focus-visible {
     $('#docName').textContent = d.title || 'بلا عنوان';
     $('#titleEdit').title = (d.ref || 'بدون مرجع') + ' • تعديل بيانات المستند';
     document.title = (d.title || 'مسودة') + ' — مَتْن';
+    const st = docStatus();
+    const tag = byId('docStateTag');
+    if (tag) tag.textContent = st === 'DRAFT' ? 'مسودة' : C.STATE_LABELS?.[st] || st;
     toc();
     surface.render(d);
     fields();
@@ -7567,16 +8734,42 @@ button[data-act='preview']:focus-visible {
     renderAll();
     gotoSection(activeId);
   }
-  function metaDialog() {
+  async function metaDialog() {
     const tMeta = session.record?.meta?.templateMeta;
+    const allTpls = await store.templates();
+    const st = docStatus();
+    const nextStates = C.ALLOWED_TRANSITIONS?.[st] || [];
+    const stateHtml =
+      `<div class="notice" style="margin-bottom:10px">` +
+      `<b>حالة الوثيقة:</b> ${esc(C.STATE_LABELS?.[st] || st)}` +
+      (nextStates.length
+        ? `<div class="inline" style="gap:6px;margin-top:6px;flex-wrap:wrap">${nextStates.map((ns) => btn('transitionState', `ترقية إلى ${C.STATE_LABELS?.[ns] || ns}`, 'checkCircle', 'small outline', ns)).join('')}</div>`
+        : '') +
+      `</div>`;
+    let ctHtml = '';
+    const ct = DM && doc().contractTypeId ? DM.getContractType(doc().contractTypeId) : null;
+    if (ct) {
+      const reqs = (ct.requiredDocuments || []).slice(0, 4).join('، ');
+      ctHtml = `<div class="notice" style="margin-bottom:10px"><b>التصنيف:</b> ${esc(ct.title)} · <b>التعريفة المرجعية:</b> ${esc(ct.tariffClass || '')}<br><small>${esc(ct.tariffNote || '')}${ct.deadlines?.notice ? ' · ' + esc(ct.deadlines.notice) : ''}${reqs ? '<br>الوثائق المطلوبة: ' + esc(reqs) : ''}</small></div>`;
+    }
+    let upgradeHtml = '';
+    if (DM && tMeta) {
+      const compat = DM.templateCompatibilityReport(doc(), { ...session.record?.meta, ...tMeta, templateVersion: tMeta.version, templateFamilyId: tMeta.familyId }, allTpls);
+      if (compat.hasUpdate && compat.latestTemplate) {
+        upgradeHtml = `<div class="notice warm" style="margin-bottom:10px">يتوفر إصدار أحدث للقالب (<b>v${compat.latestVersion}</b>) يتضمن ${compat.newClauses.length} بندًا جديدًا و${compat.newVariables.length} متغيّرًا، مع إبقاء كافة بنودك الحالية دون حذف.<div style="margin-top:6px">${btn('upgradeFromTemplate', 'ترقية غير مدمّرة (إضافة فقط)', 'plus', 'small primary', compat.latestTemplate.id)}</div></div>`;
+      }
+    }
     const tplNote = tMeta
-      ? `<div class="notice" style="margin-bottom:12px">أُنشئت هذه المسودة من القالب «${esc(tMeta.title)}» (الإصدار المجمد v${tMeta.version || 1}) ولا تتأثر بإصدارات القالب اللاحقة.</div>`
+      ? `<div class="notice" style="margin-bottom:10px">أُنشئت هذه المسودة من القالب «${esc(tMeta.title)}» (الإصدار المجمد v${tMeta.version || 1}) ولا تتأثر تلقائيًا بالإصدارات اللاحقة.</div>`
       : '';
     modalOpen({
       title: 'بيانات المستند',
       icon: 'pen',
       body:
+        stateHtml +
+        ctHtml +
         tplNote +
+        upgradeHtml +
         input('docTitle', 'عنوان العقد', doc().title) +
         input('docRef', 'المرجع المحلي', doc().ref, {
           max: 60,
@@ -7598,6 +8791,33 @@ button[data-act='preview']:focus-visible {
     }, 'تحديث بيانات المستند');
     closeDialog();
     renderAll();
+  }
+  async function upgradeTemplateDraft(targetTplId) {
+    if (!DM) return;
+    const allTpls = await store.templates();
+    const target = allTpls.find((t) => t.id === targetTplId);
+    if (!target) throw new Error('القالب المستهدف غير موجود.');
+    const curMeta = session.record?.meta || {};
+    const res = DM.upgradeDraftFromTemplate(doc(), { ...curMeta, ...(curMeta.templateMeta || {}) }, target);
+    commitChange(() => res.doc, `ترقية غير مدمّرة إلى قالب v${target.version || 1}`);
+    await session.updateMeta((meta) => ({
+      ...meta,
+      templateMeta: {
+        templateId: target.id,
+        familyId: target.familyId || target.id,
+        version: target.version || 1,
+        title: target.title,
+      },
+    }));
+    closeDialog();
+    renderAll();
+    toast(`أُضيف ${res.addedSections.length} بند/بنود و${res.addedFields.length} حقل/حقول دون حذف أي بند قائم.`);
+  }
+  async function transitionDocState(targetState) {
+    await session.transitionState(targetState, 'مستخدم المكتب', 'ترقية يدوية للحالة');
+    renderAll();
+    toast(`انتقلت الوثيقة إلى: ${C.STATE_LABELS?.[targetState] || targetState}`);
+    if (modal.open) await metaDialog();
   }
   function sourceDialog() {
     modalOpen({
@@ -8009,10 +9229,15 @@ button[data-act='preview']:focus-visible {
           .join('')}</div>`
       : '';
     const head = `<div class="subtab"><button class="${receipts ? '' : 'on'}" data-act="history">المراجعات (${r.history.length})</button><button class="${receipts ? 'on' : ''}" data-act="receipts">طلبات الإخراج (${r.events.length})</button></div>`;
+    const chainInfo = typeof C.verifyChain === 'function' ? C.verifyChain(r.history) : { ok: true, checked: r.history.length };
+    const chainBanner = chainInfo.ok
+      ? `<div class="notice" style="margin-bottom:10px">سلسلة التوقيع المرجعي (prevHash → sha256) سليمة (${chainInfo.checked} مراجعة).</div>`
+      : `<div class="blocked-note" style="margin-bottom:10px">تنبيه سلامة السلسلة: ${esc(chainInfo.reason || 'انقطاع')}</div>`;
     const body = receipts
       ? pendingHtml +
         `<p class="explain">آخر 60 طلب إخراج محلي. تُفصل آثار «نسخة الأصل» عن «المستخرج» بالكامل. السجل يثبت طلب الإخراج لمراجعة، ولا يثبت تسليم ملف خارجي.</p><div class="stack">${r.events.map((e) => `<div class="rowitem">${ic(e.type === 'docx' ? 'doc' : 'print')}<span class="itemText"><b>${e.type === 'docx' ? 'مستند Word' : 'طباعة / PDF'} · ${roleLabel(e.copyRole)}${e.layoutVersion ? ' · ' + esc(e.layoutVersion) : ''}</b><small>${esc(stamp(e.time))}${e.sha256 ? ' · بصمة ' + esc(e.sha256.slice(0, 12)) + '…' : ''}</small></span><span class="current">المراجعة ${e.rev}</span></div>`).join('') || '<div class="no-outputs">لا توجد طلبات إخراج بعد.</div>'}</div>`
-      : `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'قاعدة المتصفح المحلية' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها أو اعتمادها داخليًا. الاستعادة أو أي تعديل لاحق ينشئ مراجعة جديدة ولا يغيّر المراجعات المثبتة.</p><div class="stack">${r.history
+      : chainBanner +
+        `<p class="explain">آخر 30 مراجعة في ${store.persistent ? 'قاعدة المتصفح المحلية' : 'الذاكرة المؤقتة'}. اختر مراجعة لمعاينتها أو اعتمادها داخليًا. الاستعادة أو أي تعديل لاحق ينشئ مراجعة جديدة ولا يغيّر المراجعات المثبتة.</p><div class="stack">${r.history
           .map((x, i) => historyRow(x, x.rev === r.rev, r.history[i - 1], apps.find((a) => a.rev === x.rev)))
           .reverse()
           .join('')}</div>`;
@@ -8121,20 +9346,37 @@ button[data-act='preview']:focus-visible {
     if (!advanceRevision()) return;
     await session.flush();
     templateChoices = await store.templates();
-    const basic =
-      tplCard('house', 'بيع عقار', 'ستة بنود وحقول فارغة لبيانات البيع.', 'sale') +
-      tplCard('doc', 'إيجار سكني', 'خمسة بنود للعين والمدة والأجرة.', 'rent') +
-      tplCard('coins', 'إقرار بدين', 'أربعة بنود للأطراف والمبلغ والأجل.', 'debt') +
-      tplCard('pen', 'مستند فارغ', 'ابدأ ببند واحد أو الصق المصدر النصّي.', 'blank');
-    const sample =
-      tplCard('link', 'تجربة التكرار', 'اختبر القيم المتعارضة بالحالات A وB وC.', 'lab') +
-      tplCard('scales', 'مثال بيع مكتمل', 'مستند جديد ببيانات تجريبية جاهزة.', 'sample');
+    const keyMap = {
+      sale_real_estate: 'sale',
+      rent_residential: 'rent',
+      debt_ack: 'debt',
+      blank_draft: 'blank',
+      binding_lab: 'lab',
+      sale_sample: 'sample',
+    };
+    const typesList = DM ? DM.listContractTypes() : [];
+    const standardCards = typesList.length
+      ? typesList
+          .filter((ct) => ct.category !== 'lab')
+          .map((ct) => tplCard(ct.icon || 'doc', ct.shortLabel || ct.title, ct.description || ct.tariffNote || '', keyMap[ct.contractTypeId] || 'type:' + ct.contractTypeId))
+          .join('')
+      : tplCard('house', 'بيع عقار', 'ستة بنود وحقول فارغة لبيانات البيع.', 'sale') +
+        tplCard('doc', 'إيجار سكني', 'خمسة بنود للعين والمدة والأجرة.', 'rent') +
+        tplCard('coins', 'إقرار بدين', 'أربعة بنود للأطراف والمبلغ والأجل.', 'debt') +
+        tplCard('pen', 'مستند فارغ', 'ابدأ ببند واحد أو الصق المصدر النصّي.', 'blank');
+    const labCards = typesList.length
+      ? typesList
+          .filter((ct) => ct.category === 'lab')
+          .map((ct) => tplCard(ct.icon || 'scales', ct.shortLabel || ct.title, ct.description || '', keyMap[ct.contractTypeId] || 'type:' + ct.contractTypeId))
+          .join('')
+      : tplCard('link', 'تجربة التكرار', 'اختبر القيم المتعارضة بالحالات A وB وC.', 'lab') +
+        tplCard('scales', 'مثال بيع مكتمل', 'مستند جديد ببيانات تجريبية جاهزة.', 'sample');
     modalOpen({
       title: 'مستند جديد',
       icon: 'plus',
       size: 'wide',
       body:
-        `<p class="explain">اختر بداية لمسودة مستقلة. هذه نماذج تدريبية لا صيغ رسمية، ولا تستعمل معها بيانات حقيقية.</p><div class="cardgrid">${basic}</div><h3 class="sub">للتجربة</h3><div class="cardgrid">${sample}</div>` +
+        `<p class="explain">اختر بداية لمسودة مستقلة. هذه نماذج تدريبية لا صيغ رسمية، ولا تستعمل معها بيانات حقيقية.</p><div class="cardgrid">${standardCards}</div><h3 class="sub">للتجربة</h3><div class="cardgrid">${labCards}</div>` +
         (templateChoices.length
           ? '<h3 class="sub">قوالبي المحلية بإصداراتها</h3><div class="cardgrid">' +
             templateChoices
@@ -8151,6 +9393,7 @@ button[data-act='preview']:focus-visible {
           : ''),
       foot:
         btn('import', 'استيراد مشروع JSON', 'upload') +
+        (DM ? btn('importContractType', 'استيراد نوع عقد (JSON)', 'plus') : '') +
         (templateChoices.length ? btn('manageTemplates', 'إدارة القوالب', 'settings') : '') +
         cancel(),
     });
@@ -8169,7 +9412,7 @@ button[data-act='preview']:focus-visible {
         return versions
           .map(
             (t) =>
-              `<div class="rowitem"><span class="badgeIcon">${ic('grid', 17)}</span><span class="itemText"><b>${esc(t.title)} · إصدار v${t.version || 1}</b><small>${t.doc.sections.length} بنود · ${t.doc.fields.length} حقول · ${esc(stamp(t.time))}</small></span>${btn('deleteTpl', 'حذف', 'trash', 'small redText', t.id)}</div>`,
+              `<div class="rowitem"><span class="badgeIcon">${ic('grid', 17)}</span><span class="itemText"><b>${esc(t.title)} · إصدار v${t.version || 1}</b><small>${t.doc.sections.length} بنود · ${t.doc.fields.length} حقول · ${esc(stamp(t.time))}${t.frozenSha256 ? ' · ' + esc(t.frozenSha256.slice(0, 10)) + '…' : ''}</small></span><span class="inline" style="gap:6px">${DM ? btn('exportPortableTpl', 'تصدير', 'download', 'small outline', t.id) : ''}${btn('deleteTpl', 'حذف', 'trash', 'small redText', t.id)}</span></div>`,
           )
           .join('');
       })
@@ -8179,9 +9422,11 @@ button[data-act='preview']:focus-visible {
       icon: 'grid',
       size: 'wide',
       body:
-        '<p class="explain">حذف إصدار قالب لا يمسّ أي مسودة سبق إنشاؤها منه. تبقى المسودات محتفظة بنسختها المجمدة.</p>' +
+        '<p class="explain">حذف إصدار قالب لا يمسّ أي مسودة سبق إنشاؤها منه. تبقى المسودات محتفظة بنسختها المجمدة، ويمكن تصدير/استيراد القوالب بصيغة matn.template/1 الموقعة بالبصمة.</p>' +
         `<div class="stack">${html || '<div class="zero-state">لا توجد قوالب مخصّصة بعد.</div>'}</div>`,
-      foot: btn('new', 'عودة لمستند جديد', 'prev'),
+      foot:
+        (DM ? btn('importPortableTpl', 'استيراد قالب (matn.template/1)', 'upload', 'outline') : '') +
+        btn('new', 'عودة لمستند جديد', 'prev'),
     });
   }
   async function startFrom(k) {
@@ -8208,6 +9453,8 @@ button[data-act='preview']:focus-visible {
             title: chosenTpl.title,
           },
         };
+      } else if (k.startsWith('type:') && DM) {
+        d = DM.buildDraftFromType(k.slice(5));
       } else if (k === 'sample') d = T.sale();
       else if (k === 'sale') d = C.freshTemplate(T.sale());
       else if (['lab', 'debt', 'blank', 'rent'].includes(k)) d = T[k]();
@@ -8298,44 +9545,75 @@ button[data-act='preview']:focus-visible {
       true,
     );
   }
-  async function previewDialog(copyRole = activeCopyRole) {
-    activeCopyRole = ['standard', 'original', 'extract'].includes(copyRole) ? copyRole : 'standard';
+  async function previewDialog(roleOrCopy = activeDocRoleId || activeCopyRole) {
+    const isDomRole = !!(DM && DM.listDocumentRoles().some((x) => x.roleId === roleOrCopy));
+    if (isDomRole) {
+      activeDocRoleId = roleOrCopy;
+      activeCopyRole = DM.getDocumentRole(roleOrCopy)?.legacyCopyRole || 'standard';
+    } else {
+      activeDocRoleId = '';
+      activeCopyRole = ['standard', 'original', 'extract'].includes(roleOrCopy) ? roleOrCopy : 'standard';
+    }
     const r = await session.verified();
     const bundle = effectiveBundle(r.doc, r);
-    const a = bundle.assess;
-    const pinnedRecord = { ...r, doc: bundle.doc };
-    previewPin = a.ready ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion) : null;
-    const rawView = a.ready ? previewPin.view : C.render(bundle.doc);
-    const profileBanner = MatnDocx.COPY_PROFILES?.[activeCopyRole]?.banner || '';
-    const tmp = profileBanner ? { ...rawView, notice: `${profileBanner}   •   ${rawView.notice}` } : rawView;
-    const roleTabs = `<div class="subtab"><button class="${activeCopyRole === 'standard' ? 'on' : ''}" data-act="previewRole" data-v="standard">قياسية</button><button class="${activeCopyRole === 'original' ? 'on' : ''}" data-act="previewRole" data-v="original">نسخة أصلية</button><button class="${activeCopyRole === 'extract' ? 'on' : ''}" data-act="previewRole" data-v="extract">مستخرج مطابق</button></div>`;
+    let viewDoc = bundle.doc;
+    let roleBlockedReason = '';
+    let roleBanner = MatnDocx.COPY_PROFILES?.[activeCopyRole]?.banner || '';
+    let roleMasterStyle = null;
+    if (activeDocRoleId && DM) {
+      const guard = DM.canExportRole(docStatus(), activeDocRoleId, 'draft');
+      if (!guard.ok) {
+        roleBlockedReason = guard.reason;
+      } else {
+        const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
+        viewDoc = prep.doc;
+        roleBanner = prep.banner;
+        roleMasterStyle = prep.masterStyle;
+      }
+    }
+    const viewAssess = C.assess(viewDoc);
+    const a = roleBlockedReason ? { ...viewAssess, ready: false } : viewAssess;
+    const pinnedRecord = { ...r, doc: viewDoc };
+    previewPin = a.ready
+      ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion, activeDocRoleId ? { banner: roleBanner, documentRole: activeDocRoleId, masterStyle: roleMasterStyle } : {})
+      : null;
+    const rawView = a.ready ? previewPin.view : C.render(viewDoc);
+    const tmp = roleBanner ? { ...rawView, notice: `${roleBanner}   •   ${rawView.notice}` } : rawView;
+    const roleTabs = `<div class="subtab"><button class="${!activeDocRoleId && activeCopyRole === 'standard' ? 'on' : ''}" data-act="previewRole" data-v="standard">قياسية</button><button class="${!activeDocRoleId && activeCopyRole === 'original' ? 'on' : ''}" data-act="previewRole" data-v="original">نسخة أصلية</button><button class="${!activeDocRoleId && activeCopyRole === 'extract' ? 'on' : ''}" data-act="previewRole" data-v="extract">مستخرج مطابق</button></div>`;
+    const roleSelectHtml = DM
+      ? `<div class="inline" style="margin-bottom:8px;gap:8px"><label class="formlabel" style="margin:0;flex:1"><span>دور الوثيقة (15 دورًا): </span><select id="docRoleSelect"><option value="">— التخطيط القياسي للمسودة —</option>${DM.listDocumentRoles().map((dr) => `<option value="${esc(dr.roleId)}"${activeDocRoleId === dr.roleId ? ' selected' : ''}>${esc(dr.title)} (${esc(dr.roleId)})${dr.requiresNonDraft ? ' · يتطلب غير مسودة' : ''}</option>`).join('')}</select></label></div>`
+      : '';
     const hiddenNote = bundle.hiddenIds.size
       ? `<div class="notice">أُخفي ${bundle.hiddenIds.size} بند/بنود مؤقتًا وفق شروط الظهور المحددة.</div>`
       : '';
-    const note = !a.ready
-      ? `<div class="blocked-note">معاينة فقط. توجد ${a.errors.length} أخطاء تمنع الإخراج. أولها: ${esc(a.errors[0].message)}.</div>`
-      : !store.persistent
-        ? '<div class="blocked-note">هذا العرض مؤقت. للتنزيل والطباعة افتح ملف المحرّر في نافذة متصفح مستقلة.</div>'
-        : '';
+    const note = roleBlockedReason
+      ? `<div class="blocked-note">${esc(roleBlockedReason)}</div>`
+      : !a.ready
+        ? `<div class="blocked-note">معاينة فقط. توجد ${a.errors.length} أخطاء تمنع الإخراج. أولها: ${esc(a.errors[0].message)}.</div>`
+        : !store.persistent
+          ? '<div class="blocked-note">هذا العرض مؤقت. للتنزيل والطباعة افتح ملف المحرّر في نافذة متصفح مستقلة.</div>'
+          : '';
     const wordLabel =
       activeCopyRole === 'original' ? 'تنزيل Word (أصل)' : activeCopyRole === 'extract' ? 'تنزيل Word (مستخرج)' : 'تنزيل Word';
     const printLabel =
       activeCopyRole === 'original' ? 'طباعة أصل / PDF' : activeCopyRole === 'extract' ? 'طباعة مستخرج / PDF' : 'طباعة / PDF';
     const roleLabelText =
-      activeCopyRole === 'original' ? 'مسار الأصل' : activeCopyRole === 'extract' ? 'مسار المستخرج' : 'يتطابق المحتوى';
-    const controls = !a.ready
-      ? btn('openAudit', 'معالجة الأخطاء', 'listCheck', 'primary')
-      : btn('previewWord', wordLabel, 'download', 'primary') + btn('previewPrint', printLabel, 'print');
+      activeDocRoleId ? activeDocRoleId : activeCopyRole === 'original' ? 'مسار الأصل' : activeCopyRole === 'extract' ? 'مسار المستخرج' : 'يتطابق المحتوى';
+    const controls = roleBlockedReason
+      ? btn('meta', 'ترقية الحالة من مسودة', 'checkCircle', 'primary')
+      : !a.ready
+        ? btn('openAudit', 'معالجة الأخطاء', 'listCheck', 'primary')
+        : btn('previewWord', wordLabel, 'download', 'primary') + btn('previewPrint', printLabel, 'print');
     modalOpen({
-      title: 'معاينة المراجعة ' + r.rev + (activeCopyRole === 'original' ? ' · نسخة أصل' : activeCopyRole === 'extract' ? ' · مستخرج' : ''),
+      title: 'معاينة المراجعة ' + r.rev + (activeDocRoleId ? ' · ' + activeDocRoleId : activeCopyRole === 'original' ? ' · نسخة أصل' : activeCopyRole === 'extract' ? ' · مستخرج' : ''),
       icon: 'eye',
       size: 'previewDlg',
-      body: roleTabs + hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
+      body: roleTabs + roleSelectHtml + hiddenNote + note + `<article class="paper" id="previewPaper">${S.paperHTML(tmp, { rev: r.rev })}</article>`,
       foot:
         controls +
         btn('close', 'عودة للتحرير') +
         (a.ready
-          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · ${roleLabelText}.</span>`
+          ? `<span class="labelnote">${ic('checkCircle', 16)}التخطيط ${esc(MatnDocx.layoutVersion)} · ${esc(roleLabelText)}.</span>`
           : ''),
     });
   }
@@ -8349,13 +9627,28 @@ button[data-act='preview']:focus-visible {
       toast('صحّح الأخطاء المانعة في لوحة التدقيق.', true);
       return;
     }
-    const pinnedRecord = { ...r, doc: bundle.doc };
-    const pin = fromPreview ? previewPin : C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion);
+    let pin;
+    let exportMasterStyle = r.doc.docStyle || null;
+    if (fromPreview && previewPin) {
+      pin = previewPin;
+      exportMasterStyle = previewPin.masterStyle || exportMasterStyle;
+    } else if (fromPreview && activeDocRoleId && DM) {
+      const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
+      exportMasterStyle = prep.masterStyle;
+      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: activeDocRoleId, masterStyle: prep.masterStyle });
+    } else if (!fromPreview && DM && (role === 'extract' || role === 'original')) {
+      const targetRoleId = role === 'extract' ? 'EXTRACT' : 'ORIGINAL';
+      const prep = DM.prepareRoleView(bundle.doc, targetRoleId, r.meta);
+      exportMasterStyle = prep.masterStyle;
+      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: targetRoleId, masterStyle: prep.masterStyle });
+    } else {
+      pin = C.snap({ ...r, doc: bundle.doc }, r.rev, MatnDocx.layoutVersion);
+    }
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
     const job = await session.beginExport(pin, type, role);
     try {
-      const bytes = type === 'docx' ? MatnDocx.make(pin, { copyRole: role }) : null;
+      const bytes = type === 'docx' ? MatnDocx.make(pin, { copyRole: role, masterStyle: exportMasterStyle }) : null;
       const sha256 = bytes ? await sha256Hex(bytes) : '';
       const name = currentName('docx', pin.revision, role);
       await session.receipt(pin, type, sha256, role, job?.id || '');
@@ -8371,7 +9664,7 @@ button[data-act='preview']:focus-visible {
       } else {
         closeDialog();
         closeRails();
-        const banner = MatnDocx.COPY_PROFILES?.[role]?.banner || '';
+        const banner = pin.view?.banner || MatnDocx.COPY_PROFILES?.[role]?.banner || '';
         const view = banner ? { ...pin.view, notice: `${banner}   •   ${pin.view.notice}` } : pin.view;
         $('#printRoot').innerHTML =
           `<article class="paper">${S.paperHTML(view, { rev: pin.revision })}</article>`;
@@ -8741,6 +10034,11 @@ button[data-act='preview']:focus-visible {
       const parsed = await DI.parseDocx(buf);
       const report = DI.diffAgainstDoc(doc(), parsed);
       pendingDocxDiff = report;
+      pendingDocxParsed = parsed;
+      const hasDocStyle = !!(parsed.docStyle && Object.keys(parsed.docStyle).length);
+      const styleNote = hasDocStyle
+        ? `<label class="checkbox" style="margin:8px 0"><input type="checkbox" id="applyDocStyleChk" checked> وراثة النمط والخط والترويسة المستخرجة (${esc(parsed.docStyle.fontFamily || 'افتراضي')}${parsed.docStyle.headerText ? ' · ' + esc(parsed.docStyle.headerText.slice(0, 40)) : ''})</label>`
+        : '';
       const warnHtml = report.warnings.length
         ? report.warnings.map((w) => `<div class="blocked-note">${esc(w.message)}</div>`).join('')
         : '<div class="notice">لم تُكتشف عناصر غير مدعومة (جداول أو حواشٍ أو رسومات) في ملف Word.</div>';
@@ -8766,9 +10064,10 @@ button[data-act='preview']:focus-visible {
         body:
           `<p class="explain">تتم مقارنة فقرات ملف Word ببنود المسودة الحالية مع محاولة استعادة روابط الحقول تلقائيًا. لن يتغيّر المستند قبل موافقتك الصريحة.</p>` +
           warnHtml +
+          styleNote +
           `<div class="stack">${diffHtml}</div>`,
         foot:
-          (report.changedCount ? btn('acceptDocxDiff', 'اعتماد الفروق على المسودة', 'check', 'primary') : '') +
+          (report.changedCount || hasDocStyle ? btn('acceptDocxDiff', 'اعتماد الفروق على المسودة', 'check', 'primary') : '') +
           cancel(),
       });
     } catch (e) {
@@ -8777,8 +10076,13 @@ button[data-act='preview']:focus-visible {
   }
   function acceptDocxDiff() {
     if (!pendingDocxDiff) return;
-    const nextDoc = DI.applyImportDiff(doc(), pendingDocxDiff);
+    const applyDocStyle = !!$('#applyDocStyleChk')?.checked;
+    const nextDoc = DI.applyImportDiff(doc(), pendingDocxDiff, {
+      applyDocStyle,
+      docStyle: pendingDocxParsed?.docStyle,
+    });
     pendingDocxDiff = null;
+    pendingDocxParsed = null;
     commitChange(() => nextDoc, 'استيراد فروق من Word');
     closeDialog();
     renderAll();
@@ -8913,6 +10217,30 @@ button[data-act='preview']:focus-visible {
     grammarTool: grammarDialog,
     insertGrammarText,
     manageTemplates: manageTemplatesDialog,
+    exportPortableTpl: async (id) => {
+      if (!DM) return;
+      const tpl = (await store.templates()).find((x) => x.id === id);
+      if (!tpl) throw new Error('القالب غير موجود.');
+      const pkg = DM.exportPortableTemplate(tpl);
+      saveAs(JSON.stringify(pkg, null, 2), 'application/json;charset=utf-8', `${cleanName(tpl.title)}-v${tpl.version || 1}.matn-template.json`);
+      toast(`صُدّر القالب الموقع ببصمة SHA-256 (${pkg.sha256.slice(0, 10)}…).`);
+    },
+    importPortableTpl: () => {
+      const inp = byId('importTemplatePkgInput');
+      if (inp) {
+        inp.value = '';
+        inp.click();
+      }
+    },
+    importContractType: () => {
+      const inp = byId('importContractTypeInput');
+      if (inp) {
+        inp.value = '';
+        inp.click();
+      }
+    },
+    upgradeFromTemplate: upgradeTemplateDraft,
+    transitionState: transitionDocState,
     deleteTpl: async (id) => {
       await store.deleteTemplate(id);
       toast('أُزيل إصدار القالب (بقيت المسودات القديمة سليمة).');
@@ -9073,8 +10401,34 @@ button[data-act='preview']:focus-visible {
     $('#import').addEventListener('change', (e) => importFile(e.target.files[0]));
     $('#importDocxInput').addEventListener('change', (e) => handleDocxImport(e.target.files[0]));
     $('#importBackupInput').addEventListener('change', (e) => handleBackupImport(e.target.files[0]));
+    byId('importContractTypeInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file || !DM) return;
+      try {
+        const ct = DM.registerContractTypeJson(await file.text());
+        toast(`تم تسجيل نوع العقد «${ct.title}» دون تعديل الشيفرة.`);
+        await newDialog();
+      } catch (err) {
+        failure(err);
+      }
+    });
+    byId('importTemplatePkgInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file || !DM) return;
+      try {
+        const existing = await store.templates();
+        const imported = DM.importPortableTemplate(await file.text(), existing);
+        await store.importTemplate(imported);
+        toast(`استُورد القالب «${imported.name}» ببصمة ${imported.frozenSha256.slice(0, 10)}….`);
+        await manageTemplatesDialog();
+      } catch (err) {
+        failure(err);
+      }
+    });
     const onDialogChange = (e) => {
-      if (e.target.hasAttribute('data-prop')) refreshProposals();
+      if (e.target.id === 'docRoleSelect') {
+        previewDialog(e.target.value || 'standard').catch(failure);
+      } else if (e.target.hasAttribute('data-prop')) refreshProposals();
       else if (e.target.hasAttribute('data-sens-confirm')) {
         reviewSensConfirms[e.target.dataset.sensConfirm] = !!e.target.checked;
         if ($('#dialogError')) dialogError('');
@@ -9165,7 +10519,11 @@ button[data-act='preview']:focus-visible {
   }
   async function boot() {
     hydrate();
-    store = await MatnStore.create();
+    const rawStore = await MatnStore.create();
+    store =
+      typeof MatnStorageAdapter !== 'undefined'
+        ? MatnStorageAdapter.createLocalAdapter(rawStore)
+        : rawStore;
     cachedParties = await store.parties();
     session = MatnSession.create(store, { status: setStatus, failure });
     const records = await store.all(),

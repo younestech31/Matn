@@ -64,12 +64,30 @@
         /[&<>"']/g,
         (t) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[t],
       );
-  function run(text, bold = false, sz = 27, color = '142C34') {
+  const SEG_RE = /([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9_.\/:-]*(?:\s+[A-Za-z\u00C0-\u024F0-9_.\/:-]+)*)/g;
+  function splitBiDiSegments(line) {
+    if (!line) return [{ text: '', rtl: false }];
+    const hasArabic = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(line);
+    if (!hasArabic) return [{ text: line, rtl: false }];
+    const out = [];
+    for (const part of line.split(SEG_RE)) {
+      if (!part) continue;
+      const isLatin = /^[A-Za-z\u00C0-\u024F]/.test(part);
+      out.push({ text: part, rtl: !isLatin && hasArabic });
+    }
+    return out.length ? out : [{ text: line, rtl: hasArabic }];
+  }
+  function run(text, bold = false, sz = 27, color = '142C34', font = 'Arial') {
+    const f = esc(font || 'Arial');
     return text
       .split('\n')
-      .map(
-        (s) =>
-          `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>${/[\u0600-\u06FF]/.test(s) ? '<w:rtl/>' : ''}<w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr><w:t xml:space="preserve">${esc(s)}</w:t></w:r>`,
+      .map((line) =>
+        splitBiDiSegments(line)
+          .map(
+            (seg) =>
+              `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}"/>${bold ? '<w:b/><w:bCs/>' : ''}<w:color w:val="${color}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>${seg.rtl ? '<w:rtl/>' : ''}<w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr><w:t xml:space="preserve">${esc(seg.text)}</w:t></w:r>`,
+          )
+          .join(''),
       )
       .join('<w:r><w:br/></w:r>');
   }
@@ -107,12 +125,17 @@
       throw new Error('نوع النسخة غير مدعوم: ' + copyRole);
     }
     const profile = COPY_PROFILES[copyRole];
+    const ms = options.masterStyle || snap.masterStyle || null;
+    const fontFamily = ms?.fontFamily || 'Arial';
+    const headerText = ms?.headerText || '';
+    const footerOverride = ms?.footerText || '';
     let v = snap.view;
     const files = {};
     const add = (p, data) => (files[p] = xml + data);
+    const hasHeader = Boolean(headerText);
     add(
       '[Content_Types].xml',
-      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`,
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>${hasHeader ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}</Types>`,
     );
     add(
       '_rels/.rels',
@@ -120,39 +143,46 @@
     );
     add(
       'word/_rels/document.xml.rels',
-      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${r}/footer" Target="footer1.xml"/></Relationships>`,
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${r}/footer" Target="footer1.xml"/>${hasHeader ? `<Relationship Id="rId3" Type="${r}/header" Target="header1.xml"/>` : ''}</Relationships>`,
     );
+    const escFont = esc(fontFamily);
     add(
       'word/styles.xml',
-      `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:cs="Arial"/><w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr></w:style></w:styles>`,
+      `<w:styles xmlns:w="${w}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rFonts w:ascii="${escFont}" w:hAnsi="${escFont}" w:cs="${escFont}"/><w:lang w:val="fr-FR" w:bidi="ar-DZ"/></w:rPr></w:style></w:styles>`,
     );
-    const notice = profile.banner ? `${profile.banner}   •   ${v.notice}` : v.notice;
+    const activeBanner = options.banner !== undefined ? options.banner : v.banner !== undefined ? v.banner : profile.banner;
+    const notice = activeBanner ? `${activeBanner}   •   ${v.notice}` : v.notice;
+    if (hasHeader) {
+      add('word/header1.xml', `<w:hdr xmlns:w="${w}">${para(run(headerText, false, 19, '57726E', fontFamily), 'center')}</w:hdr>`);
+    }
+    const footerLine = footerOverride ? `${footerOverride}   •   ${notice}` : notice;
     add(
       'word/footer1.xml',
-      `<w:ftr xmlns:w="${w}">${para(run(notice + '   /   صفحة ', false, 19, '57726E') + '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>', 'center')}</w:ftr>`,
+      `<w:ftr xmlns:w="${w}">${para(run(footerLine + '   /   صفحة ', false, 19, '57726E', fontFamily) + '<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>', 'center')}</w:ftr>`,
     );
     let content = para(
-      run(notice, false, 20, '667B78') +
-        run('   •   ' + v.ref, false, 20, '667B78') +
-        run('   •   مراجعة ' + snap.revision, false, 20, '667B78'),
+      run(notice, false, 20, '667B78', fontFamily) +
+        run('   •   ' + v.ref, false, 20, '667B78', fontFamily) +
+        run('   •   مراجعة ' + snap.revision, false, 20, '667B78', fontFamily),
       'center',
       0,
       80,
     );
-    content += para(run(v.title, true, 40, '103F38'), 'center', 0, 190, true);
+    content += para(run(v.title, true, 40, '103F38', fontFamily), 'center', 0, 190, true);
     for (const part of v.sections) {
-      content += para(run(part.head, true, 30, '125548'), 'right', 170, 40, true);
-      content += para(part.runs.map((x) => run(x.text, x.bold)).join(''), part.align);
+      content += para(run(part.head, true, 30, '125548', fontFamily), 'right', 170, 40, true);
+      content += para(part.runs.map((x) => run(x.text, x.bold, 27, '142C34', fontFamily)).join(''), part.align);
     }
-    const m = profile.mar;
+    const m = ms?.mar || profile.mar;
     add(
       'word/document.xml',
-      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
+      `<w:document xmlns:w="${w}" xmlns:r="${r}"><w:body>${content}<w:sectPr>${hasHeader ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}<w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m.top}" w:right="${m.right}" w:bottom="${m.bottom}" w:left="${m.left}" w:header="510" w:footer="567" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`,
     );
     return archive(files);
   }
   return {
     make,
+    splitBiDiSegments,
     layoutVersion: LAYOUT_VERSION,
     COPY_PROFILES,
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

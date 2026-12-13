@@ -26,7 +26,7 @@ def main():
     cli.add_argument(
         "--manifest",
         action="store_true",
-        help="validate the original package checksums first; not for a modified checkout",
+        help="validate packaged release checksums against SHA256SUMS (release builds only; skip on modified checkouts)",
     )
     args = cli.parse_args()
     if args.manifest:
@@ -35,7 +35,9 @@ def main():
             expected, name = entry.split("  ", 1)
             path = (BASE / name).resolve()
             if BASE not in path.parents or sha(path) != expected:
-                raise SystemExit("Checksum mismatch: " + name)
+                raise SystemExit(
+                    f"Checksum mismatch: {name} (omit --manifest when verifying a modified working tree)"
+                )
         print("PASS: checked", len(entries), "packaged files.", flush=True)
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)

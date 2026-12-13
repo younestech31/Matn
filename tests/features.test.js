@@ -12,8 +12,12 @@ const DI = require('../src/docx_import.js');
 const BK = require('../src/backup.js');
 const R = require('../src/reviewer.js');
 const Session = require('../src/session.js');
+const DM = require('../src/domain.js');
 globalThis.MatnCore = C;
+globalThis.MatnGrammar = G;
+globalThis.MatnDomain = DM;
 require('../src/store.js');
+const SA = require('../src/storage_adapter.js');
 
 // Minimal STORE/DEFLATE ZIP writer for building synthetic .docx fixtures.
 function makeTestZip(entries, { deflate = false } = {}) {
@@ -632,6 +636,366 @@ test('57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypt
   assert.equal(pending.length, 1);
   assert.equal(pending[0].copyRole, 'original');
   assert.equal(pending[0].status, 'failed');
+});
+
+test('58 | W1 + N9 JSON-only contract type registration works without code changes & effectiveVariables varies by documentRole', () => {
+  const catalogBefore = DM.listContractTypes();
+  assert(catalogBefore.length >= 7);
+  assert.equal(DM.listDocumentRoles().length, 15);
+
+  // N9: roleOverrides switches area requirement across ORIGINAL vs SIMPLE_COPY, and price redact on EXTRACT
+  const origArea = DM.effectiveVariables('sale_real_estate', 'ORIGINAL').find((v) => v.key === 'area');
+  const simpArea = DM.effectiveVariables('sale_real_estate', 'SIMPLE_COPY').find((v) => v.key === 'area');
+  const extPrice = DM.effectiveVariables('sale_real_estate', 'EXTRACT').find((v) => v.key === 'price');
+  assert.equal(origArea.required, true);
+  assert.equal(simpArea.required, false);
+  assert.equal(extPrice.required, false);
+  assert.equal(extPrice.redact, true);
+
+  // W1: add brand-new contract type purely from JSON payload
+  const reg = DM.registerContractTypeJson({
+    contractType: {
+      contractTypeId: 'power_of_attorney_test',
+      title: 'وكالة خاصة تجريبية',
+      defaultTitle: 'عقد وكالة خاصة تجريبية',
+      tariffClass: 'TARIFF_FIXED_02',
+      deadlines: { editToDepositDays: 15, depositToPublishDays: 0, notice: 'إيداع التسجيل خلال 15 يومًا' },
+      requiredDocuments: ['بطاقة تعريف وطنية'],
+      clauseCodes: ['POA_TEST.MANDATE'],
+    },
+    clauses: [
+      {
+        clauseCode: 'POA_TEST.MANDATE',
+        sectionId: 'mandate',
+        title: 'التوكيل',
+        text: 'وكّل {{principal}} السيد {{agent}} بمبلغ ضمان {{guarantee}} دج.',
+        align: 'right',
+        variables: ['principal', 'agent', 'guarantee'],
+      },
+    ],
+    variables: [
+      { key: 'principal', label: 'الموكّل', kind: 'person', group: 'الأطراف', required: true },
+      { key: 'agent', label: 'الوكيل', kind: 'person', group: 'الأطراف', required: true },
+      {
+        key: 'guarantee',
+        label: 'مبلغ الضمان',
+        kind: 'money',
+        group: 'المالية',
+        required: true,
+        roleOverrides: { EXTRACT: { required: false, redact: true } },
+      },
+    ],
+  });
+  assert.equal(reg.contractTypeId, 'power_of_attorney_test');
+  const draft = DM.buildDraftFromType('power_of_attorney_test', 'ORIGINAL');
+  assert.equal(draft.contractTypeId, 'power_of_attorney_test');
+  assert.equal(draft.sections[0].clauseCode, 'POA_TEST.MANDATE');
+  assert.equal(draft.fields.length, 3);
+  assert.equal(C.project(draft).document.contractTypeId, 'power_of_attorney_test');
+});
+
+test('59 | W2 non-destructive v1 -> v2 template upgrade preserves all edited clauses and adds only new clauses', async () => {
+  const store = await globalThis.MatnStore.create();
+  const baseV1 = DM.buildDraftFromType('sale_real_estate', 'ORIGINAL');
+  baseV1.title = 'عقد بيع محرر على الإصدار 1';
+  baseV1.ref = 'MTN-V1-2026';
+  const tplV1 = await store.saveTemplateVersion('قالب بيع عقار', baseV1, 'fam-sale-upgrade');
+  assert.equal(tplV1.version, 1);
+
+  const editedDoc = C.clone(baseV1);
+  editedDoc.sections[0].title = 'الأطراف المتعاقدة (معدل)';
+  editedDoc.sections[0].text += '\nملاحظة إضافية للمحرر.';
+
+  const baseV2 = C.clone(baseV1);
+  baseV2.fields.push({
+    id: 'warrantyPeriod',
+    label: 'مدة الضمان',
+    kind: 'duration',
+    group: 'الضمانات',
+    required: false,
+    value: '',
+  });
+  baseV2.sections.push({
+    id: 'warranty',
+    clauseCode: 'SALE_REAL_ESTATE.WARRANTY',
+    title: 'ضمان العيوب الخفية',
+    text: 'يضمن البائع خلو العقار من العيوب الخفية مدة {{warrantyPeriod}} شهرًا.',
+    align: 'right',
+  });
+  const tplV2 = await store.saveTemplateVersion('قالب بيع عقار', baseV2, 'fam-sale-upgrade');
+  assert.equal(tplV2.version, 2);
+
+  const report = DM.templateCompatibilityReport(
+    editedDoc,
+    { templateId: tplV1.id, templateFamilyId: 'fam-sale-upgrade', templateVersion: 1 },
+    await store.templates(),
+  );
+  assert.equal(report.hasUpdate, true);
+  assert.equal(report.latestVersion, 2);
+  assert.equal(report.newClauses.length, 1);
+  assert.equal(report.newClauses[0].clauseCode, 'SALE_REAL_ESTATE.WARRANTY');
+
+  const upgraded = DM.upgradeDraftFromTemplate(
+    editedDoc,
+    { templateId: tplV1.id, templateFamilyId: 'fam-sale-upgrade', templateVersion: 1 },
+    report.latestTemplate,
+  );
+  assert.equal(upgraded.addedSections.length, 1);
+  assert.equal(upgraded.addedFields.length, 1);
+  assert.equal(upgraded.doc.sections[0].title, 'الأطراف المتعاقدة (معدل)');
+  assert.match(upgraded.doc.sections[0].text, /ملاحظة إضافية للمحرر/);
+  assert(upgraded.doc.sections.some((s) => s.clauseCode === 'SALE_REAL_ESTATE.WARRANTY'));
+  assert.equal(upgraded.meta.templateVersion, 2);
+});
+
+test('60 | W3 EXTRACT redacts 9,000,000 price before snap() & restricted roles block DRAFT until VALIDATED', () => {
+  const d = C.cleanProject(T.sale());
+  const priceField = d.fields.find((f) => f.id === 'price');
+  priceField.value = '9000000';
+  let rec = C.commit(null, d, 0, 'بداية', 1000, { status: 'DRAFT' });
+
+  // Restricted roles must fail during DRAFT
+  assert.equal(DM.canExportRole('DRAFT', 'ENFORCEABLE_COPY', 'final').ok, false);
+  assert.equal(DM.canExportRole('DRAFT', 'BOAL', 'draft').ok, false);
+  assert.throws(() => DM.prepareRoleView(rec.doc, 'ENFORCEABLE_COPY', rec.meta, { mode: 'final' }), /مسودة/);
+
+  // EXTRACT filters payment & redacts price BEFORE snap()
+  const extView = DM.prepareRoleView(rec.doc, 'EXTRACT', rec.meta, { mode: 'draft' });
+  assert(!extView.doc.sections.some((s) => s.id === 'payment'));
+  const extPin = C.snap(
+    { ...rec, doc: extView.doc },
+    rec.rev,
+    D.layoutVersion,
+    { banner: extView.banner, documentRole: 'EXTRACT', masterStyle: extView.masterStyle },
+  );
+  const plainText = extPin.view.sections.map((s) => s.runs.map((r) => r.text).join('')).join('\n');
+  assert(!plainText.includes('9 000 000') && !plainText.includes('9000000'), 'raw or spaced price must be stripped');
+  assert(!plainText.includes('تسعة ملايين'), 'money in words must be stripped');
+  assert.match(plainText, /حقول محجوبة/);
+  assert.match(plainText, /توقيع الموثّق/);
+  assert(!plainText.includes('توقيع الطرف الأول'));
+
+  // Transition DRAFT -> VALIDATED unblocks ENFORCEABLE_COPY
+  rec = C.transitionState(rec, 'VALIDATED', 'notary-1', 'مصادقة للمراجعة');
+  assert.equal(rec.meta.status, 'VALIDATED');
+  assert.equal(DM.canExportRole(rec.meta.status, 'ENFORCEABLE_COPY', 'final').ok, true);
+  const enfView = DM.prepareRoleView(rec.doc, 'ENFORCEABLE_COPY', rec.meta, { mode: 'final' });
+  assert.equal(enfView.role.roleId, 'ENFORCEABLE_COPY');
+});
+
+test('61 | W4 + W5 chained SHA-256 history, partyRoles sync to doc, tamper detection, & backup round-trip', async () => {
+  const store = await globalThis.MatnStore.create();
+  const sess = Session.create(store, { delay: 10 });
+  const r1 = await sess.start(T.sale(), 'إنشاء');
+  const p = P.createParty({ kind: 'individual', name: 'علي سالم', nationalId: '998877' });
+  const r2 = await sess.updateMeta(
+    (m) => ({ ...m, partyRoles: { seller: P.bindRole(p, 'seller', 'بائع') } }),
+    'ربط طرف',
+  );
+  const r3 = await sess.transitionState('VALIDATED', 'author-1', 'جاهز');
+  assert.equal(r3.rev, 3);
+  assert.equal(r3.doc.partyRoles.seller.snapshot.name, 'علي سالم');
+  assert.equal(r2.prevHash, r1.sha256);
+  assert.equal(r3.prevHash, r2.sha256);
+
+  const checkOk = C.verifyChain(r3.history);
+  assert.equal(checkOk.ok, true);
+  assert.equal(checkOk.checked, 3);
+
+  // Tampering historical doc must invalidate chain
+  const tampered = C.clone(r3.history);
+  tampered[1].doc.title = 'عنوان مزوّر';
+  const checkBad = C.verifyChain(tampered);
+  assert.equal(checkBad.ok, false);
+  assert.equal(checkBad.brokenAtRev, 2);
+
+  // Backup sanitize & verify preserves prevHash and sha256 chain across clean store restore
+  const archive = await BK.buildWorkspaceBackup({
+    drafts: await store.all(),
+    templates: await store.templates(),
+    parties: await store.parties(),
+    artifacts: await store.artifacts(),
+  });
+  const verified = await BK.verifyWorkspaceBackup(JSON.stringify(archive));
+  const store2 = await globalThis.MatnStore.create();
+  await store2.restoreBackup(verified.payload, 'replace');
+  const restoredDraft = (await store2.all())[0];
+  assert.equal(C.verifyChain(restoredDraft.history).ok, true);
+  assert.equal(restoredDraft.meta.status, 'VALIDATED');
+});
+
+test('62 | W6 signed portable template (matn.template/1) verifies SHA-256 and rejects tampering/duplicates', async () => {
+  const store1 = await globalThis.MatnStore.create();
+  const draft = DM.buildDraftFromType('commercial_lease', 'ORIGINAL');
+  const tpl = await store1.saveTemplateVersion('قالب إيجار تجاري', draft, 'fam-comm-lease');
+  const pkg = DM.exportPortableTemplate({ ...tpl, name: tpl.title });
+  assert.equal(pkg.format, 'matn.template/1');
+  assert.match(pkg.sha256, /^[0-9a-f]{64}$/);
+
+  const store2 = await globalThis.MatnStore.create();
+  const imported = DM.importPortableTemplate(JSON.stringify(pkg), await store2.templates());
+  const saved = await store2.importTemplate(imported);
+  assert.equal(saved.frozenSha256, pkg.sha256);
+
+  // Tamper must fail
+  const tampered = { ...pkg, name: 'قالب معدل خلسة' };
+  assert.throws(() => DM.importPortableTemplate(tampered, []), /سلامة حزمة القالب/);
+
+  const existingList = await store2.templates();
+  // Duplicate ID must fail
+  assert.throws(() => DM.importPortableTemplate(pkg, existingList), /مكرر/);
+
+  // Duplicate (familyId, version) with different ID must fail
+  const dupVer = DM.exportPortableTemplate({ ...tpl, id: 'different-id-999', name: tpl.title });
+  assert.throws(() => DM.importPortableTemplate(dupVer, existingList), /نفس العائلة والإصدار/);
+});
+
+test('63 | docStyle inheritance: reference DOCX exports header & Amiri font and passes docStyle on import', async () => {
+  const d = C.cleanProject(T.sale());
+  const masterStyle = {
+    fontFamily: 'Amiri',
+    mar: { top: 1020, right: 1200, bottom: 1134, left: 1200 },
+    headerText: 'ترويسة مكتب التوثيق المرجعية',
+    footerText: 'تذييل مرجعي موحد',
+  };
+  const pin = C.snap(C.commit(null, d, 0), 1, D.layoutVersion, { masterStyle });
+  const bytes = D.make(pin, { masterStyle });
+  const files = await DI.readZip(bytes);
+  assert(files.has('word/header1.xml'), 'expected word/header1.xml when headerText is configured');
+  const hdrXml = new TextDecoder().decode(files.get('word/header1.xml'));
+  assert.match(hdrXml, /ترويسة مكتب التوثيق المرجعية/);
+  const stylesXml = new TextDecoder().decode(files.get('word/styles.xml'));
+  assert.match(stylesXml, /w:ascii="Amiri"/);
+
+  const parsed = await DI.parseDocx(bytes);
+  assert.equal(parsed.docStyle.fontFamily, 'Amiri');
+  assert.equal(parsed.docStyle.headerText, 'ترويسة مكتب التوثيق المرجعية');
+  assert.deepEqual(parsed.docStyle.mar, masterStyle.mar);
+
+  const diff = DI.diffAgainstDoc(d, parsed);
+  const applied = DI.applyImportDiff(d, diff, {
+    docStyle: parsed.docStyle,
+    applyDocStyle: true,
+  });
+  assert.equal(applied.docStyle.fontFamily, 'Amiri');
+  assert.equal(applied.docStyle.headerText, 'ترويسة مكتب التوثيق المرجعية');
+});
+
+test('64 | N7 BiDi isolation splits Latin codes out of RTL runs while preserving Arabic numbers in RTL', async () => {
+  const d = C.cleanProject(T.sale());
+  d.ref = 'MTN-2026-BIDI';
+  d.fields.find((f) => f.id === 'price').value = '1234567';
+  d.sections[0].text = 'حضر البائع {{seller}} بموجب عقد رقم WQ-1 والمبلغ {{price}} دج.';
+  const pin = C.snap(C.commit(null, d, 0), 1, D.layoutVersion);
+  const files = await DI.readZip(D.make(pin));
+  const docXml = new TextDecoder().decode(files.get('word/document.xml'));
+
+  // Extract all <w:r>...</w:r> elements
+  const runs = [...docXml.matchAll(/<w:r>([\s\S]*?)<\/w:r>/g)].map((m) => m[1]);
+  const wqRun = runs.find((r) => r.includes('WQ-1'));
+  const arRun = runs.find((r) => r.includes('بموجب عقد رقم'));
+  assert(wqRun, 'expected dedicated run containing WQ-1');
+  assert(!wqRun.includes('<w:rtl/>'), 'Latin run WQ-1 must NOT have <w:rtl/>');
+  assert(arRun && arRun.includes('<w:rtl/>'), 'Arabic run must retain <w:rtl/>');
+  assert(runs.some((r) => r.includes('1\u202f234\u202f567,00 دج') && r.includes('<w:rtl/>')));
+});
+
+test('65 | M26 StorageAdapter decouples session/export/meta logic across local and transport backends', async () => {
+  const rawStore = await globalThis.MatnStore.create();
+  const localAdapter = SA.createLocalAdapter(rawStore);
+  assert.equal(localAdapter.mode, 'standalone');
+  assert.equal(localAdapter.capabilities.offline, true);
+  assert.equal(localAdapter.capabilities.lanSync, false);
+  SA.assertAdapterContract(localAdapter);
+
+  // Full export lifecycle through localAdapter via MatnSession
+  const sessLocal = Session.create(localAdapter, { delay: 10 });
+  const rec0 = await sessLocal.start(T.sale(), 'إنشاء عبر المهايئ المحلي');
+  assert.equal(rec0.rev, 1);
+  const extPrep = DM.prepareRoleView(rec0.doc, 'EXTRACT', rec0.meta, { mode: 'draft' });
+  const pin = C.snap(
+    { ...rec0, doc: extPrep.doc },
+    rec0.rev,
+    D.layoutVersion,
+    { banner: extPrep.banner, documentRole: 'EXTRACT', masterStyle: extPrep.masterStyle },
+  );
+  const job = await sessLocal.beginExport(pin, 'docx', 'extract');
+  assert(job && job.id);
+  const bytes = D.make(pin, { copyRole: 'extract', masterStyle: extPrep.masterStyle });
+  const recSaved = await sessLocal.receipt(pin, 'docx', 'a'.repeat(64), 'extract', job.id);
+  assert.equal(recSaved.rev, 1);
+  assert.equal((await localAdapter.pendingExportJobs()).length, 0);
+  assert.equal((await localAdapter.artifacts()).length, 1);
+
+  // Transport-backed adapter simulating LAN/IPC bridge backed by separate store
+  const backing = await globalThis.MatnStore.create();
+  const ops = [];
+  const transport = SA.createTransportAdapter(async (op, params) => {
+    ops.push(op);
+    switch (op) {
+      case 'drafts.all':
+        return backing.all();
+      case 'drafts.load':
+        return backing.load(params.key);
+      case 'drafts.save':
+        return backing.save(params.key, params.doc, params.expected, params.note, params.extraMeta);
+      case 'drafts.saveMeta':
+        return backing.saveMeta(params.key, () => params.meta, params.note);
+      case 'drafts.transitionState':
+        return backing.transitionState(params.key, params.targetState, params.actor, params.note);
+      case 'drafts.approve':
+        return backing.approve(params.key, params.rev, params.reviewer, params.note);
+      case 'exports.record':
+        return backing.record(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole);
+      case 'exports.recordArtifact':
+        return backing.recordArtifact(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole);
+      case 'exports.enqueue':
+        return backing.enqueueExportJob(params.key, params.rev, params.type, params.layoutVersion, params.copyRole);
+      case 'exports.complete':
+        return backing.completeExportJob(params.jobId, params.sha256);
+      case 'exports.fail':
+        return backing.failExportJob(params.jobId, params.errMsg);
+      case 'exports.dismiss':
+        return backing.dismissExportJob(params.jobId);
+      case 'exports.pending':
+        return backing.pendingExportJobs();
+      case 'exports.allJobs':
+        return backing.allExportJobs();
+      case 'templates.all':
+        return backing.templates();
+      case 'templates.saveVersion':
+        return backing.saveTemplateVersion(params.title, params.doc, params.familyId, params.extra);
+      case 'templates.import':
+        return backing.importTemplate(params.tplObj);
+      case 'templates.delete':
+        return backing.deleteTemplate(params.id);
+      case 'parties.all':
+        return backing.parties();
+      case 'parties.save':
+        return backing.saveParty(params.party);
+      case 'parties.delete':
+        return backing.deleteParty(params.id);
+      case 'artifacts.all':
+        return backing.artifacts();
+      case 'backup.restore':
+        return backing.restoreBackup(params.payload, params.mode);
+      default:
+        throw new Error(`Unknown transport op: ${op}`);
+    }
+  }, { kind: 'lan-ipc-test', mode: 'lan-optional' });
+
+  assert.equal(transport.capabilities.lanSync, true);
+  const sessRemote = Session.create(transport, { delay: 10 });
+  const r1 = await sessRemote.start(T.sale(), 'إنشاء عبر النقل');
+  assert.equal(r1.rev, 1);
+  const r2 = await sessRemote.updateMeta((m) => ({ ...m, tags: ['اختبار-نقل'] }), 'تحديث وصفي');
+  assert.deepEqual(r2.meta.tags, ['اختبار-نقل']);
+  const r3 = await sessRemote.transitionState('VALIDATED', 'writer-1', 'اعتماد مرحلة');
+  assert.equal(r3.meta.status, 'VALIDATED');
+  assert(ops.includes('drafts.save'));
+  assert(ops.includes('drafts.saveMeta'));
+  assert(ops.includes('drafts.transitionState'));
+  assert(bytes.length > 500);
 });
 
 

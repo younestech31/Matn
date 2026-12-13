@@ -1,0 +1,353 @@
+[
+  {
+    "roleId": "ORIGINAL",
+    "title": "أصل العقد (نسخة أصلية)",
+    "legacyCopyRole": "original",
+    "banner": "نسخة أصلية للمراجعة",
+    "headerTemplate": "أصل المحرّر التوثيقي · {{ref}}",
+    "footerTemplate": "نسخة أصلية كاملة العناصر والأطراف",
+    "requiresNonDraft": false,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«محجوب»",
+    "signatures": [
+      { "label": "توقيع الطرف الأول" },
+      { "label": "توقيع الطرف الثاني" },
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "تشمل النسخة الأصلية كافة البنود والبيانات المالية والتوقيعات.",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1134, "right": 1304, "bottom": 1247, "left": 1304 }
+    }
+  },
+  {
+    "roleId": "REFERENCE_COPY",
+    "title": "ملف عقد مرجعي",
+    "legacyCopyRole": "standard",
+    "banner": "ملف مرجعي للتنسيق والوراثة",
+    "headerTemplate": "الملف المرجعي للعقد · {{ref}}",
+    "footerTemplate": "نموذج مرجعي تُورّث منه الترويسة والتذييل والأنماط",
+    "requiresNonDraft": false,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«محجوب»",
+    "signatures": [
+      { "label": "اعتماد الصياغة المرجعية — الموثّق" }
+    ],
+    "attestation": "ملف مرجعي لإعداد العقد والأنماط الموروثة.",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1134, "right": 1191, "bottom": 1247, "left": 1191 }
+    }
+  },
+  {
+    "roleId": "SIMPLE_COPY",
+    "title": "نسخة عادية (بسيطة)",
+    "legacyCopyRole": "standard",
+    "banner": "",
+    "headerTemplate": "نسخة مراجعة · {{ref}}",
+    "footerTemplate": "نسخة مطابقة للمراجعة الداخلية",
+    "requiresNonDraft": false,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«محجوب»",
+    "signatures": [
+      { "label": "توقيع الطرف الأول" },
+      { "label": "توقيع الطرف الثاني" }
+    ],
+    "attestation": "",
+    "masterStyle": {
+      "fontFamily": "Arial",
+      "mar": { "top": 1134, "right": 1191, "bottom": 1247, "left": 1191 }
+    }
+  },
+  {
+    "roleId": "EXTRACT",
+    "title": "مستخرج مطابق",
+    "legacyCopyRole": "extract",
+    "banner": "مستخرج مطابق للمراجعة",
+    "headerTemplate": "مستخرج مطابق من أصل العقد · {{ref}}",
+    "footerTemplate": "مستخرج رسمي مختصر دون كشف الثمن أو البيانات المالية المحجوبة",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment", "amount"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT", "DEBT_ACK.AMOUNT", "COMMERCIAL_LEASE.RENT", "RENT_RESIDENTIAL.RENT"],
+    "redactFields": ["price", "total", "rent", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة في المستخرج»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "مستخرج مطابق يُبرز الأطراف والمحل مع حجب الحقول المالية وبنود الثمن (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "SALE_CERT",
+    "title": "شهادة بيع",
+    "legacyCopyRole": "extract",
+    "banner": "شهادة بيع — دون كشف الثمن",
+    "headerTemplate": "شهادة بيع عقارية · {{ref}}",
+    "footerTemplate": "شهادة تثبت انتقال الحق دون بيان الثمن المالي",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT"],
+    "redactFields": ["price", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "شهادة بيع صادرة عن المكتب دون ذكر الثمن (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "PURCHASE_CERT",
+    "title": "شهادة شراء",
+    "legacyCopyRole": "extract",
+    "banner": "شهادة شراء — دون كشف الثمن",
+    "headerTemplate": "شهادة شراء · {{ref}}",
+    "footerTemplate": "شهادة تفيد صفة المشتري وتعيين المبيع دون تفصيل الثمن",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT"],
+    "redactFields": ["price", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "شهادة شراء موجّهة للإدارة أو البنك دون إفشاء الثمن (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "LAND_REG_EXTRACT",
+    "title": "إجراء الشهر العقاري",
+    "legacyCopyRole": "extract",
+    "banner": "مستخرج موجه لمصلحة الشهر العقاري",
+    "headerTemplate": "إيداع لإجراء الشهر العقاري · {{ref}}",
+    "footerTemplate": "يُقدّم ضمن مهلة الإيداع والشهر العقاري القانونية",
+    "requiresNonDraft": true,
+    "clausesMode": "filter",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "وثيقة إجراء إشهار عقاري متضمنة تعيين العقار والأطراف ومراجع الملكية.",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "TAX_SITUATION",
+    "title": "الوضعية الجبائية",
+    "legacyCopyRole": "standard",
+    "banner": "بيان الوضعية الجبائية للتسجيل",
+    "headerTemplate": "ملحق التصريح الجبائي والتسجيل · {{ref}}",
+    "footerTemplate": "معدّ للتصريح لدى مصالح التسجيل والطابع",
+    "requiresNonDraft": false,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "بيان مخصص لتقدير الوعاء وحقوق التسجيل.",
+    "masterStyle": {
+      "fontFamily": "IBM Plex Sans Arabic",
+      "mar": { "top": 1134, "right": 1191, "bottom": 1247, "left": 1191 }
+    }
+  },
+  {
+    "roleId": "MORTGAGE_INSCRIPTION",
+    "title": "قيد رهن عقاري",
+    "legacyCopyRole": "extract",
+    "banner": "جدول قيد رهن عقاري",
+    "headerTemplate": "قيد رهن عقاري · {{ref}}",
+    "footerTemplate": "يتضمن الدائن المرتهن والمدين الراهن ومبلغ الضمان والعقار المرهون",
+    "requiresNonDraft": true,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" },
+      { "label": "مصلحة المحافظة العقارية" }
+    ],
+    "attestation": "مستند قيد ضمان عيني عقاري.",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "BOAL",
+    "title": "نشر إعلان BOAL",
+    "legacyCopyRole": "extract",
+    "banner": "ملخص للنشر في النشرة الرسمية للإعلانات القانونية",
+    "headerTemplate": "إعلان للنشر الرسمي BOAL · {{ref}}",
+    "footerTemplate": "خلاصة موجزة مخصّصة للنشر الرسمي دون التفاصيل المالية الخاصة",
+    "requiresNonDraft": true,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment", "handover"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT", "SALE_REAL_ESTATE.HANDOVER"],
+    "redactFields": ["price", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "مستخرج إشهار قانوني مهيّأ للنشر في النشرة الرسمية (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "IBM Plex Sans Arabic",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "MEETING_MINUTES",
+    "title": "محضر اجتماع / جمعية",
+    "legacyCopyRole": "standard",
+    "banner": "محضر مداولة أو اجتماع رسمي",
+    "headerTemplate": "محضر اجتماع · {{ref}}",
+    "footerTemplate": "يُوقّع من رئيس الجلسة وأمين السر والموثّق عند الاقتضاء",
+    "requiresNonDraft": false,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "رئيس الجلسة" },
+      { "label": "أمين السر" },
+      { "label": "الموثّق" }
+    ],
+    "attestation": "محضر يثبت جدول الأعمال والقرارات المتخذة.",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1134, "right": 1191, "bottom": 1247, "left": 1191 }
+    }
+  },
+  {
+    "roleId": "MARRIAGE_NOTICE",
+    "title": "إخطار بالزواج / الحالة المدنية",
+    "legacyCopyRole": "extract",
+    "banner": "إخطار إداري للحالة المدنية",
+    "headerTemplate": "إخطار للحالة المدنية · {{ref}}",
+    "footerTemplate": "يقتصر على بيان الهوية والواقعة دون شروط مالية",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment", "amount", "rent"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT", "DEBT_ACK.AMOUNT", "RENT_RESIDENTIAL.RENT", "COMMERCIAL_LEASE.RENT"],
+    "redactFields": ["price", "total", "rent", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "إخطار مقتضب بالحالة المدنية والأهلية دون تفاصيل مالية (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "ENFORCEABLE_COPY",
+    "title": "نسخة تنفيذية (الصيغة التنفيذية)",
+    "legacyCopyRole": "original",
+    "banner": "نسخة ممهورة بالصيغة التنفيذية — تتطلّب مصادقة/توقيعًا",
+    "headerTemplate": "النسخة التنفيذية الأولى · {{ref}}",
+    "footerTemplate": "تُسلّم النسخة التنفيذية لمرة واحدة بعد التوقيع والمصادقة",
+    "requiresNonDraft": true,
+    "clausesMode": "all",
+    "omitClauseIds": [],
+    "omitClauseCodes": [],
+    "redactFields": [],
+    "redactKinds": [],
+    "redactedPlaceholder": "«حقول محجوبة»",
+    "signatures": [
+      { "label": "توقيع وختم الموثّق — النسخة التنفيذية" }
+    ],
+    "attestation": "النسخة التنفيذية: محظور إصدارها في مرحلة المسودة (DRAFT).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1134, "right": 1304, "bottom": 1247, "left": 1304 }
+    }
+  },
+  {
+    "roleId": "GIFT_EXTRACT",
+    "title": "مستخرج هبة",
+    "legacyCopyRole": "extract",
+    "banner": "مستخرج عقد هبة — حقول محجوبة",
+    "headerTemplate": "مستخرج هبة · {{ref}}",
+    "footerTemplate": "مستخرج مقتصر على الواهب والموهوب له وتعيين الموهوب",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["payment", "amount"],
+    "omitClauseCodes": ["SALE_REAL_ESTATE.PAYMENT"],
+    "redactFields": ["price", "total", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة في المستخرج»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "مستخرج هبة دون بيان القيم المالية المحجوبة (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  },
+  {
+    "roleId": "RENT_EXTRACT",
+    "title": "مستخرج إيجار",
+    "legacyCopyRole": "extract",
+    "banner": "مستخرج عقد إيجار — حقول محجوبة",
+    "headerTemplate": "مستخرج إيجار · {{ref}}",
+    "footerTemplate": "يثبت أطراف الإيجار والعين والمدة مع حجب تفاصيل الأجرة عند الاقتضاء",
+    "requiresNonDraft": false,
+    "clausesMode": "filter",
+    "omitClauseIds": ["rent", "payment"],
+    "omitClauseCodes": ["RENT_RESIDENTIAL.RENT", "COMMERCIAL_LEASE.RENT"],
+    "redactFields": ["rent", "price", "fees.total"],
+    "redactKinds": ["money"],
+    "redactedPlaceholder": "«حقول محجوبة في المستخرج»",
+    "signatures": [
+      { "label": "توقيع الموثّق" }
+    ],
+    "attestation": "مستخرج إيجار دون إفشاء البنود المالية المحجوبة (حقول محجوبة).",
+    "masterStyle": {
+      "fontFamily": "Amiri",
+      "mar": { "top": 1020, "right": 1020, "bottom": 1134, "left": 1020 }
+    }
+  }
+]

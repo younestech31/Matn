@@ -98,11 +98,16 @@
         q.onerror = () => reject(q.error);
       });
     }
-    async function saveTemplateVersion(title, d, familyId = '') {
+    async function saveTemplateVersion(title, d, familyId = '', extra = {}) {
       const existing = await getAll('templates');
-      const fid = familyId || C.id();
+      const fid = familyId || d?.contractTypeId || C.id();
       const familyVersions = existing.filter((x) => (x.familyId || x.id) === fid);
       const nextVersion = familyVersions.reduce((m, x) => Math.max(m, Number(x.version) || 1), 0) + 1;
+      const cleanTplDoc = C.freshTemplate(d);
+      const frozenSha256 =
+        typeof C.sha256 === 'function'
+          ? C.sha256(C.canonical({ familyId: fid, version: nextVersion, title, doc: cleanTplDoc }))
+          : '';
       const t = {
         id: C.id(),
         familyId: fid,
@@ -110,7 +115,27 @@
         time: Date.now(),
         title,
         schemaVersion: 1,
-        doc: C.freshTemplate(d),
+        contractTypeId: extra.contractTypeId || cleanTplDoc.contractTypeId || null,
+        role: extra.role || 'REFERENCE_COPY',
+        masterStyle: extra.masterStyle || cleanTplDoc.docStyle || null,
+        frozenSha256,
+        doc: cleanTplDoc,
+      };
+      return update('templates', t.id, () => t);
+    }
+    async function importTemplate(tplObj) {
+      const t = {
+        id: tplObj.id || C.id(),
+        familyId: tplObj.familyId || tplObj.id || C.id(),
+        version: Math.max(1, Number(tplObj.version) || 1),
+        time: Number(tplObj.time) || Date.now(),
+        title: C.label(tplObj.name || tplObj.title || tplObj.doc?.title || 'قالب مستورد'),
+        schemaVersion: 1,
+        contractTypeId: tplObj.contractTypeId || tplObj.doc?.contractTypeId || null,
+        role: tplObj.role || 'REFERENCE_COPY',
+        masterStyle: tplObj.masterStyle || tplObj.doc?.docStyle || null,
+        frozenSha256: tplObj.frozenSha256 || '',
+        doc: C.freshTemplate(tplObj.doc),
       };
       return update('templates', t.id, () => t);
     }
@@ -198,8 +223,9 @@
       persistent: !!db,
       all: async () => (await getAll('drafts')).sort((a, b) => b.time - a.time),
       templates: async () => (await getAll('templates')).sort((a, b) => b.time - a.time),
-      addTemplate: (title, d, familyId = '') => saveTemplateVersion(title, d, familyId),
+      addTemplate: (title, d, familyId = '', extra = {}) => saveTemplateVersion(title, d, familyId, extra),
       saveTemplateVersion,
+      importTemplate,
       deleteTemplate: (id) => remove('templates', id),
       parties: async () => (await getAll('parties')).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
       saveParty: (party) => update('parties', party.id, () => C.clone(party)),
@@ -207,16 +233,33 @@
       load,
       save: (key, d, expected, note, extraMeta = null) =>
         update('drafts', key, (old) => {
-          const committed = C.commit(old, d, expected, note);
-          const meta = extraMeta ? C.clone(extraMeta) : old?.meta || {};
+          const baseMeta = extraMeta ? C.clone(extraMeta) : C.clone(old?.meta || {});
+          const nextDoc = C.clone(d);
+          if (baseMeta.partyRoles && Object.keys(baseMeta.partyRoles).length) {
+            nextDoc.partyRoles = C.clone(baseMeta.partyRoles);
+          }
+          const committed = C.commit(old, nextDoc, expected, note, Date.now(), baseMeta);
           const approvals = old?.approvals || [];
-          return { ...committed, id: key, meta, approvals };
+          return { ...committed, id: key, meta: committed.meta || baseMeta, approvals };
         }),
-      saveMeta: (key, updater) =>
+      saveMeta: (key, updater, note = 'تحديث بيانات الوثيقة') =>
         update('drafts', key, (old) => {
           if (!old) throw new Error('المستند غير موجود');
           const nextMeta = updater(C.clone(old.meta || {}), old);
-          return { ...old, meta: nextMeta };
+          const nextDoc = C.clone(old.doc);
+          if (nextMeta?.partyRoles && Object.keys(nextMeta.partyRoles).length) {
+            nextDoc.partyRoles = C.clone(nextMeta.partyRoles);
+          } else {
+            delete nextDoc.partyRoles;
+          }
+          const committed = C.commit(old, nextDoc, old.rev, note, Date.now(), nextMeta);
+          return { ...committed, id: key, meta: committed.meta || nextMeta, approvals: old.approvals || [] };
+        }),
+      transitionState: (key, targetState, actor = '', note = '') =>
+        update('drafts', key, (old) => {
+          if (!old) throw new Error('المستند غير موجود');
+          const next = C.transitionState(old, targetState, actor, note);
+          return { ...next, id: key, approvals: old.approvals || [] };
         }),
       approve: (key, rev, reviewer, note = '') =>
         update('drafts', key, (old) => {

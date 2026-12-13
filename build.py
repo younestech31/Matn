@@ -33,17 +33,35 @@ def fonts():
     return "\n".join(chunks)
 
 
+def domain_bundle():
+    import json
+
+    files = {
+        "contractTypes": "contract-types.json",
+        "clauses": "clauses.json",
+        "variables": "variables.json",
+        "docRoles": "doc-roles.json",
+    }
+    payload = {}
+    for key, fname in files.items():
+        payload[key] = json.loads((SRC / "domain" / fname).read_text("utf-8"))
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"globalThis.__MATN_DOMAIN__ = {raw};"
+
+
 def build(path):
     html = (SRC / "shell.html").read_text("utf-8")
     scripts = [
         "core",
+        "grammar",
+        "domain",
         "templates",
         "docx",
         "store",
+        "storage_adapter",
         "session",
         "icons",
         "tree",
-        "grammar",
         "parties",
         "reviewer",
         "backup",
@@ -52,7 +70,11 @@ def build(path):
         "components",
         "app",
     ]
-    joined = "\n;\n".join((SRC / (s + ".js")).read_text("utf-8") for s in scripts)
+    parts = [(SRC / (s + ".js")).read_text("utf-8") for s in scripts]
+    # Inject declarative domain catalog directly before domain.js
+    idx = scripts.index("domain")
+    parts.insert(idx, domain_bundle())
+    joined = "\n;\n".join(parts)
     assert "</script" not in joined.lower()
     for marker, payload in [
         ("FONTS", fonts()),

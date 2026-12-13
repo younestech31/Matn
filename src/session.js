@@ -153,10 +153,20 @@
       if (record.id === next.id && record.rev === next.rev) record = next;
       return next;
     }
-    async function updateMeta(updater) {
+    async function updateMeta(updater, note = 'تحديث بيانات الوثيقة') {
       const r = await verified();
-      const next = await store.saveMeta(r.id, updater);
+      const next = await store.saveMeta(r.id, updater, note);
       record = next;
+      doc = C.clone(next.doc);
+      notify();
+      return next;
+    }
+    async function transitionState(targetState, actor = '', note = '') {
+      const r = await verified();
+      const next = await store.transitionState(r.id, targetState, actor, note);
+      record = next;
+      doc = C.clone(next.doc);
+      notify();
       return next;
     }
     async function approve(rev, reviewer, note = '') {
@@ -176,6 +186,7 @@
       beginExport,
       receipt,
       updateMeta,
+      transitionState,
       approve,
       get doc() {
         return doc;

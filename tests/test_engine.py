@@ -3,7 +3,7 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
-import sys, sqlite3, json, io, zipfile, threading, unittest, tempfile
+import sys, sqlite3, json, io, zipfile, threading, unittest, tempfile, copy, hashlib
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -247,6 +247,273 @@ class TestEngine(unittest.TestCase):
         finally:
             other.close()
         self.assertEqual(digest(self.store.artifact(self.a, job)), sha)
+
+    def test_17_revision_chain_hashes_and_verify_chain(self):
+        self.bind("u1", "بائع أول", expected=1)
+        self.bind("u2", "بائع ثان", expected=2)
+        res = self.store.verify_chain(self.a, "D")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["checked"], 3)
+        self.assertEqual(res["state"], "DRAFT")
+        rows = self.store.db.execute(
+            "SELECT rev, prev_hash, chain_hash FROM revision WHERE office='A' AND draft='D' ORDER BY rev"
+        ).fetchall()
+        self.assertEqual(rows[0]["prev_hash"], "0" * 64)
+        self.assertEqual(rows[1]["prev_hash"], rows[0]["chain_hash"])
+        self.assertEqual(rows[2]["prev_hash"], rows[1]["chain_hash"])
+
+    def test_18_lifecycle_transition_and_draft_export_guard(self):
+        with self.assertRaisesRegex(Refused, "DRAFT_EXPORT_FORBIDDEN"):
+            self.store.export_check(self.a, "D", "ENFORCEABLE_COPY", "final")
+        with self.assertRaisesRegex(Refused, "DRAFT_EXPORT_FORBIDDEN"):
+            self.store.export_check(self.a, "D", "ORIGINAL", "final")
+        ok_extract = self.store.export_check(self.a, "D", "EXTRACT", "draft")
+        self.assertTrue(ok_extract["ok"])
+
+        # Illegal skip DRAFT -> SIGNED must fail
+        with self.assertRaisesRegex(Refused, "INVALID_TRANSITION"):
+            self.store.transition(self.a, "D", "SIGNED", expected=1)
+
+        t1 = self.store.transition(self.a, "D", "VALIDATED", expected=1, note="مصادقة")
+        self.assertEqual(t1["rev"], 2)
+        self.assertEqual(t1["state"], "VALIDATED")
+        self.assertTrue(self.store.export_check(self.a, "D", "ENFORCEABLE_COPY", "final")["ok"])
+        t2 = self.store.transition(self.a, "D", "SIGNED", expected=2, note="توقيع")
+        self.assertEqual(t2["rev"], 3)
+        self.assertTrue(self.store.verify_chain(self.a, "D")["ok"])
+
+    def test_19_reader_refused_all_writes_transitions_and_party_binding(self):
+        with self.assertRaisesRegex(Refused, "FORBIDDEN"):
+            self.cmd("r-bind", self.readonly, op="bind", expected=1, entries=[{"key": "seller", "value": "x"}])
+        with self.assertRaisesRegex(Refused, "FORBIDDEN"):
+            self.store.transition(self.readonly, "D", "VALIDATED", expected=1)
+        with self.assertRaisesRegex(Refused, "FORBIDDEN"):
+            self.store.register_person(self.readonly, "p-ro", "individual", "قارئ")
+        with self.assertRaisesRegex(Refused, "FORBIDDEN"):
+            self.store.bind_party(self.readonly, "D", "seller", "p-ro", expected=1)
+
+    def test_20_person_and_party_role_snapshots_stay_isolated_across_versions(self):
+        p1 = self.store.register_person(
+            self.a, "person-1", "individual", "كريم بن علي", {"nationalId": "1001"}
+        )
+        self.assertEqual(p1["version"], 1)
+        bound = self.store.bind_party(self.a, "D", "seller", "person-1", expected=1)
+        self.assertEqual(bound["rev"], 2)
+        self.assertEqual(bound["snapshot"]["name"], "كريم بن علي")
+
+        p2 = self.store.register_person(
+            self.a, "person-1", "individual", "كريم بن علي المحدّث", {"nationalId": "2002"}
+        )
+        self.assertEqual(p2["version"], 2)
+        snap = self.store.read(self.a, "D", rev=2)["project"]["document"]["partyRoles"]["seller"]
+        self.assertEqual(snap["version"], 1)
+        self.assertEqual(snap["name"], "كريم بن علي")
+        self.assertTrue(self.store.verify_chain(self.a, "D")["ok"])
+
+    def test_21_verify_chain_detects_tampered_revision_table(self):
+        self.bind("c1", "اسم معدل", expected=1)
+        self.store.db.execute("DROP TRIGGER revision_no_update")
+        self.store.db.execute(
+            "UPDATE revision SET chain_hash=? WHERE office='A' AND draft='D' AND rev=1",
+            ("f" * 64,),
+        )
+        check = self.store.verify_chain(self.a, "D")
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["brokenAtRev"], 1)
+
+    def test_22_migrates_legacy_v1_database_with_backup_and_chain_backfill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy-v1.sqlite3"
+            conn = sqlite3.connect(db_path, isolation_level=None)
+            conn.executescript(
+                """
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE member (
+                  office TEXT NOT NULL,
+                  actor TEXT NOT NULL,
+                  permission TEXT NOT NULL CHECK (permission IN ('writer', 'reader')),
+                  PRIMARY KEY (office, actor)
+                );
+                CREATE TABLE draft (
+                  office TEXT NOT NULL,
+                  draft TEXT NOT NULL,
+                  head INTEGER NOT NULL CHECK (head > 0),
+                  PRIMARY KEY (office, draft),
+                  FOREIGN KEY (office, draft, head) REFERENCES revision (office, draft, rev)
+                    DEFERRABLE INITIALLY DEFERRED
+                );
+                CREATE TABLE revision (
+                  office TEXT NOT NULL,
+                  draft TEXT NOT NULL,
+                  rev INTEGER NOT NULL CHECK (rev > 0),
+                  actor TEXT NOT NULL,
+                  operation TEXT NOT NULL CHECK (operation IN ('create', 'replace', 'bind', 'restore')),
+                  project_json TEXT NOT NULL CHECK (json_valid(project_json)),
+                  sha256 TEXT NOT NULL CHECK (length(sha256)=64),
+                  ready INTEGER NOT NULL CHECK (ready IN (0, 1)),
+                  saved_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  PRIMARY KEY (office, draft, rev),
+                  FOREIGN KEY (office, draft) REFERENCES draft (office, draft)
+                );
+                CREATE TABLE command_receipt (
+                  office TEXT NOT NULL,
+                  actor TEXT NOT NULL,
+                  request_id TEXT NOT NULL,
+                  command_sha256 TEXT NOT NULL CHECK (length(command_sha256)=64),
+                  draft TEXT NOT NULL,
+                  rev INTEGER NOT NULL,
+                  response_json TEXT NOT NULL CHECK (json_valid(response_json)),
+                  accepted_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  PRIMARY KEY (office, actor, request_id),
+                  FOREIGN KEY (office, draft, rev) REFERENCES revision (office, draft, rev)
+                );
+                CREATE TABLE export_job (
+                  office TEXT NOT NULL,
+                  job TEXT NOT NULL,
+                  draft TEXT NOT NULL,
+                  rev INTEGER NOT NULL,
+                  actor TEXT NOT NULL,
+                  layout TEXT NOT NULL,
+                  renderer_sha TEXT NOT NULL,
+                  source_sha TEXT NOT NULL,
+                  format TEXT NOT NULL CHECK (format='docx'),
+                  created_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  PRIMARY KEY (office, job),
+                  FOREIGN KEY (office, draft, rev) REFERENCES revision (office, draft, rev)
+                );
+                CREATE TABLE artifact (
+                  office TEXT NOT NULL,
+                  job TEXT NOT NULL,
+                  sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+                  docx BLOB NOT NULL CHECK(length(docx)>0),
+                  rendered_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  PRIMARY KEY (office, job),
+                  FOREIGN KEY (office, job) REFERENCES export_job (office, job)
+                );
+                CREATE TRIGGER revision_no_update BEFORE UPDATE ON revision
+                BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_REVISION'); END;
+                CREATE TRIGGER revision_no_delete BEFORE DELETE ON revision
+                BEGIN SELECT RAISE(ABORT, 'IMMUTABLE_REVISION'); END;
+                PRAGMA user_version = 1;
+                """
+            )
+            proj1 = self.store.read(self.a, "D")["project"]
+            p1_json = json.dumps(proj1, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            p1_sha = hashlib.sha256(p1_json.encode("utf-8")).hexdigest()
+            proj2 = copy.deepcopy(proj1)
+            proj2["document"]["title"] = "عقد محدث في الإصدار الأول"
+            p2_json = json.dumps(proj2, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            p2_sha = hashlib.sha256(p2_json.encode("utf-8")).hexdigest()
+
+            conn.execute("INSERT INTO member VALUES ('A', 'author', 'writer')")
+            conn.execute("BEGIN")
+            conn.execute("INSERT INTO draft (office, draft, head) VALUES ('A', 'D', 2)")
+            conn.execute(
+                "INSERT INTO revision (office, draft, rev, actor, operation, project_json, sha256, ready) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("A", "D", 1, "author", "create", p1_json, p1_sha, 1),
+            )
+            conn.execute(
+                "INSERT INTO revision (office, draft, rev, actor, operation, project_json, sha256, ready) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("A", "D", 2, "author", "replace", p2_json, p2_sha, 1),
+            )
+            conn.execute("COMMIT")
+            conn.close()
+
+            migrated = Engine(db_path)
+            try:
+                bak_path = Path(str(db_path) + ".pre-v2.bak")
+                self.assertTrue(bak_path.exists(), "expected automatic .pre-v2.bak before migration")
+                bak_conn = sqlite3.connect(bak_path)
+                bak_ver = bak_conn.execute("PRAGMA user_version").fetchone()[0]
+                bak_conn.close()
+                self.assertEqual(bak_ver, 1)
+
+                user_ver = migrated.db.execute("PRAGMA user_version").fetchone()[0]
+                self.assertEqual(user_ver, 2)
+                chain = migrated.verify_chain(self.a, "D")
+                self.assertTrue(chain["ok"])
+                self.assertEqual(chain["checked"], 2)
+                self.assertEqual(migrated.read(self.a, "D")["project"]["document"]["title"], "عقد محدث في الإصدار الأول")
+
+                # Must accept new v2 'transition' operation & immutable trigger must remain active
+                tr = migrated.transition(self.a, "D", "VALIDATED", expected=2, note="بعد الترحيل")
+                self.assertEqual(tr["rev"], 3)
+                self.assertEqual(tr["state"], "VALIDATED")
+                self.assertTrue(migrated.verify_chain(self.a, "D")["ok"])
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "IMMUTABLE_REVISION"):
+                    migrated.db.execute("UPDATE revision SET sha256='0' WHERE office='A' AND draft='D' AND rev=1")
+            finally:
+                migrated.close()
+
+    def test_23_migration_failure_rolls_back_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "rollback-v1.sqlite3"
+            conn = sqlite3.connect(db_path, isolation_level=None)
+            conn.executescript(
+                """
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE member (
+                  office TEXT NOT NULL,
+                  actor TEXT NOT NULL,
+                  permission TEXT NOT NULL CHECK (permission IN ('writer', 'reader')),
+                  PRIMARY KEY (office, actor)
+                );
+                CREATE TABLE draft (
+                  office TEXT NOT NULL,
+                  draft TEXT NOT NULL,
+                  head INTEGER NOT NULL CHECK (head > 0),
+                  PRIMARY KEY (office, draft),
+                  FOREIGN KEY (office, draft, head) REFERENCES revision (office, draft, rev)
+                    DEFERRABLE INITIALLY DEFERRED
+                );
+                CREATE TABLE revision (
+                  office TEXT NOT NULL,
+                  draft TEXT NOT NULL,
+                  rev INTEGER NOT NULL CHECK (rev > 0),
+                  actor TEXT NOT NULL,
+                  operation TEXT NOT NULL CHECK (operation IN ('create', 'replace', 'bind', 'restore')),
+                  project_json TEXT NOT NULL CHECK (json_valid(project_json)),
+                  sha256 TEXT NOT NULL CHECK (length(sha256)=64),
+                  ready INTEGER NOT NULL CHECK (ready IN (0, 1)),
+                  saved_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                  PRIMARY KEY (office, draft, rev),
+                  FOREIGN KEY (office, draft) REFERENCES draft (office, draft)
+                );
+                CREATE TABLE schema_migrations (
+                  version INTEGER PRIMARY KEY CHECK (version > 0),
+                  description TEXT NOT NULL,
+                  applied_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE TRIGGER abort_migration_test BEFORE INSERT ON schema_migrations
+                BEGIN SELECT RAISE(ABORT, 'SIMULATED_MIGRATION_FAILURE'); END;
+                PRAGMA user_version = 1;
+                """
+            )
+            proj1 = self.store.read(self.a, "D")["project"]
+            p1_json = json.dumps(proj1, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            p1_sha = hashlib.sha256(p1_json.encode("utf-8")).hexdigest()
+            conn.execute("INSERT INTO member VALUES ('A', 'author', 'writer')")
+            conn.execute("BEGIN")
+            conn.execute("INSERT INTO draft (office, draft, head) VALUES ('A', 'D', 1)")
+            conn.execute(
+                "INSERT INTO revision (office, draft, rev, actor, operation, project_json, sha256, ready) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("A", "D", 1, "author", "create", p1_json, p1_sha, 1),
+            )
+            conn.execute("COMMIT")
+            conn.close()
+
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "SIMULATED_MIGRATION_FAILURE"):
+                Engine(db_path)
+
+            verify_conn = sqlite3.connect(db_path)
+            try:
+                self.assertEqual(verify_conn.execute("PRAGMA user_version").fetchone()[0], 1)
+                draft_cols = {r[1] for r in verify_conn.execute("PRAGMA table_info(draft)").fetchall()}
+                self.assertNotIn("state", draft_cols)
+                rev_count = verify_conn.execute("SELECT COUNT(*) FROM revision").fetchone()[0]
+                self.assertEqual(rev_count, 1)
+            finally:
+                verify_conn.close()
 
 
 if __name__ == "__main__":

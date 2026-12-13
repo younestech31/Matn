@@ -43,12 +43,18 @@
     }
     const cleanDoc = C.cleanProject(rawDraft.doc);
     const history = Array.isArray(rawDraft.history)
-      ? rawDraft.history.map((h) => ({
-          rev: Number(h.rev),
-          why: C.label(h.why || 'تعديل'),
-          time: Number(h.time) || 0,
-          doc: C.cleanProject(h.doc),
-        }))
+      ? rawDraft.history.map((h) => {
+          const item = {
+            rev: Number(h.rev),
+            why: C.label(h.why || 'تعديل'),
+            time: Number(h.time) || 0,
+            doc: C.cleanProject(h.doc),
+          };
+          if (h.meta && typeof h.meta === 'object') item.meta = C.clone(h.meta);
+          if (typeof h.prevHash === 'string' && h.prevHash) item.prevHash = h.prevHash;
+          if (typeof h.sha256 === 'string' && h.sha256) item.sha256 = h.sha256;
+          return item;
+        })
       : [];
     const events = Array.isArray(rawDraft.events)
       ? rawDraft.events.map((e) => {
@@ -72,7 +78,7 @@
           notice: C.label(a.notice || 'اعتماد مراجعة داخلي محلي — لا يمثل توقيعًا رسميًا'),
         }))
       : [];
-    return {
+    const draftOut = {
       id: rawDraft.id,
       rev: Number(rawDraft.rev) || 1,
       why: C.label(rawDraft.why || ''),
@@ -83,13 +89,16 @@
       approvals,
       meta: rawDraft.meta && typeof rawDraft.meta === 'object' ? C.clone(rawDraft.meta) : {},
     };
+    if (typeof rawDraft.prevHash === 'string' && rawDraft.prevHash) draftOut.prevHash = rawDraft.prevHash;
+    if (typeof rawDraft.sha256 === 'string' && rawDraft.sha256) draftOut.sha256 = rawDraft.sha256;
+    return draftOut;
   }
 
   function sanitizeTemplate(rawTpl) {
     if (!rawTpl || typeof rawTpl !== 'object' || typeof rawTpl.id !== 'string' || !rawTpl.id) {
       throw new Error('قالب غير صالح داخل النسخة الاحتياطية.');
     }
-    return {
+    const tplOut = {
       id: rawTpl.id,
       familyId: String(rawTpl.familyId || rawTpl.id),
       version: Math.max(1, Number(rawTpl.version) || 1),
@@ -98,6 +107,11 @@
       schemaVersion: 1,
       doc: C.cleanProject(rawTpl.doc),
     };
+    if (rawTpl.contractTypeId) tplOut.contractTypeId = String(rawTpl.contractTypeId);
+    if (rawTpl.role) tplOut.role = String(rawTpl.role);
+    if (rawTpl.masterStyle && typeof rawTpl.masterStyle === 'object') tplOut.masterStyle = C.clone(rawTpl.masterStyle);
+    if (rawTpl.frozenSha256) tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    return tplOut;
   }
 
   function sanitizeParty(rawParty) {

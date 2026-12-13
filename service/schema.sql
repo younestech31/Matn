@@ -9,10 +9,18 @@ CREATE TABLE IF NOT EXISTS member (
   PRIMARY KEY (office, actor)
 );
 
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version     INTEGER PRIMARY KEY CHECK (version > 0),
+  description TEXT NOT NULL,
+  applied_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 CREATE TABLE IF NOT EXISTS draft (
   office        TEXT NOT NULL,
   draft         TEXT NOT NULL,
   head          INTEGER NOT NULL CHECK (head > 0),
+  state         TEXT NOT NULL DEFAULT 'DRAFT'
+                CHECK (state IN ('DRAFT', 'VALIDATED', 'SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED')),
   PRIMARY KEY (office, draft),
   FOREIGN KEY (office, draft, head) REFERENCES revision (office, draft, rev)
     DEFERRABLE INITIALLY DEFERRED
@@ -23,13 +31,43 @@ CREATE TABLE IF NOT EXISTS revision (
   draft         TEXT NOT NULL,
   rev           INTEGER NOT NULL CHECK (rev > 0),
   actor         TEXT NOT NULL,
-  operation     TEXT NOT NULL CHECK (operation IN ('create', 'replace', 'bind', 'restore')),
+  actor_id      TEXT NOT NULL DEFAULT '',
+  operation     TEXT NOT NULL CHECK (operation IN ('create', 'replace', 'bind', 'restore', 'transition', 'bind_party')),
+  state         TEXT NOT NULL DEFAULT 'DRAFT'
+                CHECK (state IN ('DRAFT', 'VALIDATED', 'SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED')),
   project_json  TEXT NOT NULL CHECK (json_valid(project_json)),
+  meta_json     TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(meta_json)),
   sha256        TEXT NOT NULL CHECK (length(sha256)=64),
+  prev_hash     TEXT NOT NULL DEFAULT '',
+  chain_hash    TEXT NOT NULL DEFAULT '',
   ready         INTEGER NOT NULL CHECK (ready IN (0, 1)),
   saved_utc     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (office, draft, rev),
   FOREIGN KEY (office, draft) REFERENCES draft (office, draft)
+);
+
+CREATE TABLE IF NOT EXISTS person (
+  office       TEXT NOT NULL,
+  id           TEXT NOT NULL,
+  version      INTEGER NOT NULL CHECK (version > 0),
+  kind         TEXT NOT NULL CHECK (kind IN ('individual', 'group', 'company', 'minor', 'representative')),
+  name         TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
+  updated_utc  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (office, id, version)
+);
+
+CREATE TABLE IF NOT EXISTS party_role (
+  office         TEXT NOT NULL,
+  draft          TEXT NOT NULL,
+  role_key       TEXT NOT NULL,
+  person_id      TEXT NOT NULL,
+  person_version INTEGER NOT NULL,
+  snapshot_json  TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+  bound_rev      INTEGER NOT NULL,
+  PRIMARY KEY (office, draft, role_key),
+  FOREIGN KEY (office, draft, bound_rev) REFERENCES revision (office, draft, rev),
+  FOREIGN KEY (office, person_id, person_version) REFERENCES person (office, id, version)
 );
 
 -- A request ID is scoped to the authenticated principal and office, across all documents.

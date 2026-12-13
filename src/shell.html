@@ -38,7 +38,7 @@
             <span id="docName">مسودة</span>
             <i data-ic="pen" data-size="14"></i>
           </button>
-          <span class="draft-tag">مسودة</span>
+          <span class="draft-tag" id="docStateTag">مسودة</span>
         </div>
         <div class="top-actions">
           <button
@@ -278,6 +278,8 @@
       hidden
     />
     <input type="file" id="importBackupInput" accept=".json,application/json" hidden />
+    <input type="file" id="importContractTypeInput" accept=".json,application/json" hidden />
+    <input type="file" id="importTemplatePkgInput" accept=".json,application/json" hidden />
     <div id="toaster" aria-live="polite"></div>
     <div id="printRoot"></div>
     <script>
