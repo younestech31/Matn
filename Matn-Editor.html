@@ -4008,19 +4008,30 @@ button[data-act='preview']:focus-visible {
       };
       return update('templates', t.id, () => t);
     }
-    async function clearAndPutAll(store, items) {
+    async function clearAndPutAllAtomic(storesWithItems) {
+      const storeNames = Object.keys(storesWithItems);
       if (!db) {
-        ram[store].clear();
-        for (const it of items) ram[store].set(it.id, C.clone(it));
+        const staged = new Map();
+        for (const name of storeNames) {
+          const nextMap = new Map();
+          for (const it of storesWithItems[name]) nextMap.set(it.id, C.clone(it));
+          staged.set(name, nextMap);
+        }
+        for (const [name, nextMap] of staged) {
+          ram[name].clear();
+          for (const [k, v] of nextMap) ram[name].set(k, v);
+        }
         return true;
       }
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(store, 'readwrite');
-        const table = tx.objectStore(store);
-        table.clear();
-        for (const it of items) table.put(it);
+        const tx = db.transaction(storeNames, 'readwrite');
+        for (const name of storeNames) {
+          const table = tx.objectStore(name);
+          table.clear();
+          for (const it of storesWithItems[name]) table.put(it);
+        }
         tx.oncomplete = () => resolve(true);
-        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر استعادة المخزن المحلي'));
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر استعادة المخزن المحلي بشكل ذري'));
       });
     }
     async function restoreBackup(verifiedPayload, mode = 'merge') {
@@ -4029,18 +4040,22 @@ button[data-act='preview']:focus-visible {
       const templates = Array.isArray(records.templates) ? records.templates : [];
       const parties = Array.isArray(records.parties) ? records.parties : [];
       const artifacts = Array.isArray(records.artifacts) ? records.artifacts : [];
+      const exportJobs = Array.isArray(records.exportJobs) ? records.exportJobs : [];
       if (mode === 'replace') {
-        await clearAndPutAll('drafts', drafts);
-        await clearAndPutAll('templates', templates);
-        await clearAndPutAll('parties', parties);
-        await clearAndPutAll('artifacts', artifacts);
-        await clearAndPutAll('exportJobs', []);
-        return { mode: 'replace', restoredDrafts: drafts.length, restoredParties: parties.length, restoredTemplates: templates.length };
+        await clearAndPutAllAtomic({ drafts, templates, parties, artifacts, exportJobs });
+        return {
+          mode: 'replace',
+          restoredDrafts: drafts.length,
+          restoredParties: parties.length,
+          restoredTemplates: templates.length,
+          restoredExportJobs: exportJobs.length,
+        };
       }
       const existingDrafts = new Map((await getAll('drafts')).map((d) => [d.id, d]));
       const existingTemplates = new Map((await getAll('templates')).map((t) => [t.id, t]));
       const existingParties = new Map((await getAll('parties')).map((p) => [p.id, p]));
       const existingArtifacts = new Map((await getAll('artifacts')).map((a) => [a.id, a]));
+      const existingJobs = new Map((await getAll('exportJobs')).map((j) => [j.id, j]));
       let addedDrafts = 0;
       for (const d of drafts) {
         const cloneDraft = C.clone(d);
@@ -4062,7 +4077,16 @@ button[data-act='preview']:focus-visible {
       for (const a of artifacts) {
         if (!existingArtifacts.has(a.id)) await update('artifacts', a.id, () => C.clone(a));
       }
-      return { mode: 'merge', restoredDrafts: addedDrafts, restoredParties: parties.length, restoredTemplates: templates.length };
+      for (const j of exportJobs) {
+        if (!existingJobs.has(j.id)) await update('exportJobs', j.id, () => C.clone(j));
+      }
+      return {
+        mode: 'merge',
+        restoredDrafts: addedDrafts,
+        restoredParties: parties.length,
+        restoredTemplates: templates.length,
+        restoredExportJobs: exportJobs.length,
+      };
     }
     return {
       persistent: !!db,
@@ -4168,6 +4192,7 @@ button[data-act='preview']:focus-visible {
         (await getAll('exportJobs'))
           .filter((j) => j.status !== 'completed')
           .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)),
+      allExportJobs: () => getAll('exportJobs'),
       dismissExportJob: (jid) => remove('exportJobs', jid),
       artifacts: () => getAll('artifacts'),
       restoreBackup,
@@ -5536,8 +5561,32 @@ button[data-act='preview']:focus-visible {
     return art;
   }
 
+  function sanitizeExportJob(rawJob) {
+    if (!rawJob || typeof rawJob !== 'object' || typeof rawJob.id !== 'string' || !rawJob.id) {
+      throw new Error('سجل مهمة إخراج غير صالح داخل النسخة الاحتياطية.');
+    }
+    const status = ['pending', 'failed', 'completed'].includes(rawJob.status) ? rawJob.status : 'pending';
+    const copyRole = ['standard', 'original', 'extract'].includes(rawJob.copyRole) ? rawJob.copyRole : 'standard';
+    const job = {
+      id: rawJob.id,
+      key: String(rawJob.key || ''),
+      rev: Number(rawJob.rev) || 0,
+      type: rawJob.type === 'docx' ? 'docx' : 'print',
+      layoutVersion: C.label(rawJob.layoutVersion || 'matn-a4-v1'),
+      copyRole,
+      status,
+      startedAt: Number(rawJob.startedAt) || 0,
+      sha256: String(rawJob.sha256 || ''),
+      error: C.label(rawJob.error || ''),
+    };
+    if (rawJob.failedAt) job.failedAt = Number(rawJob.failedAt) || 0;
+    if (rawJob.completedAt) job.completedAt = Number(rawJob.completedAt) || 0;
+    return job;
+  }
+
   function summarizeRecords(records) {
     const drafts = records.drafts || [];
+    const exportJobs = records.exportJobs || [];
     return {
       drafts: drafts.length,
       revisions: drafts.reduce((sum, d) => sum + (d.history?.length || 0), 0),
@@ -5546,6 +5595,8 @@ button[data-act='preview']:focus-visible {
       templates: (records.templates || []).length,
       parties: (records.parties || []).length,
       artifacts: (records.artifacts || []).length,
+      exportJobs: exportJobs.length,
+      pendingJobs: exportJobs.filter((j) => j.status !== 'completed').length,
     };
   }
 
@@ -5554,6 +5605,7 @@ button[data-act='preview']:focus-visible {
     templates = [],
     parties = [],
     artifacts = [],
+    exportJobs = [],
     exportedAt = Date.now(),
   } = {}) {
     const records = {
@@ -5561,6 +5613,7 @@ button[data-act='preview']:focus-visible {
       templates: templates.map(sanitizeTemplate).sort((a, b) => a.id.localeCompare(b.id)),
       parties: parties.map(sanitizeParty).sort((a, b) => a.id.localeCompare(b.id)),
       artifacts: artifacts.map(sanitizeArtifact).sort((a, b) => a.id.localeCompare(b.id)),
+      exportJobs: exportJobs.map(sanitizeExportJob).sort((a, b) => a.id.localeCompare(b.id)),
     };
     const draftChecksums = [];
     for (const d of records.drafts) {
@@ -5580,6 +5633,7 @@ button[data-act='preview']:focus-visible {
       templatesSha256: await sha256Hex(records.templates),
       partiesSha256: await sha256Hex(records.parties),
       artifactsSha256: await sha256Hex(records.artifacts),
+      exportJobsSha256: await sha256Hex(records.exportJobs),
       draftChecksums,
     };
     return {
@@ -5600,12 +5654,16 @@ button[data-act='preview']:focus-visible {
     if (!parsed.records || !parsed.manifest || typeof parsed.manifest.bundleSha256 !== 'string') {
       throw new Error('النسخة الاحتياطية تفتقر إلى سجل البصمات (manifest).');
     }
+    const hasExportJobs = Object.hasOwn(parsed.records, 'exportJobs');
     const records = {
       drafts: (parsed.records.drafts || []).map(sanitizeDraft).sort((a, b) => a.id.localeCompare(b.id)),
       templates: (parsed.records.templates || []).map(sanitizeTemplate).sort((a, b) => a.id.localeCompare(b.id)),
       parties: (parsed.records.parties || []).map(sanitizeParty).sort((a, b) => a.id.localeCompare(b.id)),
       artifacts: (parsed.records.artifacts || []).map(sanitizeArtifact).sort((a, b) => a.id.localeCompare(b.id)),
     };
+    if (hasExportJobs) {
+      records.exportJobs = (parsed.records.exportJobs || []).map(sanitizeExportJob).sort((a, b) => a.id.localeCompare(b.id));
+    }
     const actualBundleHash = await sha256Hex(records);
     if (actualBundleHash !== parsed.manifest.bundleSha256) {
       throw new Error('فشل التحقق من سلامة النسخة الاحتياطية: بصمة SHA-256 الإجمالية غير متطابقة.');
@@ -5619,6 +5677,9 @@ button[data-act='preview']:focus-visible {
     if (parsed.manifest.artifactsSha256 && (await sha256Hex(records.artifacts)) !== parsed.manifest.artifactsSha256) {
       throw new Error('بصمة آثار الإخراج في النسخة الاحتياطية غير متطابقة.');
     }
+    if (hasExportJobs && parsed.manifest.exportJobsSha256 && (await sha256Hex(records.exportJobs)) !== parsed.manifest.exportJobsSha256) {
+      throw new Error('بصمة طابور مهام الإخراج في النسخة الاحتياطية غير متطابقة.');
+    }
     const expectedDrafts = new Map((parsed.manifest.draftChecksums || []).map((c) => [c.id, c]));
     for (const d of records.drafts) {
       const exp = expectedDrafts.get(d.id);
@@ -5626,7 +5687,8 @@ button[data-act='preview']:focus-visible {
         throw new Error(`بصمة المسودة «${d.doc.title}» غير متطابقة.`);
       }
     }
-    const counts = summarizeRecords(records);
+    const normalizedRecords = hasExportJobs ? records : { ...records, exportJobs: [] };
+    const counts = summarizeRecords(normalizedRecords);
     return {
       ok: true,
       summary: {
@@ -5640,10 +5702,103 @@ button[data-act='preview']:focus-visible {
         version: 1,
         exportedAt: Number(parsed.exportedAt) || 0,
         counts,
-        records,
+        records: normalizedRecords,
         manifest: parsed.manifest,
       },
     };
+  }
+
+  function getWebCrypto() {
+    if (globalThis.crypto?.subtle && globalThis.crypto?.getRandomValues) return globalThis.crypto;
+    if (typeof require === 'function') {
+      const nc = require('node:crypto');
+      if (nc.webcrypto?.subtle) return nc.webcrypto;
+    }
+    throw new Error('لا يتوفر WebCrypto AES-GCM لتشفير النسخة الاحتياطية في هذه البيئة.');
+  }
+
+  function bytesToBase64(bytes) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function deriveAesKey(passphrase, salt, iterations) {
+    const wc = getWebCrypto();
+    const baseKey = await wc.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+    return wc.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  function isEncryptedBackup(rawPayload) {
+    try {
+      const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+      return parsed?.format === 'matn-desktop-backup-encrypted' && parsed?.version === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  async function encryptWorkspaceBackup(backupObj, passphrase) {
+    const secret = String(passphrase || '');
+    if (secret.length < 8) {
+      throw new Error('يلزم عبارة مرور من 8 محارف على الأقل لتشفير النسخة الاحتياطية.');
+    }
+    const wc = getWebCrypto();
+    const iterations = 250000;
+    const salt = wc.getRandomValues(new Uint8Array(16));
+    const iv = wc.getRandomValues(new Uint8Array(12));
+    const key = await deriveAesKey(secret, salt, iterations);
+    const plaintext = enc.encode(JSON.stringify(backupObj));
+    const cipherBuf = await wc.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+    return {
+      format: 'matn-desktop-backup-encrypted',
+      version: 1,
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      cipher: 'AES-256-GCM',
+      exportedAt: backupObj.exportedAt || Date.now(),
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    };
+  }
+
+  async function decryptWorkspaceBackup(rawPayload, passphrase) {
+    const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+    if (!parsed || parsed.format !== 'matn-desktop-backup-encrypted' || parsed.version !== 1) {
+      throw new Error('صيغة النسخة الاحتياطية المشفّرة غير صالحة.');
+    }
+    const secret = String(passphrase || '');
+    if (!secret) throw new Error('أدخل عبارة مرور فك التشفير أولًا.');
+    const wc = getWebCrypto();
+    const iterations = Math.max(100000, Number(parsed.iterations) || 250000);
+    const salt = base64ToBytes(parsed.salt);
+    const iv = base64ToBytes(parsed.iv);
+    const cipherBytes = base64ToBytes(parsed.ciphertext);
+    const key = await deriveAesKey(secret, salt, iterations);
+    let plainBuf;
+    try {
+      plainBuf = await wc.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+    } catch {
+      throw new Error('تعذر فك تشفير النسخة الاحتياطية: عبارة المرور غير صحيحة أو الملف تعرّض للتعديل.');
+    }
+    const decoded = new TextDecoder().decode(plainBuf);
+    return verifyWorkspaceBackup(decoded);
   }
 
   return {
@@ -5651,6 +5806,9 @@ button[data-act='preview']:focus-visible {
     summarizeRecords,
     buildWorkspaceBackup,
     verifyWorkspaceBackup,
+    isEncryptedBackup,
+    encryptWorkspaceBackup,
+    decryptWorkspaceBackup,
   };
 });
 
@@ -6940,6 +7098,7 @@ button[data-act='preview']:focus-visible {
     switches = 0,
     pendingDocxDiff = null,
     pendingBackup = null,
+    pendingEncryptedBackup = null,
     cachedParties = [],
     editingPartyId = '',
     activeCopyRole = 'standard',
@@ -8469,30 +8628,38 @@ button[data-act='preview']:focus-visible {
   }
   async function backupDialog() {
     await session.flush();
-    const [drafts, templates, parties, artifacts] = await Promise.all([
+    const [drafts, templates, parties, artifacts, exportJobs] = await Promise.all([
       store.all(),
       store.templates(),
       store.parties(),
       store.artifacts(),
+      store.allExportJobs ? store.allExportJobs() : [],
     ]);
     cachedParties = parties;
-    const sum = BK.summarizeRecords({ drafts, templates, parties, artifacts });
+    const sum = BK.summarizeRecords({ drafts, templates, parties, artifacts, exportJobs });
     const stat = (n, lbl) => `<div class="backup-stat"><b>${n}</b><span>${lbl}</span></div>`;
     let previewHtml = '';
-    if (pendingBackup) {
+    if (pendingEncryptedBackup) {
+      previewHtml =
+        `<hr><h3 class="sub">نسخة احتياطية مشفّرة (AES-256-GCM)</h3>` +
+        `<div class="notice warm">الملف مشفّر بعبارة مرور. أدخل عبارة المرور لفك التشفير والتحقق من بصمة SHA-256 قبل الاستعادة.</div>` +
+        input('backupDecryptPass', 'عبارة مرور فك التشفير', '', { type: 'password', dir: 'ltr', max: 128 }) +
+        `<div class="inline" style="margin-top:8px">${btn('decryptBackupFile', 'فك التشفير والفحص', 'check', 'primary')}</div>`;
+    } else if (pendingBackup) {
       const s = pendingBackup.summary;
       previewHtml =
         `<hr><h3 class="sub">نسخة جاهزة للاستعادة (تم التحقق من بصمة SHA-256)</h3>` +
-        `<div class="notice">تطابقت بصمة الحزمة (<bdi dir="ltr">${esc(s.bundleSha256.slice(0, 16))}…</bdi>): ${s.drafts} مسودة · ${s.revisions} مراجعة · ${s.events} إيصال إخراج · ${s.approvals} اعتماد داخلي · ${s.parties} طرف · ${s.templates} قالب.</div>` +
-        `<div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap">${btn('applyBackupMerge', 'دمج آمن مع المحفوظ حاليًا', 'check', 'primary')}${btn('applyBackupReplace', 'استعادة مطابقة (استبدال المخزن المحلي)', 'warn', 'outline')}</div>`;
+        `<div class="notice">تطابقت بصمة الحزمة (<bdi dir="ltr">${esc(s.bundleSha256.slice(0, 16))}…</bdi>): ${s.drafts} مسودة · ${s.revisions} مراجعة · ${s.events} إيصال إخراج · ${s.exportJobs || 0} مهمة إخراج · ${s.approvals} اعتماد داخلي · ${s.parties} طرف · ${s.templates} قالب.</div>` +
+        `<div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap">${btn('applyBackupMerge', 'دمج آمن مع المحفوظ حاليًا', 'check', 'primary')}${btn('applyBackupReplace', 'استعادة ذرّية مطابقة (استبدال المخزن المحلي)', 'warn', 'outline')}</div>`;
     }
     modalOpen({
       title: 'النسخ الاحتياطي والاستعادة المكتبية',
       icon: 'save',
       size: 'wide',
       body:
-        '<p class="explain">تُصدّر النسخة الاحتياطية الكاملة كل المسودات بتاريخ مراجعاتها وإيصالاتها واعتماداتها وسجل الأطراف والقوالب مع بصمات SHA-256 للتحقق عند الاستعادة.</p>' +
-        `<div class="backup-grid">${stat(sum.drafts, 'مسودة')}${stat(sum.revisions, 'مراجعة محفوظة')}${stat(sum.events, 'طلب إخراج')}${stat(sum.approvals, 'اعتماد داخلي')}${stat(sum.parties, 'طرف مسجّل')}${stat(sum.templates, 'قالب')}</div>` +
+        '<p class="explain">تُصدّر النسخة الاحتياطية الكاملة المسودات بتاريخ مراجعاتها وإيصالاتها وطابور مهام الإخراج واعتماداتها وسجل الأطراف والقوالب. أدخل عبارة مرور (8 محارف فأكثر) لتشفير الملف بـ AES-256-GCM؛ دون عبارة مرور يُنتَج ملف JSON غير مشفّر للتحقق من السلامة فقط دون سرية.</p>' +
+        `<div class="backup-grid">${stat(sum.drafts, 'مسودة')}${stat(sum.revisions, 'مراجعة محفوظة')}${stat(sum.events, 'طلب إخراج')}${stat(sum.exportJobs || 0, 'سجل مهمة إخراج')}${stat(sum.approvals, 'اعتماد داخلي')}${stat(sum.parties, 'طرف مسجّل')}${stat(sum.templates, 'قالب')}</div>` +
+        `<div style="margin-top:12px">${input('backupPassphrase', 'عبارة مرور التشفير (اختيارية — يوصى بها للسرية، 8 محارف+)', '', { type: 'password', dir: 'ltr', max: 128 })}</div>` +
         previewHtml,
       foot:
         btn('exportFullBackup', 'تنزيل نسخة احتياطية شاملة', 'download', 'primary') +
@@ -8501,34 +8668,61 @@ button[data-act='preview']:focus-visible {
     });
   }
   async function exportFullBackup() {
+    const pass = $('#backupPassphrase')?.value || '';
+    if (pass && pass.length < 8) {
+      throw new Error('عبارة مرور التشفير يجب أن تكون 8 محارف على الأقل (أو اتركها فارغة للتصدير غير المشفّر).');
+    }
     await session.flush();
-    const [drafts, templates, parties, artifacts] = await Promise.all([
+    const [drafts, templates, parties, artifacts, exportJobs] = await Promise.all([
       store.all(),
       store.templates(),
       store.parties(),
       store.artifacts(),
+      store.allExportJobs ? store.allExportJobs() : [],
     ]);
-    const archive = await BK.buildWorkspaceBackup({ drafts, templates, parties, artifacts });
-    saveAs(JSON.stringify(archive, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.json`);
-    toast(`أُعدّت نسخة احتياطية كاملة (${archive.counts.drafts} مسودات، ${archive.counts.revisions} مراجعة) وبصمة SHA-256.`);
+    const archive = await BK.buildWorkspaceBackup({ drafts, templates, parties, artifacts, exportJobs });
+    if (pass) {
+      const encrypted = await BK.encryptWorkspaceBackup(archive, pass);
+      saveAs(JSON.stringify(encrypted, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.enc.json`);
+      toast(`أُعدّت نسخة احتياطية مشفّرة (AES-256-GCM) لـ ${archive.counts.drafts} مسودات وبصمة SHA-256.`);
+    } else {
+      saveAs(JSON.stringify(archive, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.json`);
+      toast(`أُعدّت نسخة غير مشفّرة (${archive.counts.drafts} مسودات، ${archive.counts.revisions} مراجعة) ببصمة SHA-256 فقط.`, true);
+    }
   }
   async function handleBackupImport(file) {
     if (!file) return;
     try {
       if (file.size > 15000000) throw new Error('حجم ملف النسخة الاحتياطية يتجاوز الحدّ المحلي (15 ميغابايت).');
-      pendingBackup = await BK.verifyWorkspaceBackup(await file.text());
+      const raw = await file.text();
+      if (BK.isEncryptedBackup(raw)) {
+        pendingBackup = null;
+        pendingEncryptedBackup = raw;
+      } else {
+        pendingEncryptedBackup = null;
+        pendingBackup = await BK.verifyWorkspaceBackup(raw);
+      }
       await backupDialog();
     } catch (e) {
       pendingBackup = null;
+      pendingEncryptedBackup = null;
       if (e instanceof SyntaxError) dialogError('ملف النسخة الاحتياطية ليس JSON صالحًا.');
       else failure(e);
     }
+  }
+  async function decryptBackupFile() {
+    if (!pendingEncryptedBackup) return;
+    const pass = $('#backupDecryptPass')?.value || '';
+    pendingBackup = await BK.decryptWorkspaceBackup(pendingEncryptedBackup, pass);
+    pendingEncryptedBackup = null;
+    await backupDialog();
   }
   async function applyBackupRestore(mode) {
     if (!pendingBackup) return;
     const summary = pendingBackup.summary;
     const res = await store.restoreBackup(pendingBackup.payload, mode);
     pendingBackup = null;
+    pendingEncryptedBackup = null;
     cachedParties = await store.parties();
     const records = await store.all();
     if (records.length) session.open(records[0]);
@@ -8536,7 +8730,7 @@ button[data-act='preview']:focus-visible {
     closeDialog();
     resetView();
     toast(
-      `تمت الاستعادة (${res.mode === 'replace' ? 'مطابقة كاملة' : 'دمج آمن'}): ${summary.drafts} مسودة، ${summary.revisions} مراجعة، ${summary.events} إيصال.`,
+      `تمت الاستعادة (${res.mode === 'replace' ? 'ذرّية مطابقة' : 'دمج آمن'}): ${summary.drafts} مسودة، ${summary.revisions} مراجعة، ${summary.events} إيصال، ${res.restoredExportJobs || 0} مهمة.`,
     );
   }
   async function handleDocxImport(file) {
@@ -8726,6 +8920,7 @@ button[data-act='preview']:focus-visible {
     },
     backupCenter: () => {
       pendingBackup = null;
+      pendingEncryptedBackup = null;
       return backupDialog();
     },
     exportFullBackup,
@@ -8733,6 +8928,7 @@ button[data-act='preview']:focus-visible {
       $('#importBackupInput').value = '';
       $('#importBackupInput').click();
     },
+    decryptBackupFile,
     applyBackupMerge: () => applyBackupRestore('merge'),
     applyBackupReplace: () => applyBackupRestore('replace'),
     linguistReview: linguistDialog,

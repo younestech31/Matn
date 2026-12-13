@@ -138,8 +138,32 @@
     return art;
   }
 
+  function sanitizeExportJob(rawJob) {
+    if (!rawJob || typeof rawJob !== 'object' || typeof rawJob.id !== 'string' || !rawJob.id) {
+      throw new Error('سجل مهمة إخراج غير صالح داخل النسخة الاحتياطية.');
+    }
+    const status = ['pending', 'failed', 'completed'].includes(rawJob.status) ? rawJob.status : 'pending';
+    const copyRole = ['standard', 'original', 'extract'].includes(rawJob.copyRole) ? rawJob.copyRole : 'standard';
+    const job = {
+      id: rawJob.id,
+      key: String(rawJob.key || ''),
+      rev: Number(rawJob.rev) || 0,
+      type: rawJob.type === 'docx' ? 'docx' : 'print',
+      layoutVersion: C.label(rawJob.layoutVersion || 'matn-a4-v1'),
+      copyRole,
+      status,
+      startedAt: Number(rawJob.startedAt) || 0,
+      sha256: String(rawJob.sha256 || ''),
+      error: C.label(rawJob.error || ''),
+    };
+    if (rawJob.failedAt) job.failedAt = Number(rawJob.failedAt) || 0;
+    if (rawJob.completedAt) job.completedAt = Number(rawJob.completedAt) || 0;
+    return job;
+  }
+
   function summarizeRecords(records) {
     const drafts = records.drafts || [];
+    const exportJobs = records.exportJobs || [];
     return {
       drafts: drafts.length,
       revisions: drafts.reduce((sum, d) => sum + (d.history?.length || 0), 0),
@@ -148,6 +172,8 @@
       templates: (records.templates || []).length,
       parties: (records.parties || []).length,
       artifacts: (records.artifacts || []).length,
+      exportJobs: exportJobs.length,
+      pendingJobs: exportJobs.filter((j) => j.status !== 'completed').length,
     };
   }
 
@@ -156,6 +182,7 @@
     templates = [],
     parties = [],
     artifacts = [],
+    exportJobs = [],
     exportedAt = Date.now(),
   } = {}) {
     const records = {
@@ -163,6 +190,7 @@
       templates: templates.map(sanitizeTemplate).sort((a, b) => a.id.localeCompare(b.id)),
       parties: parties.map(sanitizeParty).sort((a, b) => a.id.localeCompare(b.id)),
       artifacts: artifacts.map(sanitizeArtifact).sort((a, b) => a.id.localeCompare(b.id)),
+      exportJobs: exportJobs.map(sanitizeExportJob).sort((a, b) => a.id.localeCompare(b.id)),
     };
     const draftChecksums = [];
     for (const d of records.drafts) {
@@ -182,6 +210,7 @@
       templatesSha256: await sha256Hex(records.templates),
       partiesSha256: await sha256Hex(records.parties),
       artifactsSha256: await sha256Hex(records.artifacts),
+      exportJobsSha256: await sha256Hex(records.exportJobs),
       draftChecksums,
     };
     return {
@@ -202,12 +231,16 @@
     if (!parsed.records || !parsed.manifest || typeof parsed.manifest.bundleSha256 !== 'string') {
       throw new Error('النسخة الاحتياطية تفتقر إلى سجل البصمات (manifest).');
     }
+    const hasExportJobs = Object.hasOwn(parsed.records, 'exportJobs');
     const records = {
       drafts: (parsed.records.drafts || []).map(sanitizeDraft).sort((a, b) => a.id.localeCompare(b.id)),
       templates: (parsed.records.templates || []).map(sanitizeTemplate).sort((a, b) => a.id.localeCompare(b.id)),
       parties: (parsed.records.parties || []).map(sanitizeParty).sort((a, b) => a.id.localeCompare(b.id)),
       artifacts: (parsed.records.artifacts || []).map(sanitizeArtifact).sort((a, b) => a.id.localeCompare(b.id)),
     };
+    if (hasExportJobs) {
+      records.exportJobs = (parsed.records.exportJobs || []).map(sanitizeExportJob).sort((a, b) => a.id.localeCompare(b.id));
+    }
     const actualBundleHash = await sha256Hex(records);
     if (actualBundleHash !== parsed.manifest.bundleSha256) {
       throw new Error('فشل التحقق من سلامة النسخة الاحتياطية: بصمة SHA-256 الإجمالية غير متطابقة.');
@@ -221,6 +254,9 @@
     if (parsed.manifest.artifactsSha256 && (await sha256Hex(records.artifacts)) !== parsed.manifest.artifactsSha256) {
       throw new Error('بصمة آثار الإخراج في النسخة الاحتياطية غير متطابقة.');
     }
+    if (hasExportJobs && parsed.manifest.exportJobsSha256 && (await sha256Hex(records.exportJobs)) !== parsed.manifest.exportJobsSha256) {
+      throw new Error('بصمة طابور مهام الإخراج في النسخة الاحتياطية غير متطابقة.');
+    }
     const expectedDrafts = new Map((parsed.manifest.draftChecksums || []).map((c) => [c.id, c]));
     for (const d of records.drafts) {
       const exp = expectedDrafts.get(d.id);
@@ -228,7 +264,8 @@
         throw new Error(`بصمة المسودة «${d.doc.title}» غير متطابقة.`);
       }
     }
-    const counts = summarizeRecords(records);
+    const normalizedRecords = hasExportJobs ? records : { ...records, exportJobs: [] };
+    const counts = summarizeRecords(normalizedRecords);
     return {
       ok: true,
       summary: {
@@ -242,10 +279,103 @@
         version: 1,
         exportedAt: Number(parsed.exportedAt) || 0,
         counts,
-        records,
+        records: normalizedRecords,
         manifest: parsed.manifest,
       },
     };
+  }
+
+  function getWebCrypto() {
+    if (globalThis.crypto?.subtle && globalThis.crypto?.getRandomValues) return globalThis.crypto;
+    if (typeof require === 'function') {
+      const nc = require('node:crypto');
+      if (nc.webcrypto?.subtle) return nc.webcrypto;
+    }
+    throw new Error('لا يتوفر WebCrypto AES-GCM لتشفير النسخة الاحتياطية في هذه البيئة.');
+  }
+
+  function bytesToBase64(bytes) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function deriveAesKey(passphrase, salt, iterations) {
+    const wc = getWebCrypto();
+    const baseKey = await wc.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+    return wc.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  function isEncryptedBackup(rawPayload) {
+    try {
+      const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+      return parsed?.format === 'matn-desktop-backup-encrypted' && parsed?.version === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  async function encryptWorkspaceBackup(backupObj, passphrase) {
+    const secret = String(passphrase || '');
+    if (secret.length < 8) {
+      throw new Error('يلزم عبارة مرور من 8 محارف على الأقل لتشفير النسخة الاحتياطية.');
+    }
+    const wc = getWebCrypto();
+    const iterations = 250000;
+    const salt = wc.getRandomValues(new Uint8Array(16));
+    const iv = wc.getRandomValues(new Uint8Array(12));
+    const key = await deriveAesKey(secret, salt, iterations);
+    const plaintext = enc.encode(JSON.stringify(backupObj));
+    const cipherBuf = await wc.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+    return {
+      format: 'matn-desktop-backup-encrypted',
+      version: 1,
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      cipher: 'AES-256-GCM',
+      exportedAt: backupObj.exportedAt || Date.now(),
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    };
+  }
+
+  async function decryptWorkspaceBackup(rawPayload, passphrase) {
+    const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+    if (!parsed || parsed.format !== 'matn-desktop-backup-encrypted' || parsed.version !== 1) {
+      throw new Error('صيغة النسخة الاحتياطية المشفّرة غير صالحة.');
+    }
+    const secret = String(passphrase || '');
+    if (!secret) throw new Error('أدخل عبارة مرور فك التشفير أولًا.');
+    const wc = getWebCrypto();
+    const iterations = Math.max(100000, Number(parsed.iterations) || 250000);
+    const salt = base64ToBytes(parsed.salt);
+    const iv = base64ToBytes(parsed.iv);
+    const cipherBytes = base64ToBytes(parsed.ciphertext);
+    const key = await deriveAesKey(secret, salt, iterations);
+    let plainBuf;
+    try {
+      plainBuf = await wc.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+    } catch {
+      throw new Error('تعذر فك تشفير النسخة الاحتياطية: عبارة المرور غير صحيحة أو الملف تعرّض للتعديل.');
+    }
+    const decoded = new TextDecoder().decode(plainBuf);
+    return verifyWorkspaceBackup(decoded);
   }
 
   return {
@@ -253,5 +383,8 @@
     summarizeRecords,
     buildWorkspaceBackup,
     verifyWorkspaceBackup,
+    isEncryptedBackup,
+    encryptWorkspaceBackup,
+    decryptWorkspaceBackup,
   };
 });

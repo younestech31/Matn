@@ -588,4 +588,51 @@ test('56 | M23 60-clause full pipeline (tree edit, grammar rules, assess, render
   assert(elapsed < 100, `Expected full 60-clause pipeline under 100ms, took ${elapsed.toFixed(2)}ms`);
 });
 
+test('57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypted backup rejects wrong passphrase or tampering', async () => {
+  const store1 = await globalThis.MatnStore.create();
+  const sess = Session.create(store1, { delay: 10 });
+  await sess.start(T.sale(), 'بداية');
+  const pin = C.snap(sess.record, 1, D.layoutVersion);
+  const job = await sess.beginExport(pin, 'docx', 'original');
+  await store1.failExportJob(job.id, 'توقف اختباري');
+
+  const archive = await BK.buildWorkspaceBackup({
+    drafts: await store1.all(),
+    templates: await store1.templates(),
+    parties: await store1.parties(),
+    artifacts: await store1.artifacts(),
+    exportJobs: await store1.allExportJobs(),
+  });
+  assert.equal(archive.counts.exportJobs, 1);
+  assert.equal(archive.counts.pendingJobs, 1);
+
+  await assert.rejects(() => BK.encryptWorkspaceBackup(archive, 'short'), /8 محارف/);
+
+  const encrypted = await BK.encryptWorkspaceBackup(archive, 'Matn-Passphrase-2026!');
+  assert.equal(BK.isEncryptedBackup(encrypted), true);
+  assert.equal(encrypted.cipher, 'AES-256-GCM');
+  assert.equal(encrypted.kdf, 'PBKDF2-SHA256');
+
+  // Wrong passphrase rejected
+  await assert.rejects(() => BK.decryptWorkspaceBackup(encrypted, 'Wrong-Passphrase-2026!'), /تعذر فك تشفير/);
+
+  // Tampered ciphertext rejected
+  const tampered = { ...encrypted, ciphertext: 'A' + encrypted.ciphertext.slice(1) };
+  await assert.rejects(() => BK.decryptWorkspaceBackup(tampered, 'Matn-Passphrase-2026!'), /تعذر فك تشفير/);
+
+  // Valid decryption + atomic replace restore into clean store preserves drafts and pending exportJobs
+  const verified = await BK.decryptWorkspaceBackup(JSON.stringify(encrypted), 'Matn-Passphrase-2026!');
+  assert.equal(verified.summary.exportJobs, 1);
+
+  const store2 = await globalThis.MatnStore.create();
+  const res = await store2.restoreBackup(verified.payload, 'replace');
+  assert.equal(res.mode, 'replace');
+  assert.equal(res.restoredExportJobs, 1);
+  const pending = await store2.pendingExportJobs();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].copyRole, 'original');
+  assert.equal(pending[0].status, 'failed');
+});
+
+
 

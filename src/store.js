@@ -114,19 +114,30 @@
       };
       return update('templates', t.id, () => t);
     }
-    async function clearAndPutAll(store, items) {
+    async function clearAndPutAllAtomic(storesWithItems) {
+      const storeNames = Object.keys(storesWithItems);
       if (!db) {
-        ram[store].clear();
-        for (const it of items) ram[store].set(it.id, C.clone(it));
+        const staged = new Map();
+        for (const name of storeNames) {
+          const nextMap = new Map();
+          for (const it of storesWithItems[name]) nextMap.set(it.id, C.clone(it));
+          staged.set(name, nextMap);
+        }
+        for (const [name, nextMap] of staged) {
+          ram[name].clear();
+          for (const [k, v] of nextMap) ram[name].set(k, v);
+        }
         return true;
       }
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(store, 'readwrite');
-        const table = tx.objectStore(store);
-        table.clear();
-        for (const it of items) table.put(it);
+        const tx = db.transaction(storeNames, 'readwrite');
+        for (const name of storeNames) {
+          const table = tx.objectStore(name);
+          table.clear();
+          for (const it of storesWithItems[name]) table.put(it);
+        }
         tx.oncomplete = () => resolve(true);
-        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر استعادة المخزن المحلي'));
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('تعذر استعادة المخزن المحلي بشكل ذري'));
       });
     }
     async function restoreBackup(verifiedPayload, mode = 'merge') {
@@ -135,18 +146,22 @@
       const templates = Array.isArray(records.templates) ? records.templates : [];
       const parties = Array.isArray(records.parties) ? records.parties : [];
       const artifacts = Array.isArray(records.artifacts) ? records.artifacts : [];
+      const exportJobs = Array.isArray(records.exportJobs) ? records.exportJobs : [];
       if (mode === 'replace') {
-        await clearAndPutAll('drafts', drafts);
-        await clearAndPutAll('templates', templates);
-        await clearAndPutAll('parties', parties);
-        await clearAndPutAll('artifacts', artifacts);
-        await clearAndPutAll('exportJobs', []);
-        return { mode: 'replace', restoredDrafts: drafts.length, restoredParties: parties.length, restoredTemplates: templates.length };
+        await clearAndPutAllAtomic({ drafts, templates, parties, artifacts, exportJobs });
+        return {
+          mode: 'replace',
+          restoredDrafts: drafts.length,
+          restoredParties: parties.length,
+          restoredTemplates: templates.length,
+          restoredExportJobs: exportJobs.length,
+        };
       }
       const existingDrafts = new Map((await getAll('drafts')).map((d) => [d.id, d]));
       const existingTemplates = new Map((await getAll('templates')).map((t) => [t.id, t]));
       const existingParties = new Map((await getAll('parties')).map((p) => [p.id, p]));
       const existingArtifacts = new Map((await getAll('artifacts')).map((a) => [a.id, a]));
+      const existingJobs = new Map((await getAll('exportJobs')).map((j) => [j.id, j]));
       let addedDrafts = 0;
       for (const d of drafts) {
         const cloneDraft = C.clone(d);
@@ -168,7 +183,16 @@
       for (const a of artifacts) {
         if (!existingArtifacts.has(a.id)) await update('artifacts', a.id, () => C.clone(a));
       }
-      return { mode: 'merge', restoredDrafts: addedDrafts, restoredParties: parties.length, restoredTemplates: templates.length };
+      for (const j of exportJobs) {
+        if (!existingJobs.has(j.id)) await update('exportJobs', j.id, () => C.clone(j));
+      }
+      return {
+        mode: 'merge',
+        restoredDrafts: addedDrafts,
+        restoredParties: parties.length,
+        restoredTemplates: templates.length,
+        restoredExportJobs: exportJobs.length,
+      };
     }
     return {
       persistent: !!db,
@@ -274,6 +298,7 @@
         (await getAll('exportJobs'))
           .filter((j) => j.status !== 'completed')
           .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)),
+      allExportJobs: () => getAll('exportJobs'),
       dismissExportJob: (jid) => remove('exportJobs', jid),
       artifacts: () => getAll('artifacts'),
       restoreBackup,

@@ -46,6 +46,7 @@
     switches = 0,
     pendingDocxDiff = null,
     pendingBackup = null,
+    pendingEncryptedBackup = null,
     cachedParties = [],
     editingPartyId = '',
     activeCopyRole = 'standard',
@@ -1575,30 +1576,38 @@
   }
   async function backupDialog() {
     await session.flush();
-    const [drafts, templates, parties, artifacts] = await Promise.all([
+    const [drafts, templates, parties, artifacts, exportJobs] = await Promise.all([
       store.all(),
       store.templates(),
       store.parties(),
       store.artifacts(),
+      store.allExportJobs ? store.allExportJobs() : [],
     ]);
     cachedParties = parties;
-    const sum = BK.summarizeRecords({ drafts, templates, parties, artifacts });
+    const sum = BK.summarizeRecords({ drafts, templates, parties, artifacts, exportJobs });
     const stat = (n, lbl) => `<div class="backup-stat"><b>${n}</b><span>${lbl}</span></div>`;
     let previewHtml = '';
-    if (pendingBackup) {
+    if (pendingEncryptedBackup) {
+      previewHtml =
+        `<hr><h3 class="sub">نسخة احتياطية مشفّرة (AES-256-GCM)</h3>` +
+        `<div class="notice warm">الملف مشفّر بعبارة مرور. أدخل عبارة المرور لفك التشفير والتحقق من بصمة SHA-256 قبل الاستعادة.</div>` +
+        input('backupDecryptPass', 'عبارة مرور فك التشفير', '', { type: 'password', dir: 'ltr', max: 128 }) +
+        `<div class="inline" style="margin-top:8px">${btn('decryptBackupFile', 'فك التشفير والفحص', 'check', 'primary')}</div>`;
+    } else if (pendingBackup) {
       const s = pendingBackup.summary;
       previewHtml =
         `<hr><h3 class="sub">نسخة جاهزة للاستعادة (تم التحقق من بصمة SHA-256)</h3>` +
-        `<div class="notice">تطابقت بصمة الحزمة (<bdi dir="ltr">${esc(s.bundleSha256.slice(0, 16))}…</bdi>): ${s.drafts} مسودة · ${s.revisions} مراجعة · ${s.events} إيصال إخراج · ${s.approvals} اعتماد داخلي · ${s.parties} طرف · ${s.templates} قالب.</div>` +
-        `<div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap">${btn('applyBackupMerge', 'دمج آمن مع المحفوظ حاليًا', 'check', 'primary')}${btn('applyBackupReplace', 'استعادة مطابقة (استبدال المخزن المحلي)', 'warn', 'outline')}</div>`;
+        `<div class="notice">تطابقت بصمة الحزمة (<bdi dir="ltr">${esc(s.bundleSha256.slice(0, 16))}…</bdi>): ${s.drafts} مسودة · ${s.revisions} مراجعة · ${s.events} إيصال إخراج · ${s.exportJobs || 0} مهمة إخراج · ${s.approvals} اعتماد داخلي · ${s.parties} طرف · ${s.templates} قالب.</div>` +
+        `<div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap">${btn('applyBackupMerge', 'دمج آمن مع المحفوظ حاليًا', 'check', 'primary')}${btn('applyBackupReplace', 'استعادة ذرّية مطابقة (استبدال المخزن المحلي)', 'warn', 'outline')}</div>`;
     }
     modalOpen({
       title: 'النسخ الاحتياطي والاستعادة المكتبية',
       icon: 'save',
       size: 'wide',
       body:
-        '<p class="explain">تُصدّر النسخة الاحتياطية الكاملة كل المسودات بتاريخ مراجعاتها وإيصالاتها واعتماداتها وسجل الأطراف والقوالب مع بصمات SHA-256 للتحقق عند الاستعادة.</p>' +
-        `<div class="backup-grid">${stat(sum.drafts, 'مسودة')}${stat(sum.revisions, 'مراجعة محفوظة')}${stat(sum.events, 'طلب إخراج')}${stat(sum.approvals, 'اعتماد داخلي')}${stat(sum.parties, 'طرف مسجّل')}${stat(sum.templates, 'قالب')}</div>` +
+        '<p class="explain">تُصدّر النسخة الاحتياطية الكاملة المسودات بتاريخ مراجعاتها وإيصالاتها وطابور مهام الإخراج واعتماداتها وسجل الأطراف والقوالب. أدخل عبارة مرور (8 محارف فأكثر) لتشفير الملف بـ AES-256-GCM؛ دون عبارة مرور يُنتَج ملف JSON غير مشفّر للتحقق من السلامة فقط دون سرية.</p>' +
+        `<div class="backup-grid">${stat(sum.drafts, 'مسودة')}${stat(sum.revisions, 'مراجعة محفوظة')}${stat(sum.events, 'طلب إخراج')}${stat(sum.exportJobs || 0, 'سجل مهمة إخراج')}${stat(sum.approvals, 'اعتماد داخلي')}${stat(sum.parties, 'طرف مسجّل')}${stat(sum.templates, 'قالب')}</div>` +
+        `<div style="margin-top:12px">${input('backupPassphrase', 'عبارة مرور التشفير (اختيارية — يوصى بها للسرية، 8 محارف+)', '', { type: 'password', dir: 'ltr', max: 128 })}</div>` +
         previewHtml,
       foot:
         btn('exportFullBackup', 'تنزيل نسخة احتياطية شاملة', 'download', 'primary') +
@@ -1607,34 +1616,61 @@
     });
   }
   async function exportFullBackup() {
+    const pass = $('#backupPassphrase')?.value || '';
+    if (pass && pass.length < 8) {
+      throw new Error('عبارة مرور التشفير يجب أن تكون 8 محارف على الأقل (أو اتركها فارغة للتصدير غير المشفّر).');
+    }
     await session.flush();
-    const [drafts, templates, parties, artifacts] = await Promise.all([
+    const [drafts, templates, parties, artifacts, exportJobs] = await Promise.all([
       store.all(),
       store.templates(),
       store.parties(),
       store.artifacts(),
+      store.allExportJobs ? store.allExportJobs() : [],
     ]);
-    const archive = await BK.buildWorkspaceBackup({ drafts, templates, parties, artifacts });
-    saveAs(JSON.stringify(archive, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.json`);
-    toast(`أُعدّت نسخة احتياطية كاملة (${archive.counts.drafts} مسودات، ${archive.counts.revisions} مراجعة) وبصمة SHA-256.`);
+    const archive = await BK.buildWorkspaceBackup({ drafts, templates, parties, artifacts, exportJobs });
+    if (pass) {
+      const encrypted = await BK.encryptWorkspaceBackup(archive, pass);
+      saveAs(JSON.stringify(encrypted, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.enc.json`);
+      toast(`أُعدّت نسخة احتياطية مشفّرة (AES-256-GCM) لـ ${archive.counts.drafts} مسودات وبصمة SHA-256.`);
+    } else {
+      saveAs(JSON.stringify(archive, null, 2), 'application/json;charset=utf-8', `matn-workspace-${C.day()}.matn-backup.json`);
+      toast(`أُعدّت نسخة غير مشفّرة (${archive.counts.drafts} مسودات، ${archive.counts.revisions} مراجعة) ببصمة SHA-256 فقط.`, true);
+    }
   }
   async function handleBackupImport(file) {
     if (!file) return;
     try {
       if (file.size > 15000000) throw new Error('حجم ملف النسخة الاحتياطية يتجاوز الحدّ المحلي (15 ميغابايت).');
-      pendingBackup = await BK.verifyWorkspaceBackup(await file.text());
+      const raw = await file.text();
+      if (BK.isEncryptedBackup(raw)) {
+        pendingBackup = null;
+        pendingEncryptedBackup = raw;
+      } else {
+        pendingEncryptedBackup = null;
+        pendingBackup = await BK.verifyWorkspaceBackup(raw);
+      }
       await backupDialog();
     } catch (e) {
       pendingBackup = null;
+      pendingEncryptedBackup = null;
       if (e instanceof SyntaxError) dialogError('ملف النسخة الاحتياطية ليس JSON صالحًا.');
       else failure(e);
     }
+  }
+  async function decryptBackupFile() {
+    if (!pendingEncryptedBackup) return;
+    const pass = $('#backupDecryptPass')?.value || '';
+    pendingBackup = await BK.decryptWorkspaceBackup(pendingEncryptedBackup, pass);
+    pendingEncryptedBackup = null;
+    await backupDialog();
   }
   async function applyBackupRestore(mode) {
     if (!pendingBackup) return;
     const summary = pendingBackup.summary;
     const res = await store.restoreBackup(pendingBackup.payload, mode);
     pendingBackup = null;
+    pendingEncryptedBackup = null;
     cachedParties = await store.parties();
     const records = await store.all();
     if (records.length) session.open(records[0]);
@@ -1642,7 +1678,7 @@
     closeDialog();
     resetView();
     toast(
-      `تمت الاستعادة (${res.mode === 'replace' ? 'مطابقة كاملة' : 'دمج آمن'}): ${summary.drafts} مسودة، ${summary.revisions} مراجعة، ${summary.events} إيصال.`,
+      `تمت الاستعادة (${res.mode === 'replace' ? 'ذرّية مطابقة' : 'دمج آمن'}): ${summary.drafts} مسودة، ${summary.revisions} مراجعة، ${summary.events} إيصال، ${res.restoredExportJobs || 0} مهمة.`,
     );
   }
   async function handleDocxImport(file) {
@@ -1832,6 +1868,7 @@
     },
     backupCenter: () => {
       pendingBackup = null;
+      pendingEncryptedBackup = null;
       return backupDialog();
     },
     exportFullBackup,
@@ -1839,6 +1876,7 @@
       $('#importBackupInput').value = '';
       $('#importBackupInput').click();
     },
+    decryptBackupFile,
     applyBackupMerge: () => applyBackupRestore('merge'),
     applyBackupReplace: () => applyBackupRestore('replace'),
     linguistReview: linguistDialog,
