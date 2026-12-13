@@ -1,0 +1,86 @@
+{
+  "note": "Original proposed contracts; not implementation or observed API.",
+  "contracts": [
+    {
+      "name": "createIntake",
+      "signature": "createIntake(tenantId, actorId, input, idempotencyKey) -> Dossier",
+      "input": "natureId, parties[], receivedAt, documents[], optional signingAppointment",
+      "output": "dossierId, status, revision",
+      "errors": "VALIDATION_ERROR, DUPLICATE_IDEMPOTENCY_KEY, FORBIDDEN",
+      "idempotency": "same key + same payload => same dossier; different payload => 409",
+      "evidence": "E02"
+    },
+    {
+      "name": "upsertFact",
+      "signature": "upsertFact(dossierId, factKey, value, source, expectedVersion) -> FactRevision",
+      "input": "typed value, provenance, actor, expectedVersion",
+      "output": "factRevisionId, version",
+      "errors": "STALE_VERSION, INVALID_TYPE, FROZEN_SNAPSHOT",
+      "idempotency": "revision event key; retries return same revision",
+      "evidence": "E05,E11"
+    },
+    {
+      "name": "planClauses",
+      "signature": "planClauses(dossierId, templateFamilyVersion, factsSnapshot) -> ClausePlan",
+      "input": "natureId, facts, clause rules, locale",
+      "output": "ordered clause IDs, conditions, missing facts",
+      "errors": "MISSING_FACT, RULE_CONFLICT",
+      "idempotency": "deterministic for same inputs",
+      "evidence": "E04,E17"
+    },
+    {
+      "name": "saveDraft",
+      "signature": "saveDraft(dossierId, expectedVersion, document, idempotencyKey) -> DraftRevision",
+      "input": "structured document or editor delta",
+      "output": "draftRevisionId, version",
+      "errors": "STALE_VERSION, FROZEN_SNAPSHOT",
+      "idempotency": "same key returns same revision",
+      "evidence": "E04,E16"
+    },
+    {
+      "name": "renderProjection",
+      "signature": "renderProjection(snapshotOrDraftId, outputType, templateVersion, locale, idempotencyKey) -> Artifact",
+      "input": "source revision, projection rules, template version, format",
+      "output": "artifactId, hash, contentType, provenance",
+      "errors": "MISSING_FACT, RULE_CONFLICT, TEMPLATE_INVALID",
+      "idempotency": "same source+output+template+locale+format returns same artifact",
+      "evidence": "E06,E15"
+    },
+    {
+      "name": "freezeAtSignature",
+      "signature": "freezeAtSignature(dossierId, expectedVersion, signatureEvidence) -> SignedSnapshot",
+      "input": "signer identities, signature proof, signedAt, expectedVersion",
+      "output": "snapshotId, hash, immutable facts/clause/template versions",
+      "errors": "NOT_READY, STALE_VERSION, INVALID_SIGNATURE",
+      "idempotency": "same signature event key returns same snapshot",
+      "evidence": "E21,E25"
+    },
+    {
+      "name": "indexContract",
+      "signature": "indexContract(snapshotId, indexInput, idempotencyKey) -> IndexRecord",
+      "input": "index number/year, date, fees, attachments",
+      "output": "indexRecordId, fee calculation version",
+      "errors": "DUPLICATE_INDEX, VALIDATION_ERROR",
+      "idempotency": "unique tenant+year+index; same key returns same record",
+      "evidence": "E08,E18"
+    },
+    {
+      "name": "recordDelivery",
+      "signature": "recordDelivery(artifactId, recipient, method, proof, idempotencyKey) -> Delivery",
+      "input": "recipient reference, method, proof, deliveredAt",
+      "output": "deliveryId",
+      "errors": "ARTIFACT_NOT_FOUND, INVALID_PROOF",
+      "idempotency": "same proof/key returns same delivery",
+      "evidence": "E21,E25"
+    },
+    {
+      "name": "submitIntegration",
+      "signature": "submitIntegration(snapshotId, destination, payload, idempotencyKey) -> IntegrationJob",
+      "input": "destination, payload projection, as_of",
+      "output": "jobId, queued status",
+      "errors": "UNSUPPORTED_DESTINATION, INVALID_PAYLOAD",
+      "idempotency": "outbox + unique job key; retries do not duplicate external side effects",
+      "evidence": "E09,E10"
+    }
+  ]
+}

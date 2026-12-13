@@ -1,0 +1,33 @@
+{
+  "checks": {
+    "json_parse": true,
+    "audit_schema": true,
+    "projection_dimensions": true,
+    "projection_unknown_rule": true,
+    "har_entries": true,
+    "har_no_cookies": true,
+    "js_count": true,
+    "screens_count": true,
+    "known_personal_names_found": false,
+    "html_offline_resources": true,
+    "report_pdf_exists": true,
+    "mermaid_state_diagram": true
+  },
+  "json_files": 22,
+  "json_errors": [],
+  "projection_status_counts": {
+    "verbatim": 0,
+    "recomputed": 2,
+    "omitted": 0,
+    "different-wording": 0,
+    "snapshot-at-sign": 0,
+    "unknown": 1176
+  },
+  "har_entries": 23,
+  "js_bundles": 74,
+  "screenshots": 28,
+  "privacy_scan_files": 36,
+  "privacy_hits": [],
+  "external_html_resources": [],
+  "all_passed": true
+}

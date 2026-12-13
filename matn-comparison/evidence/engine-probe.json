@@ -1,0 +1,85 @@
+{
+  "target": "b996cfe8fa240a3be9347b53b839c648d5016d58",
+  "kind": "read-only characterization; not an acceptance pass",
+  "probes": [
+    {
+      "id": "Q12",
+      "gap": "G05",
+      "result": {
+        "genericExportFromDraft": true,
+        "explicitEnforceableDraft": {
+          "ok": false,
+          "code": "DRAFT_EXPORT_FORBIDDEN",
+          "details": {
+            "state": "DRAFT",
+            "role": "ENFORCEABLE_COPY",
+            "mode": "draft"
+          }
+        }
+      }
+    },
+    {
+      "id": "Q13",
+      "gap": "G02",
+      "result": {
+        "enforceableAtValidated": true,
+        "signatureEvidenceParameter": false
+      }
+    },
+    {
+      "id": "Q14",
+      "gap": "G02",
+      "result": {
+        "editAfterSignedAccepted": true,
+        "revisionAfterEdit": 4,
+        "stateAfterEdit": "SIGNED",
+        "commandReceiptCount": 3,
+        "transitionReceipts": 0
+      }
+    },
+    {
+      "id": "Q15",
+      "gap": "G05",
+      "result": {
+        "tables": [
+          "artifact",
+          "command_receipt",
+          "draft",
+          "export_job",
+          "member",
+          "party_role",
+          "person",
+          "revision",
+          "schema_migrations"
+        ],
+        "exportCommandSupportsRole": false,
+        "exportCommandWithRole": {
+          "ok": false,
+          "code": "INVALID_COMMAND",
+          "details": {}
+        },
+        "exportPinFields": [
+          "draft",
+          "rev",
+          "job",
+          "sha256",
+          "layout",
+          "renderer",
+          "format"
+        ]
+      }
+    },
+    {
+      "id": "Q16",
+      "gap": "G09",
+      "result": {
+        "uiEntityAcceptedByEngine": {
+          "ok": false,
+          "code": "INVALID_COMMAND",
+          "details": {}
+        },
+        "companyAcceptedByEngine": true
+      }
+    }
+  ]
+}

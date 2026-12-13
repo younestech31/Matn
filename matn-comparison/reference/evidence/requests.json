@@ -1,0 +1,264 @@
+{
+  "scope": "Selected authenticated requests only; no login credentials, cookies, names, identity numbers, addresses or clause text.",
+  "requests": [
+    {
+      "id": "H219",
+      "method": "POST",
+      "path": "/ajax/depotacte.php",
+      "status": 200,
+      "request": {
+        "depot_type_act_id": "18",
+        "receipt_date": "2026-12-13",
+        "depot_c1": "[REDACTED]",
+        "depot_c1_tel": "[REDACTED]",
+        "depot_c2": "[REDACTED]",
+        "depot_c2_tel": "[REDACTED]",
+        "depot_value": "",
+        "vn_mois": "",
+        "v_mois": "",
+        "depot_note": "",
+        "depot_date_signateur": "",
+        "action": [
+          "new_actdepot",
+          "calcul"
+        ],
+        "fv_total": "",
+        "fv_method": "espece",
+        "fv_client_name": "[REDACTED]",
+        "fv_motif": "تزويد حساب المكتب"
+      },
+      "response": {
+        "depot_type_act_id": "18",
+        "option": "yes",
+        "d_page": "4",
+        "d_noska": "1",
+        "asl": 0,
+        "noska": 0,
+        "taba3": 240,
+        "tasjil": 1500,
+        "chahr": 2000,
+        "at3abf": 15000,
+        "tva": 2850,
+        "total": 21590,
+        "act_modeles_section": true,
+        "wadi3a": "Y",
+        "erreur": "ok",
+        "act_value": "",
+        "model_counts": {
+          "saved": 9,
+          "category": 2
+        },
+        "document_checklist": "[summarized in report; no personal data]"
+      }
+    },
+    {
+      "id": "H839",
+      "method": "POST",
+      "path": "/ajax/gen_form_clause_v4.php",
+      "status": 200,
+      "request": {
+        "text": "# مثال رصد\n[ثمن البيع] و[ثمن البيع]\n[البائع]\n[المشتري]\n[تاريخ العقد]\n[المحافظة العقارية]",
+        "draft_id": "D1"
+      },
+      "response": {
+        "r": "[REDACTED HTML: sanitized field schema in dom_summary.json]",
+        "schema": {
+          "fields": [
+            "type[]",
+            "input[]",
+            "variable[]",
+            "draft_id",
+            "note_content"
+          ],
+          "duplicate_token": "ثمن البيع",
+          "duplicate_controls": 2,
+          "required": false,
+          "prefill_observed": true,
+          "prefill_values": "[REDACTED]"
+        }
+      }
+    },
+    {
+      "id": "H947",
+      "method": "POST",
+      "path": "/ajax/hisab.php",
+      "status": 200,
+      "request": {
+        "action": [
+          "new_act",
+          "calcul"
+        ],
+        "depotacte_id": "D1",
+        "n_anne": "91",
+        "act_date": "13-12-2026",
+        "count": "1",
+        "act_date_extrat[]": "",
+        "type_act": "18",
+        "c_1": "[REDACTED]",
+        "c_2": "[REDACTED]",
+        "act_value": "1,000,000",
+        "vn_mois": "",
+        "v_mois": "",
+        "act_value_2": "0",
+        "page": "4",
+        "copy": "1",
+        "wilaya": "",
+        "wadi3a_prps": "0",
+        "wadi3a_value": "0",
+        "hisab_autre_frais": "0",
+        "hisab_unite_travail": "0",
+        "hisab_consultation": "0",
+        "hisab_frais_dossier": "0",
+        "hisab_auto": "hisab_auto_on",
+        "hisab_asl": "0",
+        "hisab_noska": "0",
+        "hisab_taba3": "240",
+        "hisab_tasjil": "1500",
+        "hisab_chahr": "2000",
+        "hisab_at3abf": "15000",
+        "hisab_tva": "2850",
+        "hisab_boal": "0",
+        "hisab_pub_journal": "0",
+        "hisab_pub_general": "0",
+        "hisab_frais_office": "0",
+        "hisab_total": "21590"
+      },
+      "response": {
+        "depot_type_act_id": "18",
+        "option": "yes",
+        "d_page": "4",
+        "d_noska": "1",
+        "asl": 0,
+        "noska": 0,
+        "taba3": 240,
+        "tasjil": 50000,
+        "chahr": 10000,
+        "at3abf": 25000,
+        "tva": 4750,
+        "total": 89990,
+        "wadi3a": "Y",
+        "erreur": "ok",
+        "act_value": "1,000,000",
+        "tasjil_taux": "نسبي 5%",
+        "chahr_taux": "نسبي 1%",
+        "taba3_taux": "أصل + نسخ",
+        "type_at3ab": "500000 الأولى بـ3% | 500000 الثانية بـ2% | ما زاد بـ1%",
+        "total_formatted": "89,990.00",
+        "total_words_ar": "تسعة و ثمانون ألف و تسعمائة و تسعون دينار جزائري",
+        "act_name": "بيع عقار",
+        "chahr_t": "N",
+        "ihtiyat": "no"
+      }
+    },
+    {
+      "id": "H1568",
+      "method": "POST",
+      "path": "/ajax/depotacte.php",
+      "status": 200,
+      "request": {
+        "depot_type_act_id": "137",
+        "receipt_date": "2026-12-13",
+        "depot_c1": "[REDACTED]",
+        "depot_c1_tel": "[REDACTED]",
+        "depot_c2": "[REDACTED]",
+        "depot_c2_tel": "[REDACTED]",
+        "depot_value": "",
+        "vn_mois": "",
+        "v_mois": "",
+        "depot_note": "",
+        "depot_date_signateur": "",
+        "action": [
+          "new_actdepot",
+          "calcul"
+        ],
+        "fv_total": "",
+        "fv_method": "espece",
+        "fv_client_name": "[REDACTED]",
+        "fv_motif": "تزويد حساب المكتب"
+      },
+      "response": {
+        "depot_type_act_id": "137",
+        "option": "yes",
+        "d_page": "2",
+        "d_noska": "2",
+        "asl": 0,
+        "noska": 0,
+        "taba3": 180,
+        "tasjil": 10000,
+        "chahr": 0,
+        "at3abf": 10000,
+        "tva": 1900,
+        "total": 22080,
+        "act_modeles_section": true,
+        "wadi3a": "Y",
+        "erreur": "ok",
+        "act_value": "",
+        "model_counts": {
+          "saved": 2,
+          "category": 33
+        },
+        "document_checklist": [
+          "محضر الجمعية العامة الغير العادية التأسيسية",
+          "شهادة التسمية من CNRC",
+          "عقد الإيجار أو عقد ملكية",
+          "رأس مال الشركة"
+        ]
+      }
+    },
+    {
+      "id": "H1569",
+      "method": "POST",
+      "path": "/ajax/depotacte.php",
+      "status": 200,
+      "request": {
+        "depot_type_act_id": "2",
+        "receipt_date": "2026-12-13",
+        "depot_c1": "[REDACTED]",
+        "depot_c1_tel": "[REDACTED]",
+        "depot_c2": "[REDACTED]",
+        "depot_c2_tel": "[REDACTED]",
+        "depot_value": "",
+        "vn_mois": "",
+        "v_mois": "",
+        "depot_note": "",
+        "depot_date_signateur": "",
+        "action": [
+          "new_actdepot",
+          "calcul"
+        ],
+        "fv_total": "22080",
+        "fv_method": "espece",
+        "fv_client_name": "[REDACTED]",
+        "fv_motif": "تزويد حساب المكتب"
+      },
+      "response": {
+        "depot_type_act_id": "2",
+        "option": "no",
+        "d_page": "2",
+        "d_noska": "1",
+        "asl": 0,
+        "noska": 0,
+        "taba3": 120,
+        "tasjil": 1500,
+        "chahr": 0,
+        "at3abf": 3000,
+        "tva": 570,
+        "total": 5190,
+        "act_modeles_section": true,
+        "wadi3a": "N",
+        "erreur": "ok",
+        "act_value": "",
+        "model_counts": {
+          "saved": 0,
+          "category": 10
+        },
+        "document_checklist": [
+          "شهادة ميلاد الهالك",
+          "شهادة وفاة الهالك",
+          "شهادة عائلية للهالك",
+          "نسخة عن بطاقة التعريف الوطنية لطالب الفريضة"
+        ]
+      }
+    }
+  ]
+}

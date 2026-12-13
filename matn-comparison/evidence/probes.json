@@ -1,0 +1,188 @@
+{
+  "target": "b996cfe8fa240a3be9347b53b839c648d5016d58",
+  "kind": "read-only characterization; not an acceptance pass",
+  "probes": [
+    {
+      "id": "Q01",
+      "gap": "G01",
+      "result": {
+        "contractTypes": 7,
+        "standard": 5,
+        "lab": 2,
+        "namedDomainTypes": [
+          "sale_real_estate",
+          "rent_residential",
+          "debt_ack",
+          "commercial_lease"
+        ],
+        "clauses": 25,
+        "variables": 23,
+        "roles": 15,
+        "companyType": false,
+        "inheritanceType": false,
+        "agencyType": false,
+        "fieldKinds": [
+          "person",
+          "text",
+          "date",
+          "money",
+          "area",
+          "number",
+          "duration",
+          "code"
+        ]
+      }
+    },
+    {
+      "id": "Q02",
+      "gap": "G02",
+      "result": {
+        "signedState": "SIGNED",
+        "signatureEvidence": false,
+        "signedSnapshot": false,
+        "factsHash": false,
+        "editAfterSignedAccepted": true,
+        "editAfterSignedRevision": 4,
+        "validatedWithoutReady": true,
+        "enforceableAtDraft": false,
+        "enforceableAtValidated": true
+      }
+    },
+    {
+      "id": "Q03",
+      "gap": "G03",
+      "result": {
+        "legacySaleContractType": null,
+        "legacySaleClauseCode": null,
+        "catalogSaleContractType": "sale_real_estate",
+        "catalogSaleClauseCode": "SALE_REAL_ESTATE.PARTIES",
+        "sourceRoundtripClauseCode": null,
+        "sourceRoundtripSameSectionId": true
+      }
+    },
+    {
+      "id": "Q04",
+      "gap": "G04",
+      "result": {
+        "catalogSaleIncludesPreemptionByDefault": false,
+        "fieldExistsByDefault": false,
+        "conditionalWithFieldMissingVisible": true,
+        "conditionalWithEmptyFieldVisible": false,
+        "conditionalWithFilledFieldVisible": true
+      }
+    },
+    {
+      "id": "Q05",
+      "gap": "G05",
+      "result": {
+        "groups": {
+          "original": [
+            "ORIGINAL",
+            "ENFORCEABLE_COPY"
+          ],
+          "standard": [
+            "REFERENCE_COPY",
+            "SIMPLE_COPY",
+            "TAX_SITUATION",
+            "MEETING_MINUTES"
+          ],
+          "extract": [
+            "EXTRACT",
+            "SALE_CERT",
+            "PURCHASE_CERT",
+            "LAND_REG_EXTRACT",
+            "MORTGAGE_INSCRIPTION",
+            "BOAL",
+            "MARRIAGE_NOTICE",
+            "GIFT_EXTRACT",
+            "RENT_EXTRACT"
+          ]
+        },
+        "sameJobForRepeatedLegacyProfile": true,
+        "jobFields": [
+          "copyRole",
+          "error",
+          "id",
+          "key",
+          "layoutVersion",
+          "rev",
+          "sha256",
+          "startedAt",
+          "status",
+          "type"
+        ],
+        "registrationCopy": false,
+        "publicationCopy": false
+      }
+    },
+    {
+      "id": "Q06",
+      "gap": "G06",
+      "result": {
+        "freshTemplateRetainsPartySnapshot": true,
+        "portableRetainsPartySnapshot": true,
+        "storeTemplateRetainsPartySnapshot": true,
+        "fieldValuesCleared": true
+      }
+    },
+    {
+      "id": "Q07",
+      "gap": "G07",
+      "result": {
+        "structuredPriceOutsideOmittedClauseRedacted": true,
+        "syntheticLiteralRemains": true,
+        "sourcePriceRemainsInOriginal": true,
+        "originalPriceSectionPresent": true,
+        "extractPriceSectionPresent": false
+      }
+    },
+    {
+      "id": "Q08",
+      "gap": "G08",
+      "result": {
+        "head": 31,
+        "historyLength": 30,
+        "firstRetainedRevision": 2,
+        "verifyChainOnWindow": true,
+        "checked": 30,
+        "historyIsFull": false
+      }
+    },
+    {
+      "id": "Q09",
+      "gap": "G01",
+      "result": {
+        "typeVisibleBeforeReload": true,
+        "typeVisibleAfterModuleReload": false
+      }
+    },
+    {
+      "id": "Q10",
+      "gap": "G04",
+      "result": {
+        "grammarReturnsError": true,
+        "rolePreparationReturnsErrors": false,
+        "visibleDespiteMissingRuleField": true
+      }
+    },
+    {
+      "id": "Q11",
+      "gap": "G09",
+      "result": {
+        "uiKind": "entity",
+        "uiKinds": [
+          "individual",
+          "group",
+          "entity"
+        ],
+        "sqliteKinds": [
+          "individual",
+          "group",
+          "company",
+          "minor",
+          "representative"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+flowchart LR
+  F[Canonical Facts + provenance] --> P[Projection Rules]
+  C[Clause Plan + conditions] --> P
+  T[Template Family + version] --> R[Render Engine]
+  P --> R
+  S[Signed Snapshot - immutable] --> R
+  R --> D[مسودة]
+  R --> O[الأصل - authoritative original]
+  R --> X[مستخرج العقد]
+  R --> RC[نسخة التسجيل]
+  R --> PC[نسخة الإشهار]
+  R --> PUB[إجراء الشهر]
+  R --> FIS[وضعية جبائية]
+  R --> SALE[شهادة بيع]
+  R --> OTHER[مخرجات أخرى]
+  R --> A[Artifact + hash + manifest]

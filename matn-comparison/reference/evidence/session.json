@@ -1,0 +1,28 @@
+{
+  "authenticated": true,
+  "login_url": "https://app.localnotaire.com/index",
+  "redirect_after_login": "https://app.localnotaire.com/index.php",
+  "remember_me": {
+    "checked": true,
+    "persistent_cookies_observed": true,
+    "cookie_values_included": false,
+    "restart_survival_tested": false
+  },
+  "application_version": "2.6.49",
+  "editor_version": "4.x",
+  "language": "ar",
+  "direction": "RTL",
+  "account_context": "حساب مكتب؛ لم يُثبت أنه بيئة تجريبية معزولة",
+  "mutations": {
+    "save_clicked": false,
+    "template_duplicate_clicked": false,
+    "output_generation_clicked": false,
+    "index_save_clicked": false,
+    "deletion_clicked": false,
+    "synthetic_probes": [
+      "استمارة المتغيرات في الذاكرة فقط",
+      "حساب رسوم بقيمة 1000000 دون حفظ"
+    ]
+  },
+  "privacy": "أُزيلت أسماء الأشخاص وأرقام الهوية والعناوين وقيم الجلسة من مرفقات التقرير؛ أُخفي نص العقد والبنود."
+}

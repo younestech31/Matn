@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-label="Containers">
+<defs><marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#8ba3ae"/></marker></defs>
+<rect width="1200" height="760" fill="#ffffff"/>
+<text x="600" y="40" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="28" font-weight="bold" fill="#183246">المعمارية — Containers</text>
+<rect x="400" y="70" width="400" height="65" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="600.0" y="94.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">واجهة عربية RTL</text>
+<text x="600.0" y="119.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Web / PWA</text>
+<path d="M600,135 L600,180" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="400" y="180" width="400" height="65" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="600.0" y="204.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">API / BFF</text>
+<text x="600.0" y="229.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Commands + Queries</text>
+<path d="M450,245 L180,320" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M550,245 L450,320" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M650,245 L750,320" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M750,245 L1020,320" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="40" y="320" width="260" height="75" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="170.0" y="349.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Workflow Service</text>
+<text x="170.0" y="374.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">State machine + events</text>
+<rect x="340" y="320" width="260" height="75" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="470.0" y="349.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Canonical Facts</text>
+<text x="470.0" y="374.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Party / asset registry</text>
+<rect x="640" y="320" width="260" height="75" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="770.0" y="349.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Clause + Template</text>
+<text x="770.0" y="374.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Versions + rules</text>
+<rect x="940" y="320" width="220" height="75" rx="14" fill="#e8f5f8" stroke="#126d8a" stroke-width="2"/>
+<text x="1050.0" y="349.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Projection / Render</text>
+<text x="1050.0" y="374.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">DOCX / PDF</text>
+<path d="M170,395 L320,500" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M470,395 L470,500" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M770,395 L770,500" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M1050,395 L930,500" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="200" y="500" width="420" height="75" rx="14" fill="#e8f5ef" stroke="#26765a" stroke-width="2"/>
+<text x="410.0" y="529.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">PostgreSQL</text>
+<text x="410.0" y="554.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Events + facts + revisions</text>
+<rect x="650" y="500" width="380" height="75" rx="14" fill="#e8f5ef" stroke="#26765a" stroke-width="2"/>
+<text x="840.0" y="529.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Object Storage</text>
+<text x="840.0" y="554.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Artifacts + checksums</text>
+<path d="M410,575 L410,650" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M840,575 L840,650" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="200" y="650" width="420" height="75" rx="14" fill="#fff3df" stroke="#b86a12" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="410.0" y="679.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Outbox / Queue</text>
+<text x="410.0" y="704.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">Retries + idempotency</text>
+<rect x="650" y="650" width="380" height="75" rx="14" fill="#fff3df" stroke="#b86a12" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="840.0" y="679.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="bold" fill="#183246">Integration Adapters</text>
+<text x="840.0" y="704.5" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="normal" fill="#526879">التسجيل / الشهر / الضرائب</text>
+<path d="M620,687 L650,687" fill="none" stroke="#8ba3ae" stroke-width="2" marker-end="url(#arr)"/>
+<text x="600" y="745" text-anchor="middle" direction="rtl" unicode-bidi="plaintext" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="normal" fill="#526879">RBAC + Audit Trail عَبْر جميع الحاويات</text>
+</svg>

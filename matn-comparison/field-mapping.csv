@@ -1,0 +1,32 @@
+id,reference_field,reference_names,matn_mapping,status,note,gap,reference_evidence
+F01,طبيعة العقد,depot_type_act_id / type_act / type_acte,contractTypeId,جزئي,كتالوج sale_real_estate/rent_residential/debt_ack/commercial_lease/blank_draft؛ لا فروع استقبال أو شركة/فريضة,G01,E02 / E13
+F02,تاريخ الاستقبال,receipt_date,—,غير موجود,لا receivedAt أو Dossier؛ وقت المراجعة ليس تاريخ الاستقبال,G01,E02
+F03,تاريخ العقد,act_date / date_acte,date,جزئي,حقل date في البيع؛ لا فصل رسمي بين تاريخ العقد والتوقيع والفهرسة,G02,E08 / E11
+F04,موعد التوقيع,depot_date_signateur,—,غير موجود,لا موعد توقيع مستقل؛ stateLog ليس موعدًا,G02,E02 / E21
+F05,رقم الفهرس,n_anne / num_acte,ref / reference,جزئي,مرجع مستند حر لا دفتر فهرس أو فريدية مكتب/سنة,G11,E08 / E11
+F06,الطرف الأول,depot_c1 / c_1,seller / owner / debtor / partyRoles,جزئي,أسماء حقول ودور؛ registry party محلي، ليس مصدر هوية موثقًا,G09,E02 / E05 / E08
+F07,الطرف الثاني,depot_c2 / c_2,buyer / tenant / lender / partyRoles,جزئي,حقل/دور؛ هوية مستقلة تحتاج ربطًا وتنظيمًا,G09,E02 / E08
+F08,قيمة العقد,depot_value / act_value,price / rent / total,جزئي,قيمة decimal داخل المسودة؛ لا حقيقة مشتركة أو فهرس,G07,E02 / E08 / E11
+F09,الصفحات والنسخ,page / copy / pages_acte / d_page / d_noska,—,غير موجود,لا pages/copy في فهرس؛ عدد فقرات DOCX ليس صفحات مخرجات,G11,E08 / E11
+F10,حالة اكتمال الملف,depot_complete,assess.ready / VALIDATED,جزئي,جاهزية الحقول؛ لا تكامل ملف/مرفقات أو بوابة انتقال,G02,E03 / E14
+F11,الولاية والمحافظة,wilaya / mohafada / pub_conserv,city,جزئي,نص مدينة؛ لا محافظة/ولاية مرجعية أو ربط جهة,G01,E08 / E11
+F12,الوديعة,wadi3a / wadi3a_prps / wadi3a_value / khoms_value,—,غير موجود,لا wadi3a أو نسبة/مبلغ وديعة؛ tariffNote نص فقط,G11,E08 / E11 / E13
+F13,الرسوم والمجموع,hisab_* / tasjil_tax / pub_tax / timbre_tax / total,—,غير موجود,لا حساب رسوم/خمس؛ TAX_SITUATION عنوان/دور فقط,G07,E08 / E11
+F14,نص المسودة,acte_v4 / new_clause,sections[].text / C.source,موجود,نص مهيكل وبنود؛ لا نسخة من محرر المرجع,G03,E04 / E05
+F15,البند/الشرط,clauseid / title / clause / block / titre,clauseCode / sectionRules / conditionExpr,جزئي,كتالوج وشروط؛ فقد هوية في source وغياب شرط صامت,G03,E04 / E17 / E11
+F16,المتغيرات,variable[] / type[] / input[] / note_content,fields[] / {{key}} / C.reconcile,موجود,مفتاح ثابت وقيم موحدة؛ تباينات C.reconcile لا تختار بصمت,G07,E05
+F17,أنواع المتغيرات,text / number1letter / montant / date / datewithoutletters / dureemois / dureejours / superficie / nae / achkas / chahid / person_moral,person/text/date/money/area/number/duration/code,جزئي,8 أنواع؛ لا number1letter أو achkas أو chahid أو person_moral كأنواع مستقلة,G09,E05
+F18,معلومات المكتب,office_name / office_addr / office_wilaya / office_tel / office_mail,—,غير موجود,لا office profile؛ الثابت مستخدم المكتب ليس هوية,G08,E11
+F19,معلومات الدفع,cheq_num / cheque_amount / cheq_tireur / beneficiaire / compte_beneficiaire,—,غير موجود,لا دفع/شيك/مستفيد في نواة المحرر أو SQLite,G11,E11 / E06
+F20,أصل الملكية والبيع,asl_milkiya / date_iktissab / prix_iktissab / date_tasjil_origine,—,غير موجود,لا سجل أصل ملكية/تاريخ اقتناء؛ address نص فقط,G09,E11
+F21,موضوع المعاملة والعقار,objet_transaction / adresse_exacte,address / purpose,جزئي,عنوان العقار ونص الغرض؛ لا سجل عقار مستقل,G09,E11
+F22,هوية البائع والمشتري,identite_vendeur / identite_acheteur,partyRoles / person,جزئي,سجل أطراف/لقطات؛ هوية بائع/مشتري ليست مطابقة لحقول المرجع,G09,E11
+F23,ثمن البيع والخمس,prix_vente / khoms_value,price,جزئي,قيمة البيع فقط؛ لا khoms_value أو سعر اقتناء,G07,E11
+F24,فقرات الوضعية,fiscal_par1..fiscal_par5,—,غير موجود,لا fiscal_par1..5 أو محرك جبائي,G11,E11 / E10
+F25,تاريخ التوليد,today_date / today_year,today / generatedAt / time,جزئي,تاريخ وقت النظام للمراجعة/الإخراج؛ لا رمز today_date مع سياسة توليد موثقة,G07,E11
+F26,مراجع التسجيل/الشهر,tasjil_acte / tasjil_date / pub_conserv / pub_tax,REGISTERED / PUBLISHED / stateLog,جزئي,حالات فقط؛ لا مرجع جهة/تاريخ/رسوم تسجيل أو شهر,G11,E09 / E10 / E11
+F27,مرجع التنسيق,reference,docStyle / masterStyle / referenceDoc,جزئي,وراثة تنسيق؛ لا فحص قالب جهة/إصدار مخرج مستقل,G03,E06
+F28,معرّف النموذج/القالب,modele / act_modele_id / act_templates_type,contractTypeId / templateId / familyId / version,جزئي,قوالب محلية/محمولة؛ لا تطابق مع نموذج المرجع,G03,E07 / E15 / E24
+F29,مرفقات الملف,depot_files[] / depot_upload[],—,غير موجود,لا attachments أو رفع مرفقات من استقبال؛ لا نسخ مرفقات فعلية,G11,E02 / E03 / E08
+F30,توقيع/تسليم فعلي,signature_event / delivery_event,SIGNED / stateLog / events,جزئي,تغيير حالة يدوي لا توقيع/دليل؛ events إخراج لا تسليم,G02,E21 / E25
+F31,إصدار/تجميد/بصمة,revision / snapshot_id / hash / idempotency_key,rev / sha256 / prevHash / command_receipt,جزئي,مراجعات/إيصالات وpin موجودة؛ لا signed snapshot كامل أو event log عام,G02,E25

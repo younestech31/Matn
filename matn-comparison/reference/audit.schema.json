@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sanitized Notary Audit",
+  "type": "object",
+  "required": ["summary", "evidence", "fields", "outputs", "clause_roles", "events", "principles", "function_contracts", "proposed_tables", "projection_matrix", "proposed_projection"],
+  "properties": {
+    "summary": {"type": "object", "required": ["date", "locale", "direction", "scope", "observed_version", "editor_version", "evidence_count", "fields", "outputs", "projection_cells", "events", "principles", "mutations", "har", "privacy"]},
+    "evidence": {"type": "array", "items": {"type": "object", "required": ["id", "title", "observed", "inferred", "unknown", "confidence", "sources"], "properties": {"confidence": {"enum": ["high", "medium", "low"]}}}},
+    "fields": {"type": "array", "items": {"type": "object", "required": ["id", "name", "observed_names", "type", "layer", "confidence", "evidence"]}},
+    "outputs": {"type": "array", "items": {"type": "object", "required": ["id", "name", "key", "where", "evidence", "status"]}},
+    "clause_roles": {"type": "array"},
+    "events": {"type": "array"},
+    "principles": {"type": "array"},
+    "function_contracts": {"type": "array"},
+    "proposed_tables": {"type": "array"},
+    "projection_matrix": {"type": "object", "required": ["file", "statuses", "cells"]},
+    "proposed_projection": {"type": "array"}
+  }
+}

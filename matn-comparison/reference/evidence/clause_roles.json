@@ -1,0 +1,243 @@
+{
+  "note": "Roles grouped from 32 sidebar headings; no clause text copied. Examples are original, non-legal illustrations.",
+  "roles": [
+    {
+      "id": "R01",
+      "role": "التعريف بالأطراف",
+      "occurrences": 2,
+      "consumes": "الأطراف/الصفة/التمثيل",
+      "output_scope": "الأصل والمسودة مرشحة؛ باقي المخرجات unknown",
+      "original_example": "يُسجَّل اسم الطرف المعني وفق بيانات الهوية المعتمدة.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R02",
+      "role": "الإشهاد",
+      "occurrences": 2,
+      "consumes": "الأطراف/الواقعة/التاريخ",
+      "output_scope": "unknown",
+      "original_example": "يُثبت هذا السطر واقعة محددة دون إضافة تفسير قانوني.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R03",
+      "role": "التسجيل",
+      "occurrences": 2,
+      "consumes": "مرجع/تاريخ/رسوم التسجيل",
+      "output_scope": "unknown",
+      "original_example": "يُذكر مرجع التسجيل عند توفره من سجل الإجراء.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R04",
+      "role": "التفويض",
+      "occurrences": 2,
+      "consumes": "الطرف المفوِّض/النطاق",
+      "output_scope": "unknown",
+      "original_example": "يُحدد نطاق التفويض فقط وفق البيانات المعتمدة.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R05",
+      "role": "التنبيه",
+      "occurrences": 1,
+      "consumes": "موضوع التنبيه/الطرف",
+      "output_scope": "unknown",
+      "original_example": "يُعرض تنبيه تشغيلي مرتبط بالعقد عند استيفاء شرطه.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R06",
+      "role": "الموطن",
+      "occurrences": 2,
+      "consumes": "عنوان الطرف/المحافظة",
+      "output_scope": "unknown",
+      "original_example": "يُستخدم العنوان المعتمد للطرف في موضع الموطن.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R07",
+      "role": "التأمين",
+      "occurrences": 1,
+      "consumes": "معلومات التأمين إن وجدت",
+      "output_scope": "unknown",
+      "original_example": "يُدرج تأكيد التأمين إذا كان حقله متاحاً للعقد.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R08",
+      "role": "الشهر العقاري",
+      "occurrences": 2,
+      "consumes": "العقار/المحافظة/مرجع الشهر",
+      "output_scope": "unknown",
+      "original_example": "يُربط إجراء الشهر بالعقار المحدد دون افتراض اكتماله.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R09",
+      "role": "تلاوة القوانين",
+      "occurrences": 2,
+      "consumes": "مرجع قانوني/تاريخ/حالة التلاوة",
+      "output_scope": "unknown",
+      "original_example": "يُثبت سرد المرجع القانوني دون نسخ نصه هنا.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R10",
+      "role": "تسليم المستندات",
+      "occurrences": 2,
+      "consumes": "قائمة مرفقات/مستلم/تاريخ",
+      "output_scope": "unknown",
+      "original_example": "يُسجل المستند المسلّم واسم مستلمه في سجل التسليم.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R11",
+      "role": "الحالة المدنية",
+      "occurrences": 2,
+      "consumes": "بيانات الطرف/الصفة",
+      "output_scope": "unknown",
+      "original_example": "يُعرض وصف الحالة المدنية من سجل الطرف المعتمد.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R12",
+      "role": "الثمن",
+      "occurrences": 2,
+      "consumes": "act_value/العملة/صيغة المبلغ",
+      "output_scope": "unknown",
+      "original_example": "يُستعمل مبلغ العقد المسجل في حقل الثمن.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R13",
+      "role": "الملكية والانتفاع",
+      "occurrences": 2,
+      "consumes": "العقار/الحق/الصفة",
+      "output_scope": "unknown",
+      "original_example": "يُربط وصف الحق بالعقار المحدد في سجل المعطيات.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R14",
+      "role": "الشروط والتكاليف",
+      "occurrences": 2,
+      "consumes": "شروط/رسوم/توزيع",
+      "output_scope": "unknown",
+      "original_example": "يُعرض شرط التكلفة من قاعدة رسوم معتمدة للعقد.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R15",
+      "role": "أصل الملكية",
+      "occurrences": 3,
+      "consumes": "مرجع سند/تاريخ/مالك سابق",
+      "output_scope": "unknown",
+      "original_example": "يُذكر مرجع سند الملكية دون إعادة كتابة السند.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R16",
+      "role": "التعيين",
+      "occurrences": 2,
+      "consumes": "صفة/وظيفة/مرجع",
+      "output_scope": "unknown",
+      "original_example": "يُحدد صفة المعيّن وفق البيانات المرتبطة بالعقد.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    },
+    {
+      "id": "R17",
+      "role": "الإثبات الختامي",
+      "occurrences": 1,
+      "consumes": "وقائع/تاريخ/تأكيد",
+      "output_scope": "unknown",
+      "original_example": "يُختم سجل الوقائع بتأكيد قابل للتدقيق.",
+      "appearance": "ظهر في ملف بيع عقار D1؛ شرط إدراج تلقائي Unknown",
+      "freeze": "Unknown",
+      "evidence": [
+        "E04",
+        "E17"
+      ]
+    }
+  ]
+}

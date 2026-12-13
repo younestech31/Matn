@@ -1,0 +1,289 @@
+{
+  "scope": "Findings from session-loaded inline JS and bundles only. No server source claimed.",
+  "items": [
+    {
+      "id": "J01",
+      "source": "inline /lafiche?page=detail_depot",
+      "route": "ajax/gen_form_clause_v4.php",
+      "method": "POST",
+      "payload": [
+        "text",
+        "draft_id"
+      ],
+      "response": [
+        "r"
+      ],
+      "layer": "Observed",
+      "note": "Synthetic probe executed; no save."
+    },
+    {
+      "id": "J02",
+      "source": "inline /lafiche?page=detail_depot",
+      "route": "ajax/clause_variable_v4.php",
+      "method": "POST",
+      "payload": [
+        "type[]",
+        "input[]",
+        "variable[]",
+        "draft_id",
+        "note_content"
+      ],
+      "response": [
+        "new_clause"
+      ],
+      "layer": "Inferred",
+      "note": "Handler observed in JS; not executed."
+    },
+    {
+      "id": "J03",
+      "source": "inline /lafiche?page=detail_depot",
+      "route": "ajax/update_act_clauses_doucment_v4.php",
+      "method": "POST",
+      "payload": [
+        "clauseid",
+        "title",
+        "clause"
+      ],
+      "layer": "Inferred",
+      "note": "Checkbox change handler; not executed; output scope unknown."
+    },
+    {
+      "id": "J04",
+      "source": "inline /lafiche?page=detail_depot",
+      "route": "ajax/clause_draft_position.php",
+      "method": "POST",
+      "payload": "jQuery sortable serialized list",
+      "layer": "Inferred",
+      "note": "Handler observed; not executed."
+    },
+    {
+      "id": "J05",
+      "source": "inline /lafiche?page=detail_depot",
+      "route": "current URL",
+      "method": "POST",
+      "payload": [
+        "action=edit_acte_v4",
+        "act_clause_brouillon_bid",
+        "acte_v4",
+        "ajax_autosave=1"
+      ],
+      "layer": "Inferred",
+      "note": "Debounced 2.5s autosave code; no editor change executed."
+    },
+    {
+      "id": "J06",
+      "source": "inline /elkatib?type_act=18&page=clause&modele={model}",
+      "route": "current URL",
+      "method": "POST",
+      "payload": [
+        "action=update_original_text",
+        "act_modele_id",
+        "type_act",
+        "acte_v4",
+        "ajax_autosave=1"
+      ],
+      "layer": "Inferred",
+      "note": "Model autosave code; not executed."
+    },
+    {
+      "id": "J07",
+      "source": "inline /lafiche",
+      "route": "ajax/hisab.php",
+      "method": "POST",
+      "payload": [
+        "action=calcul",
+        "type_act",
+        "act_value",
+        "page",
+        "copy",
+        "hisab_auto",
+        "hisab_*"
+      ],
+      "response": [
+        "d_page",
+        "d_noska",
+        "asl",
+        "noska",
+        "taba3",
+        "tasjil",
+        "chahr",
+        "at3abf",
+        "tva",
+        "total",
+        "total_words_ar"
+      ],
+      "layer": "Observed",
+      "note": "Synthetic amount 1000000; no save."
+    },
+    {
+      "id": "J08",
+      "source": "inline /lafiche?page=depotacte",
+      "route": "ajax/depotacte.php",
+      "method": "POST",
+      "payload": [
+        "action=calcul",
+        "depot_type_act_id",
+        "receipt_date",
+        "depot_value"
+      ],
+      "response": [
+        "d_page",
+        "d_noska",
+        "taba3",
+        "tasjil",
+        "chahr",
+        "at3abf",
+        "tva",
+        "total",
+        "act_modeles_section",
+        "act_modeles_list",
+        "file",
+        "information",
+        "wadi3a"
+      ],
+      "layer": "Observed",
+      "note": "Three natures selected without saving."
+    },
+    {
+      "id": "J09",
+      "source": "assets/js/king-elements.js?v=2.6.49",
+      "route": "ajax/x-depot_c1",
+      "payload": [
+        "pk",
+        "name",
+        "value"
+      ],
+      "options": [
+        {
+          "value": 0,
+          "text": "ملف ناقص"
+        },
+        {
+          "value": 1,
+          "text": "ملف كامل"
+        }
+      ],
+      "layer": "Observed",
+      "note": "Session-loaded JS; state options observed, no change executed."
+    },
+    {
+      "id": "J10",
+      "source": "inline output modal",
+      "route": "/msword_v4",
+      "method": "GET",
+      "query": [
+        "id",
+        "modele",
+        "document"
+      ],
+      "documents": [
+        "acte",
+        "extrait",
+        "extrait_donation",
+        "publication",
+        "attistation",
+        "br4bis",
+        "recu_depot",
+        "proce_verbal"
+      ],
+      "layer": "Observed",
+      "note": "Links observed; generation not executed."
+    },
+    {
+      "id": "J11",
+      "source": "inline output modal",
+      "route": "current URL",
+      "method": "POST",
+      "payload": [
+        "action=download_act_v4",
+        "draft_id"
+      ],
+      "layer": "Observed",
+      "note": "Form observed; not submitted."
+    },
+    {
+      "id": "J12",
+      "source": "inline output modal",
+      "route": "current URL",
+      "method": "POST",
+      "payload": [
+        "action=download_act_pdf",
+        "draft_id"
+      ],
+      "layer": "Observed",
+      "note": "Form observed; not submitted."
+    },
+    {
+      "id": "J13",
+      "source": "inline template modal",
+      "route": "/ajax/onlyoffice_template_save.php",
+      "method": "POST",
+      "payload": [
+        "type"
+      ],
+      "layer": "Inferred",
+      "note": "Handler observed; not executed."
+    },
+    {
+      "id": "J14",
+      "source": "inline editor modal",
+      "route": "/ajax/onlyoffice_save.php",
+      "method": "POST",
+      "payload": [
+        "id",
+        "document"
+      ],
+      "layer": "Inferred",
+      "note": "Handler observed; not executed."
+    },
+    {
+      "id": "J15",
+      "source": "inline registration menu",
+      "route": "/outputpdf/etat_columesadded",
+      "method": "GET",
+      "query": [
+        "id"
+      ],
+      "layer": "Observed",
+      "note": "data-pdflink observed; not executed."
+    },
+    {
+      "id": "J16",
+      "source": "assets/js/acta.js?v=2.6.49.2",
+      "route": "ajax/acta.php",
+      "method": "POST",
+      "payload": [
+        "prompt_id",
+        "act_id",
+        "fileid",
+        "modeleid",
+        "depotacte_id",
+        "ai_options"
+      ],
+      "prompt_ids": {
+        "1": "ملخص",
+        "2": "تحسين OCR",
+        "3": "تحضير نموذج",
+        "4": "وضعية جبائية",
+        "5": "اقتراح اسم",
+        "6": "تحليل شامل",
+        "7": "تحسين مسودة"
+      },
+      "layer": "Inferred",
+      "note": "Handlers observed in loaded JS; no prompt executed."
+    },
+    {
+      "id": "J17",
+      "source": "inline /lafiche?page=detail_depot2",
+      "route": "current URL",
+      "method": "POST",
+      "payload": [
+        "action=update_signature_date",
+        "depotacte_id",
+        "depot_date_signateur"
+      ],
+      "layer": "Observed",
+      "note": "Form observed; empty field clears appointment according to UI. Not submitted."
+    }
+  ]
+}

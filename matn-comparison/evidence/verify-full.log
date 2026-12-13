@@ -1,0 +1,401 @@
+> node --test tests/core.test.js tests/session.test.js tests/tree.test.js tests/features.test.js
+TAP version 13
+# Subtest: 01 | sale: eight definitions, twelve slots, six clauses, one usable document
+ok 1 - 01 | sale: eight definitions, twelve slots, six clauses, one usable document
+  ---
+  duration_ms: 3.955643
+  ...
+# Subtest: 02 | changing one party updates every run, not the clauses or the other party
+ok 2 - 02 | changing one party updates every run, not the clauses or the other party
+  ---
+  duration_ms: 1.419709
+  ...
+# Subtest: 03 | empirical fixture A replayed under the independent rule
+ok 3 - 03 | empirical fixture A replayed under the independent rule
+  ---
+  duration_ms: 0.879002
+  ...
+# Subtest: 04 | empirical fixture B replayed under the independent rule
+ok 4 - 04 | empirical fixture B replayed under the independent rule
+  ---
+  duration_ms: 1.203207
+  ...
+# Subtest: 05 | empirical fixture C replayed under the independent rule
+ok 5 - 05 | empirical fixture C replayed under the independent rule
+  ---
+  duration_ms: 1.759737
+  ...
+# Subtest: 06 | blanks never clear; explicit clear blocks export of a used mandatory field
+ok 6 - 06 | blanks never clear; explicit clear blocks export of a used mandatory field
+  ---
+  duration_ms: 1.449385
+  ...
+# Subtest: 07 | unknown field, invalid proposals and a conflicting group reject atomically
+ok 7 - 07 | unknown field, invalid proposals and a conflicting group reject atomically
+  ---
+  duration_ms: 2.639038
+  ...
+# Subtest: 08 | NFC equivalence accepted; Arabic spelling and diacritics are not guessed
+ok 8 - 08 | NFC equivalence accepted; Arabic spelling and diacritics are not guessed
+  ---
+  duration_ms: 0.312038
+  ...
+# Subtest: 09 | Arabic and Persian decimal input, Algerian presentation, exact string arithmetic
+ok 9 - 09 | Arabic and Persian decimal input, Algerian presentation, exact string arithmetic
+  ---
+  duration_ms: 2.982472
+  ...
+# Subtest: 10 | reject ambiguous grouping, excessive precision, scientific, negative, invalid durations
+ok 10 - 10 | reject ambiguous grouping, excessive precision, scientific, negative, invalid durations
+  ---
+  duration_ms: 0.509284
+  ...
+# Subtest: 11 | a Gregorian date must be real; presentation uses the Algerian month name
+ok 11 - 11 | a Gregorian date must be real; presentation uses the Algerian month name
+  ---
+  duration_ms: 1.676412
+  ...
+# Subtest: 12 | interpolation is one-pass: a field value cannot invoke a second variable or markup
+ok 12 - 12 | interpolation is one-pass: a field value cannot invoke a second variable or markup
+  ---
+  duration_ms: 0.869161
+  ...
+# Subtest: 13 | source round trip keeps definitions, values, clause IDs, alignment, repeated links
+ok 13 - 13 | source round trip keeps definitions, values, clause IDs, alignment, repeated links
+  ---
+  duration_ms: 1.275539
+  ...
+# Subtest: 14 | new bracketed names in source are created once and survive label rename by ID
+ok 14 - 14 | new bracketed names in source are created once and survive label rename by ID
+  ---
+  duration_ms: 2.211443
+  ...
+# Subtest: 15 | reject source without proper headings or with malformed slot syntax
+ok 15 - 15 | reject source without proper headings or with malformed slot syntax
+  ---
+  duration_ms: 1.689116
+  ...
+# Subtest: 16 | invalid marks, missing content, title and dangling refs stop the snapshot
+ok 16 - 16 | invalid marks, missing content, title and dangling refs stop the snapshot
+  ---
+  duration_ms: 11.084482
+  ...
+# Subtest: 17 | unused declarations and optional empty fields are distinguished
+ok 17 - 17 | unused declarations and optional empty fields are distinguished
+  ---
+  duration_ms: 0.337944
+  ...
+# Subtest: 18 | warning, not proof: matching party labels and reverse dates are advisory
+ok 18 - 18 | warning, not proof: matching party labels and reverse dates are advisory
+  ---
+  duration_ms: 0.532239
+  ...
+# Subtest: 19 | strict local project envelope, no duplicate field IDs or names, no dangling imports
+ok 19 - 19 | strict local project envelope, no duplicate field IDs or names, no dangling imports
+  ---
+  duration_ms: 1.503867
+  ...
+# Subtest: 20 | local source limits reject missing or too many clauses, overlong texts, illegal XML
+ok 20 - 20 | local source limits reject missing or too many clauses, overlong texts, illegal XML
+  ---
+  duration_ms: 1.90235
+  ...
+# Subtest: 21 | creating an empty template does not alter the original document or the static words
+ok 21 - 21 | creating an empty template does not alter the original document or the static words
+  ---
+  duration_ms: 0.357692
+  ...
+# Subtest: 22 | same-content commit is a no-op, stale writers cannot replace a head
+ok 22 - 22 | same-content commit is a no-op, stale writers cannot replace a head
+  ---
+  duration_ms: 1.739864
+  ...
+# Subtest: 23 | latest thirty revisions are kept and a restore appends, never rewinds head
+ok 23 - 23 | latest thirty revisions are kept and a restore appends, never rewinds head
+  ---
+  duration_ms: 21.775101
+  ...
+# Subtest: 24 | export pin is deep-frozen, detached, revision-bound and yields deterministic ZIP bytes
+ok 24 - 24 | export pin is deep-frozen, detached, revision-bound and yields deterministic ZIP bytes
+  ---
+  duration_ms: 5.106347
+  ...
+# Subtest: 40 | M17 parties: identical names stay separate, 3 cases (individual/group/rep) work, snapshots stay immutable
+ok 25 - 40 | M17 parties: identical names stay separate, 3 cases (individual/group/rep) work, snapshots stay immutable
+  ---
+  duration_ms: 19.873632
+  ...
+# Subtest: 41 | M18 template versioning: publishing v2 does not alter drafts from v1 and snapshots stay renderable
+ok 26 - 41 | M18 template versioning: publishing v2 does not alter drafts from v1 and snapshots stay renderable
+  ---
+  duration_ms: 4.440826
+  ...
+# Subtest: 42 | M19 grammar inflection, count phrases, conditional clauses, and live cross-references
+ok 27 - 42 | M19 grammar inflection, count phrases, conditional clauses, and live cross-references
+  ---
+  duration_ms: 1.950293
+  ...
+# Subtest: 43 | M20/M22 layoutVersion pinning, artifact deduplication, and immutable internal revision approvals
+ok 28 - 43 | M20/M22 layoutVersion pinning, artifact deduplication, and immutable internal revision approvals
+  ---
+  duration_ms: 6.001452
+  ...
+# Subtest: 44 | M24 Word DOCX import warns on unsupported elements and preserves active field bindings in diff
+ok 29 - 44 | M24 Word DOCX import warns on unsupported elements and preserves active field bindings in diff
+  ---
+  duration_ms: 11.750522
+  ...
+# Subtest: 45 | M16+M19 tree transactions keep ref.<sectionId> cross-reference tokens atomic
+ok 30 - 45 | M16+M19 tree transactions keep ref.<sectionId> cross-reference tokens atomic
+  ---
+  duration_ms: 1.854448
+  ...
+# Subtest: 46 | Protocol \#5 desktop backup verifies SHA-256 integrity, rejects tampering, and restores exact counts/hashes
+ok 31 - 46 | Protocol \#5 desktop backup verifies SHA-256 integrity, rejects tampering, and restores exact counts/hashes
+  ---
+  duration_ms: 39.996179
+  ...
+# Subtest: 47 | C.source/readSource preserves {{ref.<sid>}} while rejecting {{ghost}}; DEFLATE DOCX preserves refs & fields
+ok 32 - 47 | C.source/readSource preserves {{ref.<sid>}} while rejecting {{ghost}}; DEFLATE DOCX preserves refs & fields
+  ---
+  duration_ms: 39.356631
+  ...
+# Subtest: 48 | Protocol \#2 multi-length boundary OOXML check (400-char name, decimal extremes, leap/max dates, bidi, anti-orphan)
+ok 33 - 48 | Protocol \#2 multi-length boundary OOXML check (400-char name, decimal extremes, leap/max dates, bidi, anti-orphan)
+  ---
+  duration_ms: 24.930554
+  ...
+# Subtest: 49 | M18 deleting template version leaves derived drafts intact
+ok 34 - 49 | M18 deleting template version leaves derived drafts intact
+  ---
+  duration_ms: 1.793001
+  ...
+# Subtest: 50 | M16 Tree range replacement across atomic chips preserves structure and NFC
+ok 35 - 50 | M16 Tree range replacement across atomic chips preserves structure and NFC
+  ---
+  duration_ms: 1.652782
+  ...
+# Subtest: 51 | M20 Original vs Extract DOCX isolation, invalid copyRole rejection, and stalled job recovery
+ok 36 - 51 | M20 Original vs Extract DOCX isolation, invalid copyRole rejection, and stalled job recovery
+  ---
+  duration_ms: 31.207917
+  ...
+# Subtest: 52 | M25 offline reviewer never auto-applies, blocks unconfirmed sensitive edits, and preserves tokens
+ok 37 - 52 | M25 offline reviewer never auto-applies, blocks unconfirmed sensitive edits, and preserves tokens
+  ---
+  duration_ms: 4.032395
+  ...
+# Subtest: 53 | M19 agreePhrase covers full Arabic agreement and missing condition fields error explicitly
+ok 38 - 53 | M19 agreePhrase covers full Arabic agreement and missing condition fields error explicitly
+  ---
+  duration_ms: 0.704546
+  ...
+# Subtest: 54 | M20 backup preserves original/extract copyRole on receipts and artifacts
+ok 39 - 54 | M20 backup preserves original/extract copyRole on receipts and artifacts
+  ---
+  duration_ms: 15.337528
+  ...
+# Subtest: 55 | M25 replaces all repeated singular role mentions & M21 verifies footer/headers across copy profiles
+ok 40 - 55 | M25 replaces all repeated singular role mentions & M21 verifies footer/headers across copy profiles
+  ---
+  duration_ms: 3.992007
+  ...
+# Subtest: 56 | M23 60-clause full pipeline (tree edit, grammar rules, assess, render, reviewer, DOCX) stays under 100ms
+ok 41 - 56 | M23 60-clause full pipeline (tree edit, grammar rules, assess, render, reviewer, DOCX) stays under 100ms
+  ---
+  duration_ms: 22.785768
+  ...
+# Subtest: 57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypted backup rejects wrong passphrase or tampering
+ok 42 - 57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypted backup rejects wrong passphrase or tampering
+  ---
+  duration_ms: 333.957345
+  ...
+# Subtest: 58 | W1 + N9 JSON-only contract type registration works without code changes & effectiveVariables varies by documentRole
+ok 43 - 58 | W1 + N9 JSON-only contract type registration works without code changes & effectiveVariables varies by documentRole
+  ---
+  duration_ms: 2.005626
+  ...
+# Subtest: 59 | W2 non-destructive v1 -> v2 template upgrade preserves all edited clauses and adds only new clauses
+ok 44 - 59 | W2 non-destructive v1 -> v2 template upgrade preserves all edited clauses and adds only new clauses
+  ---
+  duration_ms: 2.430656
+  ...
+# Subtest: 60 | W3 EXTRACT redacts 9,000,000 price before snap() & restricted roles block DRAFT until VALIDATED
+ok 45 - 60 | W3 EXTRACT redacts 9,000,000 price before snap() & restricted roles block DRAFT until VALIDATED
+  ---
+  duration_ms: 2.359087
+  ...
+# Subtest: 61 | W4 + W5 chained SHA-256 history, partyRoles sync to doc, tamper detection, & backup round-trip
+ok 46 - 61 | W4 + W5 chained SHA-256 history, partyRoles sync to doc, tamper detection, & backup round-trip
+  ---
+  duration_ms: 22.14169
+  ...
+# Subtest: 62 | W6 signed portable template (matn.template/1) verifies SHA-256 and rejects tampering/duplicates
+ok 47 - 62 | W6 signed portable template (matn.template/1) verifies SHA-256 and rejects tampering/duplicates
+  ---
+  duration_ms: 4.299785
+  ...
+# Subtest: 63 | docStyle inheritance: reference DOCX exports header & Amiri font and passes docStyle on import
+ok 48 - 63 | docStyle inheritance: reference DOCX exports header & Amiri font and passes docStyle on import
+  ---
+  duration_ms: 2.987041
+  ...
+# Subtest: 64 | N7 BiDi isolation splits Latin codes out of RTL runs while preserving Arabic numbers in RTL
+ok 49 - 64 | N7 BiDi isolation splits Latin codes out of RTL runs while preserving Arabic numbers in RTL
+  ---
+  duration_ms: 1.14373
+  ...
+# Subtest: 65 | M26 StorageAdapter decouples session/export/meta logic across local and transport backends
+ok 50 - 65 | M26 StorageAdapter decouples session/export/meta logic across local and transport backends
+  ---
+  duration_ms: 4.001223
+  ...
+# Subtest: 25 | no IndexedDB -> honest volatile state; a diff persists, no-op saves do not diverge
+ok 51 - 25 | no IndexedDB -> honest volatile state; a diff persists, no-op saves do not diverge
+  ---
+  duration_ms: 13.269226
+  ...
+# Subtest: 26 | pending requests serialize; edits while a save is in flight cannot go missing
+ok 52 - 26 | pending requests serialize; edits while a save is in flight cannot go missing
+  ---
+  duration_ms: 5.724168
+  ...
+# Subtest: 27 | independent sessions: stale edit refused, latest data kept, local work can fork
+ok 53 - 27 | independent sessions: stale edit refused, latest data kept, local work can fork
+  ---
+  duration_ms: 11.316549
+  ...
+# Subtest: 28 | grouped keyboard edits: undo, redo, branching undo and no extra revision
+ok 54 - 28 | grouped keyboard edits: undo, redo, branching undo and no extra revision
+  ---
+  duration_ms: 8.570167
+  ...
+# Subtest: 29 | stale receipts do not get mixed into a newer revision; latest 60 receipts survive
+ok 55 - 29 | stale receipts do not get mixed into a newer revision; latest 60 receipts survive
+  ---
+  duration_ms: 18.109352
+  ...
+# Subtest: 30 | refused writes keep dirty state and can be retried without overwriting old content
+ok 56 - 30 | refused writes keep dirty state and can be retried without overwriting old content
+  ---
+  duration_ms: 1.886904
+  ...
+# Subtest: 31 | debounced save commits final text, not every keystroke
+ok 57 - 31 | debounced save commits final text, not every keystroke
+  ---
+  duration_ms: 61.509623
+  ...
+# Subtest: 32 | saved templates contain no field values and do not share mutable references
+ok 58 - 32 | saved templates contain no field values and do not share mutable references
+  ---
+  duration_ms: 1.882355
+  ...
+# Subtest: 33 | tree parse and serialize round-trip mixed Arabic/French, bold spans, fields, and multiline bold
+ok 59 - 33 | tree parse and serialize round-trip mixed Arabic/French, bold spans, fields, and multiline bold
+  ---
+  duration_ms: 1.900472
+  ...
+# Subtest: 34 | toggleBold handles mixed Arabic/French and atomic fields cleanly without empty markers
+ok 60 - 34 | toggleBold handles mixed Arabic/French and atomic fields cleanly without empty markers
+  ---
+  duration_ms: 1.164924
+  ...
+# Subtest: 35 | deleteRange removes atomic field nodes in one step and merges paragraphs cleanly
+ok 61 - 35 | deleteRange removes atomic field nodes in one step and merges paragraphs cleanly
+  ---
+  duration_ms: 0.605658
+  ...
+# Subtest: 36 | insertFragment keeps active field keys, drops unknown keys, and preserves copy/cut plain text
+ok 62 - 36 | insertFragment keeps active field keys, drops unknown keys, and preserves copy/cut plain text
+  ---
+  duration_ms: 0.720061
+  ...
+# Subtest: 37 | insertText, insertField, and cleanHeading sanitize illegal XML/control characters and CRLF/tabs
+ok 63 - 37 | insertText, insertField, and cleanHeading sanitize illegal XML/control characters and CRLF/tabs
+  ---
+  duration_ms: 0.731445
+  ...
+# Subtest: 38 | MatnTree transactions remain valid under MatnCore cleanProject, assess, snap, and DOCX export
+ok 64 - 38 | MatnTree transactions remain valid under MatnCore cleanProject, assess, snap, and DOCX export
+  ---
+  duration_ms: 12.164819
+  ...
+# Subtest: 39 | MatnSession edit and rewind undo/redo preserve tree-edited sections and field bindings cleanly
+ok 65 - 39 | MatnSession edit and rewind undo/redo preserve tree-edited sections and field bindings cleanly
+  ---
+  duration_ms: 5.462649
+  ...
+1..65
+# tests 65
+# suites 0
+# pass 65
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1152.00807
+> /usr/local/bin/python tests/test_engine.py
+test_01_office_isolation_and_reader (__main__.TestEngine.test_01_office_isolation_and_reader) ... ok
+test_02_replay_precedes_revision_check_but_never_permission (__main__.TestEngine.test_02_replay_precedes_revision_check_but_never_permission) ... ok
+test_03_same_key_other_payload_rejected_and_stale_not_written (__main__.TestEngine.test_03_same_key_other_payload_rejected_and_stale_not_written) ... ok
+test_04_equivalent_document_skips_revision_not_receipt (__main__.TestEngine.test_04_equivalent_document_skips_revision_not_receipt) ... ok
+test_05_conflicts_and_invalid_proposals_roll_back_entire_group (__main__.TestEngine.test_05_conflicts_and_invalid_proposals_roll_back_entire_group) ... ok
+test_06_empty_proposal_no_op_explicit_clear_prevents_export (__main__.TestEngine.test_06_empty_proposal_no_op_explicit_clear_prevents_export) ... ok
+test_07_restore_appends_and_keeps_old_revision (__main__.TestEngine.test_07_restore_appends_and_keeps_old_revision) ... ok
+test_08_transaction_receipt_failure_cannot_advance_head (__main__.TestEngine.test_08_transaction_receipt_failure_cannot_advance_head) ... ok
+test_09_immutable_revision_and_forward_only_head (__main__.TestEngine.test_09_immutable_revision_and_forward_only_head) ... ok
+test_10_concurrent_connections_one_wins_one_stale (__main__.TestEngine.test_10_concurrent_connections_one_wins_one_stale) ... ok
+test_11_deduplicated_intent_and_artifact_and_access (__main__.TestEngine.test_11_deduplicated_intent_and_artifact_and_access) ... ok
+test_12_worker_always_renders_pinned_revision_not_latest_head (__main__.TestEngine.test_12_worker_always_renders_pinned_revision_not_latest_head) ... ok
+test_13_renderer_version_mismatch_is_not_silently_substituted (__main__.TestEngine.test_13_renderer_version_mismatch_is_not_silently_substituted) ... ok
+test_14_bad_command_or_project_does_not_create_receipts (__main__.TestEngine.test_14_bad_command_or_project_does_not_create_receipts) ... ok
+test_15_fresh_connection_finds_committed_receipt_after_lost_response (__main__.TestEngine.test_15_fresh_connection_finds_committed_receipt_after_lost_response) ... ok
+test_16_fresh_worker_finds_persistent_intent_after_program_exit (__main__.TestEngine.test_16_fresh_worker_finds_persistent_intent_after_program_exit) ... ok
+test_17_revision_chain_hashes_and_verify_chain (__main__.TestEngine.test_17_revision_chain_hashes_and_verify_chain) ... ok
+test_18_lifecycle_transition_and_draft_export_guard (__main__.TestEngine.test_18_lifecycle_transition_and_draft_export_guard) ... ok
+test_19_reader_refused_all_writes_transitions_and_party_binding (__main__.TestEngine.test_19_reader_refused_all_writes_transitions_and_party_binding) ... ok
+test_20_person_and_party_role_snapshots_stay_isolated_across_versions (__main__.TestEngine.test_20_person_and_party_role_snapshots_stay_isolated_across_versions) ... ok
+test_21_verify_chain_detects_tampered_revision_table (__main__.TestEngine.test_21_verify_chain_detects_tampered_revision_table) ... ok
+test_22_migrates_legacy_v1_database_with_backup_and_chain_backfill (__main__.TestEngine.test_22_migrates_legacy_v1_database_with_backup_and_chain_backfill) ... ok
+test_23_migration_failure_rolls_back_atomically (__main__.TestEngine.test_23_migration_failure_rolls_back_atomically) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 2.266s
+
+OK
+> /usr/local/bin/python tests/ooxml_check.py
+PASS: OOXML XML/rels/RTL/margins audit passed across 5 multi-length & multi-profile samples (sale=14p, dense=122p).
+> /usr/local/bin/python service/demo.py --out /tmp/tmpx2zajaxd/worker.docx
+Created and pinned revision: 1
+Different proposals: CONFLICT ; head: 1
+Changed head: 2 ; identical retry returns cached result: True
+Another writer based on rev 1: STALE
+Produced the earlier pinned revision 1 after head became 2 (18109 bytes).
+DOCX SHA-256: 142a48539e7c83bd602d6a851ee63606dd0807697cdca833efaa0346aec4bea1
+> /usr/local/bin/python tests/spec_check.py
+OK: OpenAPI 3.1 design, JSON Schema 2020-12, 5 portable examples
+OK: five command shapes, five local receipts and a read result matched the proposed schemas. No HTTP server was used.
+> /usr/local/bin/python tests/browser.py --app /tmp/tmpx2zajaxd/Matn-Editor.html --artifacts /tmp/tmpx2zajaxd/ui
+OK 01 | First run: full fictional sale, IndexedDB, six clauses, twelve links
+OK 02 | Sale DOCX: 14 visible body paragraphs exactly equal the preview; parse, CRC, footer and RTL
+OK 03 | Single binding edits all three occurrences; source and links survive auto-save, manual save and reload
+OK 04 | Edited DOCX: HTML/XML-sensitive literal values, Arabic decimal parsing, date, title and multiline body agree
+OK 05 | Restoring an old snapshot appends a new head while preserving earlier history
+OK 06 | Required blank and zero area block both preview download and the direct Word action; audit links focus the error
+OK 07 | Intercepted print call: markup equals the preview; Chromium headless A4 produced a PDF (not physical print proof)
+OK 08 | Portable JSON project import rejects an invalid format and creates a separate document without history
+OK 09 | Saved local template clears typed values and reference while preserving the structure
+OK 10 | Case A: one non-empty value per key fills both positions and saves once
+OK 11 | Case B: group-wide rejection; cancelling discards even the non-conflicting reference edit
+OK 12 | Case C: reverse order also blocks, then explicit choice survives reopen, proposal form and all 8 DOCX paragraphs
+OK 13 | Bracket grammar, duplicate consolidation, field rename by ID, search and per-occurrence navigation
+OK 14 | Editable paragraphs: end-of-line caret, bold selection, alignment, slot insertion and undo/redo
+OK 15 | Clause add, reorder, clone and delete; field add/delete and title metadata persist after reload
+OK 16 | Independent rent and debt starters have separate types, clauses and intentionally empty fields
+OK 17 | Two real tabs share IndexedDB: stale write stopped, local fork preserved, original head intact
+OK 18 | 10 viewport widths 320–1440: no base horizontal overflow; 390px field panel, outline and preview usable
+OK 19 | Sandboxed allow-scripts iframe uses declared temporary memory; preview still usable without IndexedDB
+OK 20 | Zero observed external HTTP(S)/WS requests and zero uncaught page errors during the suite
+PASS | 20 workflows; DOCX paragraph pairs: 36; no external requests.
+PASS: browser and worker exported byte-identical sale r1 files.
+PASS: rebuilt HTML matches, all requested checks passed.
