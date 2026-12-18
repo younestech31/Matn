@@ -70,15 +70,15 @@
       transitionState: (key, targetState, actor, note) =>
         store.transitionState(key, targetState, actor, note),
       approve: (key, rev, reviewer, note) => store.approve(key, rev, reviewer, note),
-      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        store.record(key, rev, type, layoutVersion, sha256, copyRole),
-      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
+      record: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        store.record(key, rev, type, layoutVersion, sha256, copyRole, documentRole),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
         typeof store.recordArtifact === 'function'
-          ? store.recordArtifact(key, rev, type, layoutVersion, sha256, copyRole)
+          ? store.recordArtifact(key, rev, type, layoutVersion, sha256, copyRole, documentRole)
           : Promise.resolve(null),
-      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole, details) =>
         typeof store.enqueueExportJob === 'function'
-          ? store.enqueueExportJob(key, rev, type, layoutVersion, copyRole)
+          ? store.enqueueExportJob(key, rev, type, layoutVersion, copyRole, details)
           : Promise.resolve(null),
       completeExportJob: (jobId, sha256) =>
         typeof store.completeExportJob === 'function'
@@ -140,12 +140,12 @@
       transitionState: (key, targetState, actor, note) =>
         call('drafts.transitionState', { key, targetState, actor, note }),
       approve: (key, rev, reviewer, note) => call('drafts.approve', { key, rev, reviewer, note }),
-      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        call('exports.record', { key, rev, type, layoutVersion, sha256, copyRole }),
-      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        call('exports.recordArtifact', { key, rev, type, layoutVersion, sha256, copyRole }),
-      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
-        call('exports.enqueue', { key, rev, type, layoutVersion, copyRole }),
+      record: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        call('exports.record', { key, rev, type, layoutVersion, sha256, copyRole, documentRole }),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        call('exports.recordArtifact', { key, rev, type, layoutVersion, sha256, copyRole, documentRole }),
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole, details) =>
+        call('exports.enqueue', { key, rev, type, layoutVersion, copyRole, details }),
       completeExportJob: (jobId, sha256) => call('exports.complete', { jobId, sha256 }),
       failExportJob: (jobId, errMsg) => call('exports.fail', { jobId, errMsg }),
       dismissExportJob: (jobId) => call('exports.dismiss', { jobId }),

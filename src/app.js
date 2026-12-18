@@ -1012,7 +1012,7 @@
       ? `<div class="job-banner"><strong>مهام إخراج متوقفة (${pendingJobs.length})</strong><p class="tiny" style="margin:4px 0 8px">يمكن استئنافها من مراجعتها المثبتة فقط دون خلط مع أي مراجعة أحدث.</p>${pendingJobs
           .map(
             (j) =>
-              `<div class="inline" style="justify-content:space-between;gap:8px;margin-top:6px"><span class="tiny">${j.type === 'docx' ? 'Word' : 'PDF'} · ${roleLabel(j.copyRole)} · مراجعة ${j.rev}${j.error ? ' · ' + esc(j.error) : ''}</span><span class="inline" style="gap:6px">${btn('resumeJob', 'استكمال', 'play', 'small primary', j.id)}${btn('dismissJob', 'إلغاء', 'close', 'small redText', j.id)}</span></div>`,
+              `<div class="inline" style="justify-content:space-between;gap:8px;margin-top:6px"><span class="tiny">${j.type === 'docx' ? 'Word' : 'PDF'} · ${roleLabel(j.copyRole)}${j.documentRole ? ' · ' + esc(j.documentRole) : ''} · مراجعة ${j.rev}${j.error ? ' · ' + esc(j.error) : ''}</span><span class="inline" style="gap:6px">${btn('resumeJob', 'استكمال', 'play', 'small primary', j.id)}${btn('dismissJob', 'إلغاء', 'close', 'small redText', j.id)}</span></div>`,
           )
           .join('')}</div>`
       : '';
@@ -1348,12 +1348,14 @@
     let roleBlockedReason = '';
     let roleBanner = MatnDocx.COPY_PROFILES?.[activeCopyRole]?.banner || '';
     let roleMasterStyle = null;
-    if (activeDocRoleId && DM) {
-      const guard = DM.canExportRole(docStatus(), activeDocRoleId, 'draft');
+    const previewRoleId = activeDocRoleId ||
+      (activeCopyRole === 'extract' ? 'EXTRACT' : activeCopyRole === 'original' ? 'ORIGINAL' : '');
+    if (previewRoleId && DM) {
+      const guard = DM.canExportRole(docStatus(), previewRoleId, 'draft');
       if (!guard.ok) {
         roleBlockedReason = guard.reason;
       } else {
-        const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
+        const prep = DM.prepareRoleView(bundle.doc, previewRoleId, r.meta);
         viewDoc = prep.doc;
         roleBanner = prep.banner;
         roleMasterStyle = prep.masterStyle;
@@ -1363,7 +1365,12 @@
     const a = roleBlockedReason ? { ...viewAssess, ready: false } : viewAssess;
     const pinnedRecord = { ...r, doc: viewDoc };
     previewPin = a.ready
-      ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion, activeDocRoleId ? { banner: roleBanner, documentRole: activeDocRoleId, masterStyle: roleMasterStyle } : {})
+      ? C.snap(
+          pinnedRecord,
+          r.rev,
+          MatnDocx.layoutVersion,
+          previewRoleId ? { banner: roleBanner, documentRole: previewRoleId, masterStyle: roleMasterStyle } : {},
+        )
       : null;
     const rawView = a.ready ? previewPin.view : C.render(viewDoc);
     const tmp = roleBanner ? { ...rawView, notice: `${roleBanner}   •   ${rawView.notice}` } : rawView;
@@ -1421,25 +1428,25 @@
       pin = previewPin;
       exportMasterStyle = previewPin.masterStyle || exportMasterStyle;
     } else if (fromPreview && activeDocRoleId && DM) {
-      const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
-      exportMasterStyle = prep.masterStyle;
-      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: activeDocRoleId, masterStyle: prep.masterStyle });
+      const snapshot = DM.snapshotRoleView({ ...r, doc: bundle.doc }, activeDocRoleId, MatnDocx.layoutVersion);
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
     } else if (!fromPreview && DM && (role === 'extract' || role === 'original')) {
       const targetRoleId = role === 'extract' ? 'EXTRACT' : 'ORIGINAL';
-      const prep = DM.prepareRoleView(bundle.doc, targetRoleId, r.meta);
-      exportMasterStyle = prep.masterStyle;
-      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: targetRoleId, masterStyle: prep.masterStyle });
+      const snapshot = DM.snapshotRoleView({ ...r, doc: bundle.doc }, targetRoleId, MatnDocx.layoutVersion);
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
     } else {
       pin = C.snap({ ...r, doc: bundle.doc }, r.rev, MatnDocx.layoutVersion);
     }
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
-    const job = await session.beginExport(pin, type, role);
+    const documentRole = pin.documentRole || '';
+    const job = await session.beginExport(pin, type, role, documentRole ? { documentRole } : {});
     try {
       const bytes = type === 'docx' ? MatnDocx.make(pin, { copyRole: role, masterStyle: exportMasterStyle }) : null;
       const sha256 = bytes ? await sha256Hex(bytes) : '';
       const name = currentName('docx', pin.revision, role);
-      await session.receipt(pin, type, sha256, role, job?.id || '');
       if (type === 'docx') {
         saveAs(bytes, MatnDocx.mime, name);
         const tag = role === 'extract' ? ' (مستخرج)' : role === 'original' ? ' (نسخة أصل)' : '';
@@ -1459,6 +1466,7 @@
         if (document.fonts) await document.fonts.ready;
         window.print();
       }
+      await session.receipt(pin, type, sha256, role, job?.id || '');
     } catch (err) {
       if (job?.id && store.failExportJob) await store.failExportJob(job.id, err.message);
       throw err;
@@ -1471,23 +1479,44 @@
     const rec = await store.load(job.key);
     if (!rec) throw new Error('المستند المرتبط بالمهمة غير موجود.');
     const revEntry = rec.history?.find((h) => h.rev === job.rev);
-    if (!revEntry) throw new Error(`المراجعة المثبتة (${job.rev}) غير متوفرة للاستعادة.`);
-    const bundle = effectiveBundle(revEntry.doc, rec);
-    const pin = C.snap({ ...rec, rev: revEntry.rev, doc: bundle.doc }, revEntry.rev, job.layoutVersion);
-    const bytes = job.type === 'docx' ? MatnDocx.make(pin, { copyRole: job.copyRole }) : null;
+    const sourceDoc = job.sourceDoc || revEntry?.doc;
+    if (!sourceDoc) throw new Error(`المراجعة المثبتة (${job.rev}) غير متوفرة للاستعادة.`);
+    const pinnedRecord = {
+      ...rec,
+      rev: job.rev,
+      time: Number(job.sourceTime) || revEntry?.time || job.startedAt || rec.time,
+      meta: job.sourceMeta || revEntry?.meta || rec.meta,
+      doc: sourceDoc,
+    };
+    const bundle = effectiveBundle(sourceDoc, pinnedRecord);
+    const roleId = job.documentRole || '';
+    let exportMasterStyle = bundle.doc.docStyle || null;
+    let pin;
+    if (DM && roleId) {
+      const snapshot = DM.snapshotRoleView(
+        { ...pinnedRecord, doc: bundle.doc },
+        roleId,
+        job.layoutVersion,
+      );
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
+    } else {
+      pin = C.snap({ ...pinnedRecord, doc: bundle.doc }, revEntry.rev, job.layoutVersion);
+    }
+    const bytes = job.type === 'docx' ? MatnDocx.make(pin, { copyRole: job.copyRole, masterStyle: exportMasterStyle }) : null;
     const sha256 = bytes ? await sha256Hex(bytes) : '';
-    await store.completeExportJob(job.id, sha256);
     if (bytes) {
-      const name = `${cleanName(revEntry.doc.ref || revEntry.doc.title)}${job.copyRole === 'extract' ? '-ext' : job.copyRole === 'original' ? '-orig' : ''}-r${pin.revision}.docx`;
+      const name = `${cleanName(sourceDoc.ref || sourceDoc.title)}${job.copyRole === 'extract' ? '-ext' : job.copyRole === 'original' ? '-orig' : ''}-r${pin.revision}.docx`;
       saveAs(bytes, MatnDocx.mime, name);
     } else {
       closeDialog();
       closeRails();
-      const banner = MatnDocx.COPY_PROFILES?.[job.copyRole]?.banner || '';
+      const banner = pin.view?.banner || MatnDocx.COPY_PROFILES?.[job.copyRole]?.banner || '';
       const view = banner ? { ...pin.view, notice: `${banner}   •   ${pin.view.notice}` } : pin.view;
       $('#printRoot').innerHTML = `<article class="paper">${S.paperHTML(view, { rev: pin.revision })}</article>`;
       window.print();
     }
+    await store.completeExportJob(job.id, sha256);
     toast(`اكتمل استئناف مهمة الإخراج للمراجعة المثبتة ${job.rev}.`);
     if (modal.open) await historyDialog('receipts');
   }

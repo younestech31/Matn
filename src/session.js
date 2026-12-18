@@ -134,22 +134,45 @@
       record = current;
       return record;
     }
-    async function beginExport(pin, kind, copyRole = 'standard') {
+    async function beginExport(pin, kind, copyRole = 'standard', details = {}) {
       if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
         throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
       const lv = pin.layoutVersion || 'matn-a4-v1';
       if (store.enqueueExportJob) {
-        return store.enqueueExportJob(pin.id, pin.revision, kind, lv, copyRole);
+        const snapshotDetails = {
+          ...details,
+          sourceDoc: C.clone(record.doc),
+          sourceMeta: C.clone(record.meta || {}),
+          sourceTime: Number(record.time) || 0,
+        };
+        return store.enqueueExportJob(pin.id, pin.revision, kind, lv, copyRole, snapshotDetails);
       }
       return null;
     }
     async function receipt(pin, kind, sha256 = '', copyRole = 'standard', jobId = '') {
-      if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
-        throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
       const lv = pin.layoutVersion || 'matn-a4-v1';
-      const next = await store.record(pin.id, pin.revision, kind, lv, sha256, copyRole).catch(error);
+      const documentRole = pin.documentRole || '';
+      const stillCurrent = () => !stale && !pending && pin.id === record?.id && pin.revision === record?.rev;
+      if (!stillCurrent()) {
+        if (jobId && store.completeExportJob) {
+          await store.completeExportJob(jobId, sha256);
+          return record;
+        }
+        throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
+      }
+      let next;
+      try {
+        next = await store.record(pin.id, pin.revision, kind, lv, sha256, copyRole, documentRole);
+      } catch (err) {
+        if (jobId && store.completeExportJob && err?.message === 'STALE') {
+          await store.completeExportJob(jobId, sha256);
+          return record;
+        }
+        error(err);
+      }
       if (jobId && store.completeExportJob) await store.completeExportJob(jobId, sha256);
-      else if (store.recordArtifact && sha256) await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256, copyRole);
+      else if (store.recordArtifact && sha256)
+        await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256, copyRole, documentRole);
       if (record.id === next.id && record.rev === next.rev) record = next;
       return next;
     }

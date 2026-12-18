@@ -66,6 +66,9 @@
             time: Number(e.time) || 0,
           };
           if (['standard', 'original', 'extract'].includes(e.copyRole)) item.copyRole = e.copyRole;
+          if (typeof e.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(e.documentRole)) {
+            item.documentRole = e.documentRole;
+          }
           return item;
         })
       : [];
@@ -98,19 +101,26 @@
     if (!rawTpl || typeof rawTpl !== 'object' || typeof rawTpl.id !== 'string' || !rawTpl.id) {
       throw new Error('قالب غير صالح داخل النسخة الاحتياطية.');
     }
+    const familyId = String(rawTpl.familyId || rawTpl.id);
+    const version = Math.max(1, Number(rawTpl.version) || 1);
+    const title = C.label(rawTpl.title || 'قالب محلي');
+    const originalDoc = C.cleanProject(rawTpl.doc);
+    const cleanDoc = C.freshTemplate(originalDoc);
     const tplOut = {
       id: rawTpl.id,
-      familyId: String(rawTpl.familyId || rawTpl.id),
-      version: Math.max(1, Number(rawTpl.version) || 1),
+      familyId,
+      version,
       time: Number(rawTpl.time) || 0,
-      title: C.label(rawTpl.title || 'قالب محلي'),
+      title,
       schemaVersion: 1,
-      doc: C.cleanProject(rawTpl.doc),
+      doc: cleanDoc,
     };
     if (rawTpl.contractTypeId) tplOut.contractTypeId = String(rawTpl.contractTypeId);
     if (rawTpl.role) tplOut.role = String(rawTpl.role);
     if (rawTpl.masterStyle && typeof rawTpl.masterStyle === 'object') tplOut.masterStyle = C.clone(rawTpl.masterStyle);
-    if (rawTpl.frozenSha256) tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    if (rawTpl.frozenSha256 && C.canonical(originalDoc) === C.canonical(cleanDoc)) {
+      tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    }
     return tplOut;
   }
 
@@ -149,6 +159,9 @@
       at: Number(rawArt.at) || 0,
     };
     if (['standard', 'original', 'extract'].includes(rawArt.copyRole)) art.copyRole = rawArt.copyRole;
+    if (typeof rawArt.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(rawArt.documentRole)) {
+      art.documentRole = rawArt.documentRole;
+    }
     return art;
   }
 
@@ -170,6 +183,16 @@
       sha256: String(rawJob.sha256 || ''),
       error: C.label(rawJob.error || ''),
     };
+    if (typeof rawJob.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(rawJob.documentRole)) {
+      job.documentRole = rawJob.documentRole;
+    }
+    if (rawJob.sourceDoc && typeof rawJob.sourceDoc === 'object') {
+      job.sourceDoc = C.cleanProject(rawJob.sourceDoc);
+    }
+    if (rawJob.sourceMeta && typeof rawJob.sourceMeta === 'object' && !Array.isArray(rawJob.sourceMeta)) {
+      job.sourceMeta = C.clone(rawJob.sourceMeta);
+    }
+    if (Number.isFinite(Number(rawJob.sourceTime))) job.sourceTime = Number(rawJob.sourceTime);
     if (rawJob.failedAt) job.failedAt = Number(rawJob.failedAt) || 0;
     if (rawJob.completedAt) job.completedAt = Number(rawJob.completedAt) || 0;
     return job;

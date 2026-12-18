@@ -588,6 +588,39 @@
       priorMeta = before?.meta || {},
       effectiveMeta = nextMeta !== undefined ? clone(nextMeta) : clone(priorMeta);
     if (head !== expected) die('STALE');
+    const contentChanged = !!prior && canonical(doc) !== canonical(prior);
+    const currentStatus = priorMeta.status || 'DRAFT';
+    if (
+      contentChanged &&
+      ['SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED'].includes(currentStatus)
+    ) {
+      die('المستند مجمّد بعد تسجيل حالة التوقيع؛ أنشئ تصحيحًا مرتبطًا بدل تعديل الأصل.');
+    }
+    if (contentChanged && currentStatus === 'VALIDATED') {
+      const log = Array.isArray(effectiveMeta.stateLog) ? effectiveMeta.stateLog : [];
+      effectiveMeta = {
+        ...effectiveMeta,
+        status: 'DRAFT',
+        stateLog: [
+          ...log,
+          { from: 'VALIDATED', to: 'DRAFT', actor: 'system', note: 'تعديل المحتوى أبطل الاعتماد', time },
+        ],
+      };
+    }
+    const nextStatus = effectiveMeta.status || 'DRAFT';
+    if (prior && nextStatus !== currentStatus) {
+      if (!(ALLOWED_TRANSITIONS[currentStatus] || []).includes(nextStatus)) {
+        die(`انتقال حالة غير مسموح: من ${currentStatus} إلى ${nextStatus}`);
+      }
+      const log = Array.isArray(effectiveMeta.stateLog) ? effectiveMeta.stateLog : [];
+      const last = log.at(-1);
+      if (last?.from !== currentStatus || last?.to !== nextStatus) {
+        die('يلزم سجل انتقال حالة صالح ومتصل بالحالة السابقة.');
+      }
+      if ((nextStatus === 'VALIDATED' || nextStatus === 'SIGNED') && !assess(doc).ready) {
+        die('لا يمكن اعتماد أو توقيع مستند غير جاهز.');
+      }
+    }
     if (
       prior &&
       canonical(doc) === canonical(prior) &&
@@ -645,6 +678,12 @@
     if (!LIFECYCLE_STATES.includes(targetState)) die('حالة مستند غير معروفة: ' + targetState);
     const current = record.meta?.status || 'DRAFT';
     if (current === targetState) return record;
+    if (targetState === 'VALIDATED' && !assess(record.doc).ready) {
+      die('لا يمكن اعتماد مستند غير جاهز؛ عالج الأخطاء المانعة أولًا.');
+    }
+    if (targetState === 'SIGNED' && !assess(record.doc).ready) {
+      die('لا يمكن تسجيل حالة التوقيع لمستند غير جاهز.');
+    }
     const allowed = ALLOWED_TRANSITIONS[current] || [];
     if (!allowed.includes(targetState)) {
       die(`انتقال حالة غير مسموح: من ${current} إلى ${targetState}`);
@@ -681,6 +720,8 @@
     copy.fields.forEach((f) => (f.value = ''));
     copy.ref = '';
     copy.sample = false;
+    // Party bindings contain identity snapshots and belong to a draft, never a template.
+    delete copy.partyRoles;
     return copy;
   }
   function freeze(x) {

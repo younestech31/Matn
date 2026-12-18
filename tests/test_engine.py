@@ -282,6 +282,36 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(t2["rev"], 3)
         self.assertTrue(self.store.verify_chain(self.a, "D")["ok"])
 
+    def test_18a_signed_content_is_frozen_but_lifecycle_transitions_are_allowed(self):
+        self.store.transition(self.a, "D", "VALIDATED", expected=1)
+        self.store.transition(self.a, "D", "SIGNED", expected=2)
+        changed = copy.deepcopy(self.sale)
+        changed["document"]["title"] = "عنوان معدل بعد التوقيع"
+        with self.assertRaisesRegex(Refused, "FROZEN"):
+            self.cmd("after-sign", op="replace", expected=3, project=changed)
+        self.assertEqual(self.store._head("A", "D"), 3)
+        self.store.transition(self.a, "D", "REGISTERED", expected=3)
+        self.store.transition(self.a, "D", "PUBLISHED", expected=4)
+        self.store.transition(self.a, "D", "ARCHIVED", expected=5)
+        changed["document"]["title"] = "عنوان معدل بعد الأرشفة"
+        with self.assertRaisesRegex(Refused, "FROZEN"):
+            self.cmd("after-archive", op="replace", expected=6, project=changed)
+        self.assertEqual(self.store.verify_chain(self.a, "D")["state"], "ARCHIVED")
+
+    def test_18b_content_edit_invalidates_validation_and_not_ready_cannot_validate(self):
+        self.store.transition(self.a, "D", "VALIDATED", expected=1)
+        changed = copy.deepcopy(self.sale)
+        changed["document"]["title"] = "صياغة معدلة"
+        result = self.cmd("edit-validated", op="replace", expected=2, project=changed)
+        self.assertTrue(result["changed"])
+        self.assertEqual(self.store.verify_chain(self.a, "D")["state"], "DRAFT")
+        self.assertEqual(self.store.db.execute("SELECT state FROM draft WHERE office='A' AND draft='D'").fetchone()[0], "DRAFT")
+        incomplete = copy.deepcopy(self.sale)
+        next(field for field in incomplete["document"]["fields"] if field["id"] == "seller")["value"] = ""
+        self.cmd("incomplete", op="replace", expected=3, project=incomplete)
+        with self.assertRaisesRegex(Refused, "NOT_READY"):
+            self.store.transition(self.a, "D", "VALIDATED", expected=4)
+
     def test_19_reader_refused_all_writes_transitions_and_party_binding(self):
         with self.assertRaisesRegex(Refused, "FORBIDDEN"):
             self.cmd("r-bind", self.readonly, op="bind", expected=1, entries=[{"key": "seller", "value": "x"}])

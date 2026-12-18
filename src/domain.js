@@ -510,6 +510,24 @@
     };
   }
 
+  function snapshotRoleView(record, roleId = 'ORIGINAL', layoutVersion = 'matn-a4-v1', options = {}) {
+    if (!record || !record.doc || !Number.isInteger(record.rev)) die('يلزم سجل مراجعة مثبت قبل تجهيز دور الوثيقة');
+    const prepared = prepareRoleView(record.doc, roleId, record.meta || {}, options);
+    const pin = C.snap(
+      { ...record, doc: prepared.doc },
+      record.rev,
+      layoutVersion,
+      { banner: prepared.banner, documentRole: roleId, masterStyle: prepared.masterStyle },
+    );
+    return {
+      pin,
+      masterStyle: prepared.masterStyle,
+      banner: prepared.banner,
+      redactedFields: prepared.redactedFields,
+      omittedClauses: prepared.omittedClauses,
+    };
+  }
+
   /* ── W6: Portable Signed Template Package (matn.template/1) ── */
   function exportPortableTemplate(tpl) {
     if (!tpl || !tpl.doc) die('لا يمكن تصدير قالب فارغ');
@@ -589,6 +607,7 @@
     getDocumentRole,
     canExportRole,
     prepareRoleView,
+    snapshotRoleView,
     exportPortableTemplate,
     importPortableTemplate,
   };
