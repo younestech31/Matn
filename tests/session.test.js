@@ -106,6 +106,17 @@ test('29 | stale receipts do not get mixed into a newer revision; latest 60 rece
   assert(s.record.events.every((v) => v.rev === 2));
   assert.equal(s.record.rev, 2);
   assert.equal(s.record.history.length, 2);
+
+  // A job is bound to its pinned revision even if another tab advances the draft before delivery.
+  const jobPin = C.snap(s.record, 2);
+  const job = await s.beginExport(jobPin, 'docx', 'standard');
+  stamp(s, 'أحدث');
+  await s.flush();
+  await s.receipt(jobPin, 'docx', 'deadbeef', 'standard', job.id);
+  assert.equal(s.record.rev, 3);
+  assert(s.record.events.every((event) => event.rev === 2));
+  assert.equal((await db.pendingExportJobs()).length, 0);
+  assert((await db.artifacts()).some((artifact) => artifact.id === job.id && artifact.sha256 === 'deadbeef'));
 });
 test('30 | refused writes keep dirty state and can be retried without overwriting old content', async () => {
   const db = await base();

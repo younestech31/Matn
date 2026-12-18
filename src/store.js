@@ -27,11 +27,16 @@
       }
     });
   }
-  function artifactKey(key, rev, type, layoutVersion, copyRole = 'standard') {
+  function artifactKey(key, rev, type, layoutVersion, copyRole = 'standard', documentRole = '') {
     const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-    return role === 'standard'
+    const defaultDocumentRole = role === 'extract' ? 'EXTRACT' : role === 'original' ? 'ORIGINAL' : '';
+    const base = role === 'standard'
       ? `${key}:${rev}:${type}:${layoutVersion}`
       : `${key}:${rev}:${type}:${layoutVersion}:${role}`;
+    return documentRole && documentRole !== defaultDocumentRole ? `${base}:role-${documentRole}` : base;
+  }
+  function checkedDocumentRole(value) {
+    return typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(value) ? value : '';
   }
   async function create() {
     const db = await open();
@@ -246,6 +251,9 @@
         update('drafts', key, (old) => {
           if (!old) throw new Error('المستند غير موجود');
           const nextMeta = updater(C.clone(old.meta || {}), old);
+          if ((nextMeta?.status || 'DRAFT') !== (old.meta?.status || 'DRAFT')) {
+            throw new Error('يجب تغيير حالة المستند عبر انتقال الحالة المصرّح به.');
+          }
           const nextDoc = C.clone(old.doc);
           if (nextMeta?.partyRoles && Object.keys(nextMeta.partyRoles).length) {
             nextDoc.partyRoles = C.clone(nextMeta.partyRoles);
@@ -278,24 +286,30 @@
           });
           return { ...old, approvals };
         }),
-      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') =>
+      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard', documentRole = '') =>
         update('drafts', key, (old) => {
           if (!old || old.rev !== rev) throw new Error('STALE');
           const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-          const ev = { rev, type, layoutVersion, sha256, copyRole: role, time: Date.now() };
+          const docRole = checkedDocumentRole(documentRole);
+          const ev = { rev, type, layoutVersion, sha256, copyRole: role, ...(docRole ? { documentRole: docRole } : {}), time: Date.now() };
           let events = [ev, ...old.events].slice(0, 60);
           return { ...old, events };
         }),
-      recordArtifact: async (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') => {
+      recordArtifact: async (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard', documentRole = '') => {
         const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-        const aid = artifactKey(key, rev, type, layoutVersion, role);
+        const docRole = checkedDocumentRole(documentRole);
+        const aid = artifactKey(key, rev, type, layoutVersion, role, docRole);
         return update('artifacts', aid, (old) =>
-          old || { id: aid, key, rev, type, layoutVersion, copyRole: role, sha256, at: Date.now() },
+          old || {
+            id: aid, key, rev, type, layoutVersion, copyRole: role,
+            ...(docRole ? { documentRole: docRole } : {}), sha256, at: Date.now(),
+          },
         );
       },
-      enqueueExportJob: async (key, rev, type, layoutVersion = 'matn-a4-v1', copyRole = 'standard') => {
+      enqueueExportJob: async (key, rev, type, layoutVersion = 'matn-a4-v1', copyRole = 'standard', details = {}) => {
         const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-        const jid = artifactKey(key, rev, type, layoutVersion, role);
+        const documentRole = checkedDocumentRole(details?.documentRole);
+        const jid = artifactKey(key, rev, type, layoutVersion, role, documentRole);
         return update('exportJobs', jid, (old) => {
           if (old && old.status === 'completed') return old;
           return {
@@ -305,6 +319,12 @@
             type,
             layoutVersion,
             copyRole: role,
+            ...(documentRole ? { documentRole } : {}),
+            ...(details?.sourceDoc ? { sourceDoc: C.cleanProject(details.sourceDoc) } : {}),
+            ...(details?.sourceMeta && typeof details.sourceMeta === 'object'
+              ? { sourceMeta: C.clone(details.sourceMeta) }
+              : {}),
+            ...(Number.isFinite(Number(details?.sourceTime)) ? { sourceTime: Number(details.sourceTime) } : {}),
             status: 'pending',
             startedAt: Date.now(),
             sha256: '',
@@ -315,7 +335,8 @@
       completeExportJob: async (jid, sha256 = '') => {
         const completed = await update('exportJobs', jid, (old) => {
           if (!old) return null;
-          return { ...old, status: 'completed', sha256, completedAt: Date.now(), error: '' };
+          const { sourceDoc: _sourceDoc, sourceMeta: _sourceMeta, ...compact } = old;
+          return { ...compact, status: 'completed', sha256, completedAt: Date.now(), error: '' };
         });
         if (completed && sha256) {
           await update('artifacts', completed.id, (old) =>
@@ -326,6 +347,7 @@
               type: completed.type,
               layoutVersion: completed.layoutVersion,
               copyRole: completed.copyRole,
+              ...(completed.documentRole ? { documentRole: completed.documentRole } : {}),
               sha256,
               at: Date.now(),
             },

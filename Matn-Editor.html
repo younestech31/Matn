@@ -3661,6 +3661,39 @@ button[data-act='preview']:focus-visible {
       priorMeta = before?.meta || {},
       effectiveMeta = nextMeta !== undefined ? clone(nextMeta) : clone(priorMeta);
     if (head !== expected) die('STALE');
+    const contentChanged = !!prior && canonical(doc) !== canonical(prior);
+    const currentStatus = priorMeta.status || 'DRAFT';
+    if (
+      contentChanged &&
+      ['SIGNED', 'REGISTERED', 'PUBLISHED', 'ARCHIVED'].includes(currentStatus)
+    ) {
+      die('المستند مجمّد بعد تسجيل حالة التوقيع؛ أنشئ تصحيحًا مرتبطًا بدل تعديل الأصل.');
+    }
+    if (contentChanged && currentStatus === 'VALIDATED') {
+      const log = Array.isArray(effectiveMeta.stateLog) ? effectiveMeta.stateLog : [];
+      effectiveMeta = {
+        ...effectiveMeta,
+        status: 'DRAFT',
+        stateLog: [
+          ...log,
+          { from: 'VALIDATED', to: 'DRAFT', actor: 'system', note: 'تعديل المحتوى أبطل الاعتماد', time },
+        ],
+      };
+    }
+    const nextStatus = effectiveMeta.status || 'DRAFT';
+    if (prior && nextStatus !== currentStatus) {
+      if (!(ALLOWED_TRANSITIONS[currentStatus] || []).includes(nextStatus)) {
+        die(`انتقال حالة غير مسموح: من ${currentStatus} إلى ${nextStatus}`);
+      }
+      const log = Array.isArray(effectiveMeta.stateLog) ? effectiveMeta.stateLog : [];
+      const last = log.at(-1);
+      if (last?.from !== currentStatus || last?.to !== nextStatus) {
+        die('يلزم سجل انتقال حالة صالح ومتصل بالحالة السابقة.');
+      }
+      if ((nextStatus === 'VALIDATED' || nextStatus === 'SIGNED') && !assess(doc).ready) {
+        die('لا يمكن اعتماد أو توقيع مستند غير جاهز.');
+      }
+    }
     if (
       prior &&
       canonical(doc) === canonical(prior) &&
@@ -3718,6 +3751,12 @@ button[data-act='preview']:focus-visible {
     if (!LIFECYCLE_STATES.includes(targetState)) die('حالة مستند غير معروفة: ' + targetState);
     const current = record.meta?.status || 'DRAFT';
     if (current === targetState) return record;
+    if (targetState === 'VALIDATED' && !assess(record.doc).ready) {
+      die('لا يمكن اعتماد مستند غير جاهز؛ عالج الأخطاء المانعة أولًا.');
+    }
+    if (targetState === 'SIGNED' && !assess(record.doc).ready) {
+      die('لا يمكن تسجيل حالة التوقيع لمستند غير جاهز.');
+    }
     const allowed = ALLOWED_TRANSITIONS[current] || [];
     if (!allowed.includes(targetState)) {
       die(`انتقال حالة غير مسموح: من ${current} إلى ${targetState}`);
@@ -3754,6 +3793,8 @@ button[data-act='preview']:focus-visible {
     copy.fields.forEach((f) => (f.value = ''));
     copy.ref = '';
     copy.sample = false;
+    // Party bindings contain identity snapshots and belong to a draft, never a template.
+    delete copy.partyRoles;
     return copy;
   }
   function freeze(x) {
@@ -4535,6 +4576,24 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     };
   }
 
+  function snapshotRoleView(record, roleId = 'ORIGINAL', layoutVersion = 'matn-a4-v1', options = {}) {
+    if (!record || !record.doc || !Number.isInteger(record.rev)) die('يلزم سجل مراجعة مثبت قبل تجهيز دور الوثيقة');
+    const prepared = prepareRoleView(record.doc, roleId, record.meta || {}, options);
+    const pin = C.snap(
+      { ...record, doc: prepared.doc },
+      record.rev,
+      layoutVersion,
+      { banner: prepared.banner, documentRole: roleId, masterStyle: prepared.masterStyle },
+    );
+    return {
+      pin,
+      masterStyle: prepared.masterStyle,
+      banner: prepared.banner,
+      redactedFields: prepared.redactedFields,
+      omittedClauses: prepared.omittedClauses,
+    };
+  }
+
   /* ── W6: Portable Signed Template Package (matn.template/1) ── */
   function exportPortableTemplate(tpl) {
     if (!tpl || !tpl.doc) die('لا يمكن تصدير قالب فارغ');
@@ -4614,6 +4673,7 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     getDocumentRole,
     canExportRole,
     prepareRoleView,
+    snapshotRoleView,
     exportPortableTemplate,
     importPortableTemplate,
   };
@@ -4992,11 +5052,16 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       }
     });
   }
-  function artifactKey(key, rev, type, layoutVersion, copyRole = 'standard') {
+  function artifactKey(key, rev, type, layoutVersion, copyRole = 'standard', documentRole = '') {
     const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-    return role === 'standard'
+    const defaultDocumentRole = role === 'extract' ? 'EXTRACT' : role === 'original' ? 'ORIGINAL' : '';
+    const base = role === 'standard'
       ? `${key}:${rev}:${type}:${layoutVersion}`
       : `${key}:${rev}:${type}:${layoutVersion}:${role}`;
+    return documentRole && documentRole !== defaultDocumentRole ? `${base}:role-${documentRole}` : base;
+  }
+  function checkedDocumentRole(value) {
+    return typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(value) ? value : '';
   }
   async function create() {
     const db = await open();
@@ -5211,6 +5276,9 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
         update('drafts', key, (old) => {
           if (!old) throw new Error('المستند غير موجود');
           const nextMeta = updater(C.clone(old.meta || {}), old);
+          if ((nextMeta?.status || 'DRAFT') !== (old.meta?.status || 'DRAFT')) {
+            throw new Error('يجب تغيير حالة المستند عبر انتقال الحالة المصرّح به.');
+          }
           const nextDoc = C.clone(old.doc);
           if (nextMeta?.partyRoles && Object.keys(nextMeta.partyRoles).length) {
             nextDoc.partyRoles = C.clone(nextMeta.partyRoles);
@@ -5243,24 +5311,30 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
           });
           return { ...old, approvals };
         }),
-      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') =>
+      record: (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard', documentRole = '') =>
         update('drafts', key, (old) => {
           if (!old || old.rev !== rev) throw new Error('STALE');
           const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-          const ev = { rev, type, layoutVersion, sha256, copyRole: role, time: Date.now() };
+          const docRole = checkedDocumentRole(documentRole);
+          const ev = { rev, type, layoutVersion, sha256, copyRole: role, ...(docRole ? { documentRole: docRole } : {}), time: Date.now() };
           let events = [ev, ...old.events].slice(0, 60);
           return { ...old, events };
         }),
-      recordArtifact: async (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard') => {
+      recordArtifact: async (key, rev, type, layoutVersion = 'matn-a4-v1', sha256 = '', copyRole = 'standard', documentRole = '') => {
         const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-        const aid = artifactKey(key, rev, type, layoutVersion, role);
+        const docRole = checkedDocumentRole(documentRole);
+        const aid = artifactKey(key, rev, type, layoutVersion, role, docRole);
         return update('artifacts', aid, (old) =>
-          old || { id: aid, key, rev, type, layoutVersion, copyRole: role, sha256, at: Date.now() },
+          old || {
+            id: aid, key, rev, type, layoutVersion, copyRole: role,
+            ...(docRole ? { documentRole: docRole } : {}), sha256, at: Date.now(),
+          },
         );
       },
-      enqueueExportJob: async (key, rev, type, layoutVersion = 'matn-a4-v1', copyRole = 'standard') => {
+      enqueueExportJob: async (key, rev, type, layoutVersion = 'matn-a4-v1', copyRole = 'standard', details = {}) => {
         const role = ['original', 'extract'].includes(copyRole) ? copyRole : 'standard';
-        const jid = artifactKey(key, rev, type, layoutVersion, role);
+        const documentRole = checkedDocumentRole(details?.documentRole);
+        const jid = artifactKey(key, rev, type, layoutVersion, role, documentRole);
         return update('exportJobs', jid, (old) => {
           if (old && old.status === 'completed') return old;
           return {
@@ -5270,6 +5344,12 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
             type,
             layoutVersion,
             copyRole: role,
+            ...(documentRole ? { documentRole } : {}),
+            ...(details?.sourceDoc ? { sourceDoc: C.cleanProject(details.sourceDoc) } : {}),
+            ...(details?.sourceMeta && typeof details.sourceMeta === 'object'
+              ? { sourceMeta: C.clone(details.sourceMeta) }
+              : {}),
+            ...(Number.isFinite(Number(details?.sourceTime)) ? { sourceTime: Number(details.sourceTime) } : {}),
             status: 'pending',
             startedAt: Date.now(),
             sha256: '',
@@ -5280,7 +5360,8 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       completeExportJob: async (jid, sha256 = '') => {
         const completed = await update('exportJobs', jid, (old) => {
           if (!old) return null;
-          return { ...old, status: 'completed', sha256, completedAt: Date.now(), error: '' };
+          const { sourceDoc: _sourceDoc, sourceMeta: _sourceMeta, ...compact } = old;
+          return { ...compact, status: 'completed', sha256, completedAt: Date.now(), error: '' };
         });
         if (completed && sha256) {
           await update('artifacts', completed.id, (old) =>
@@ -5291,6 +5372,7 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
               type: completed.type,
               layoutVersion: completed.layoutVersion,
               copyRole: completed.copyRole,
+              ...(completed.documentRole ? { documentRole: completed.documentRole } : {}),
               sha256,
               at: Date.now(),
             },
@@ -5388,15 +5470,15 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       transitionState: (key, targetState, actor, note) =>
         store.transitionState(key, targetState, actor, note),
       approve: (key, rev, reviewer, note) => store.approve(key, rev, reviewer, note),
-      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        store.record(key, rev, type, layoutVersion, sha256, copyRole),
-      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
+      record: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        store.record(key, rev, type, layoutVersion, sha256, copyRole, documentRole),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
         typeof store.recordArtifact === 'function'
-          ? store.recordArtifact(key, rev, type, layoutVersion, sha256, copyRole)
+          ? store.recordArtifact(key, rev, type, layoutVersion, sha256, copyRole, documentRole)
           : Promise.resolve(null),
-      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole, details) =>
         typeof store.enqueueExportJob === 'function'
-          ? store.enqueueExportJob(key, rev, type, layoutVersion, copyRole)
+          ? store.enqueueExportJob(key, rev, type, layoutVersion, copyRole, details)
           : Promise.resolve(null),
       completeExportJob: (jobId, sha256) =>
         typeof store.completeExportJob === 'function'
@@ -5458,12 +5540,12 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       transitionState: (key, targetState, actor, note) =>
         call('drafts.transitionState', { key, targetState, actor, note }),
       approve: (key, rev, reviewer, note) => call('drafts.approve', { key, rev, reviewer, note }),
-      record: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        call('exports.record', { key, rev, type, layoutVersion, sha256, copyRole }),
-      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole) =>
-        call('exports.recordArtifact', { key, rev, type, layoutVersion, sha256, copyRole }),
-      enqueueExportJob: (key, rev, type, layoutVersion, copyRole) =>
-        call('exports.enqueue', { key, rev, type, layoutVersion, copyRole }),
+      record: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        call('exports.record', { key, rev, type, layoutVersion, sha256, copyRole, documentRole }),
+      recordArtifact: (key, rev, type, layoutVersion, sha256, copyRole, documentRole) =>
+        call('exports.recordArtifact', { key, rev, type, layoutVersion, sha256, copyRole, documentRole }),
+      enqueueExportJob: (key, rev, type, layoutVersion, copyRole, details) =>
+        call('exports.enqueue', { key, rev, type, layoutVersion, copyRole, details }),
       completeExportJob: (jobId, sha256) => call('exports.complete', { jobId, sha256 }),
       failExportJob: (jobId, errMsg) => call('exports.fail', { jobId, errMsg }),
       dismissExportJob: (jobId) => call('exports.dismiss', { jobId }),
@@ -5628,22 +5710,45 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       record = current;
       return record;
     }
-    async function beginExport(pin, kind, copyRole = 'standard') {
+    async function beginExport(pin, kind, copyRole = 'standard', details = {}) {
       if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
         throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
       const lv = pin.layoutVersion || 'matn-a4-v1';
       if (store.enqueueExportJob) {
-        return store.enqueueExportJob(pin.id, pin.revision, kind, lv, copyRole);
+        const snapshotDetails = {
+          ...details,
+          sourceDoc: C.clone(record.doc),
+          sourceMeta: C.clone(record.meta || {}),
+          sourceTime: Number(record.time) || 0,
+        };
+        return store.enqueueExportJob(pin.id, pin.revision, kind, lv, copyRole, snapshotDetails);
       }
       return null;
     }
     async function receipt(pin, kind, sha256 = '', copyRole = 'standard', jobId = '') {
-      if (stale || pending || pin.id !== record.id || pin.revision !== record.rev)
-        throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
       const lv = pin.layoutVersion || 'matn-a4-v1';
-      const next = await store.record(pin.id, pin.revision, kind, lv, sha256, copyRole).catch(error);
+      const documentRole = pin.documentRole || '';
+      const stillCurrent = () => !stale && !pending && pin.id === record?.id && pin.revision === record?.rev;
+      if (!stillCurrent()) {
+        if (jobId && store.completeExportJob) {
+          await store.completeExportJob(jobId, sha256);
+          return record;
+        }
+        throw new Error('تغيّرت المراجعة؛ أعد فتح المعاينة.');
+      }
+      let next;
+      try {
+        next = await store.record(pin.id, pin.revision, kind, lv, sha256, copyRole, documentRole);
+      } catch (err) {
+        if (jobId && store.completeExportJob && err?.message === 'STALE') {
+          await store.completeExportJob(jobId, sha256);
+          return record;
+        }
+        error(err);
+      }
       if (jobId && store.completeExportJob) await store.completeExportJob(jobId, sha256);
-      else if (store.recordArtifact && sha256) await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256, copyRole);
+      else if (store.recordArtifact && sha256)
+        await store.recordArtifact(pin.id, pin.revision, kind, lv, sha256, copyRole, documentRole);
       if (record.id === next.id && record.rev === next.rev) record = next;
       return next;
     }
@@ -6583,6 +6688,9 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
             time: Number(e.time) || 0,
           };
           if (['standard', 'original', 'extract'].includes(e.copyRole)) item.copyRole = e.copyRole;
+          if (typeof e.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(e.documentRole)) {
+            item.documentRole = e.documentRole;
+          }
           return item;
         })
       : [];
@@ -6615,19 +6723,26 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     if (!rawTpl || typeof rawTpl !== 'object' || typeof rawTpl.id !== 'string' || !rawTpl.id) {
       throw new Error('قالب غير صالح داخل النسخة الاحتياطية.');
     }
+    const familyId = String(rawTpl.familyId || rawTpl.id);
+    const version = Math.max(1, Number(rawTpl.version) || 1);
+    const title = C.label(rawTpl.title || 'قالب محلي');
+    const originalDoc = C.cleanProject(rawTpl.doc);
+    const cleanDoc = C.freshTemplate(originalDoc);
     const tplOut = {
       id: rawTpl.id,
-      familyId: String(rawTpl.familyId || rawTpl.id),
-      version: Math.max(1, Number(rawTpl.version) || 1),
+      familyId,
+      version,
       time: Number(rawTpl.time) || 0,
-      title: C.label(rawTpl.title || 'قالب محلي'),
+      title,
       schemaVersion: 1,
-      doc: C.cleanProject(rawTpl.doc),
+      doc: cleanDoc,
     };
     if (rawTpl.contractTypeId) tplOut.contractTypeId = String(rawTpl.contractTypeId);
     if (rawTpl.role) tplOut.role = String(rawTpl.role);
     if (rawTpl.masterStyle && typeof rawTpl.masterStyle === 'object') tplOut.masterStyle = C.clone(rawTpl.masterStyle);
-    if (rawTpl.frozenSha256) tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    if (rawTpl.frozenSha256 && C.canonical(originalDoc) === C.canonical(cleanDoc)) {
+      tplOut.frozenSha256 = String(rawTpl.frozenSha256);
+    }
     return tplOut;
   }
 
@@ -6666,6 +6781,9 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       at: Number(rawArt.at) || 0,
     };
     if (['standard', 'original', 'extract'].includes(rawArt.copyRole)) art.copyRole = rawArt.copyRole;
+    if (typeof rawArt.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(rawArt.documentRole)) {
+      art.documentRole = rawArt.documentRole;
+    }
     return art;
   }
 
@@ -6687,6 +6805,16 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       sha256: String(rawJob.sha256 || ''),
       error: C.label(rawJob.error || ''),
     };
+    if (typeof rawJob.documentRole === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(rawJob.documentRole)) {
+      job.documentRole = rawJob.documentRole;
+    }
+    if (rawJob.sourceDoc && typeof rawJob.sourceDoc === 'object') {
+      job.sourceDoc = C.cleanProject(rawJob.sourceDoc);
+    }
+    if (rawJob.sourceMeta && typeof rawJob.sourceMeta === 'object' && !Array.isArray(rawJob.sourceMeta)) {
+      job.sourceMeta = C.clone(rawJob.sourceMeta);
+    }
+    if (Number.isFinite(Number(rawJob.sourceTime))) job.sourceTime = Number(rawJob.sourceTime);
     if (rawJob.failedAt) job.failedAt = Number(rawJob.failedAt) || 0;
     if (rawJob.completedAt) job.completedAt = Number(rawJob.completedAt) || 0;
     return job;
@@ -6935,6 +7063,10 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
   'use strict';
 
   const dec = new TextDecoder('utf-8');
+  const MAX_ZIP_BYTES = 5 * 1024 * 1024;
+  const MAX_ENTRY_BYTES = 5 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+  const MAX_ENTRIES = 512;
 
   function u16(b, i) {
     return b[i] | (b[i + 1] << 8);
@@ -6943,23 +7075,56 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
   }
 
-  async function inflateRaw(data) {
+  async function inflateRaw(data, limit = MAX_ENTRY_BYTES) {
     if (typeof DecompressionStream === 'function') {
       const ds = new DecompressionStream('deflate-raw');
-      const w = ds.writable.getWriter();
-      w.write(data);
-      w.close();
-      const buf = await new Response(ds.readable).arrayBuffer();
-      return new Uint8Array(buf);
+      const writer = ds.writable.getWriter();
+      const reader = ds.readable.getReader();
+      const writing = (async () => {
+        await writer.write(data);
+        await writer.close();
+      })();
+      const chunks = [];
+      let size = 0;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > limit) {
+            await reader.cancel();
+            throw new Error('يتجاوز محتوى DOCX الحد المسموح بعد فك الضغط');
+          }
+          chunks.push(value);
+        }
+        await writing;
+      } catch (error) {
+        await writer.abort().catch(() => {});
+        await writing.catch(() => {});
+        throw error;
+      }
+      const out = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
     }
     if (typeof require === 'function') {
-      return new Uint8Array(require('node:zlib').inflateRawSync(data));
+      try {
+        return new Uint8Array(require('node:zlib').inflateRawSync(data, { maxOutputLength: limit }));
+      } catch (error) {
+        if (error?.code === 'ERR_BUFFER_TOO_LARGE') throw new Error('يتجاوز محتوى DOCX الحد المسموح بعد فك الضغط');
+        throw error;
+      }
     }
     throw new Error('المتصفح لا يدعم فك ضغط DEFLATE محليًا');
   }
 
   async function readZip(raw) {
     const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (bytes.byteLength > MAX_ZIP_BYTES) throw new Error('يتجاوز ملف DOCX الحد الأقصى البالغ 5 ميغابايت');
     let eocd = -1;
     for (let i = Math.max(0, bytes.length - 65557); i <= bytes.length - 22; i++) {
       if (u32(bytes, i) === 0x06054b50) eocd = i;
@@ -6968,24 +7133,36 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     const totalEntries = u16(bytes, eocd + 10);
     let ptr = u32(bytes, eocd + 16);
     const out = new Map();
+    let totalUncompressed = 0;
+    if (totalEntries > MAX_ENTRIES) throw new Error('يحتوي DOCX على عدد مفرط من الملفات');
     for (let n = 0; n < totalEntries; n++) {
-      if (u32(bytes, ptr) !== 0x02014b50) throw new Error('فهرس ZIP معطوب');
+      if (ptr + 46 > bytes.length || u32(bytes, ptr) !== 0x02014b50) throw new Error('فهرس ZIP معطوب');
       const method = u16(bytes, ptr + 10);
       const compSize = u32(bytes, ptr + 20);
+      const uncompressedSize = u32(bytes, ptr + 24);
       const nameLen = u16(bytes, ptr + 28);
       const extraLen = u16(bytes, ptr + 30);
       const commentLen = u16(bytes, ptr + 32);
       const localOff = u32(bytes, ptr + 42);
+      const nextPtr = ptr + 46 + nameLen + extraLen + commentLen;
+      if (nextPtr > bytes.length || uncompressedSize > MAX_ENTRY_BYTES) throw new Error('يتجاوز أحد محتويات DOCX الحد المسموح');
       const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
-      ptr += 46 + nameLen + extraLen + commentLen;
-      if (u32(bytes, localOff) !== 0x04034b50) throw new Error('ترويسة ZIP محلية معطوبة');
+      ptr = nextPtr;
+      if (localOff + 30 > bytes.length || u32(bytes, localOff) !== 0x04034b50) throw new Error('ترويسة ZIP محلية معطوبة');
       const lhNameLen = u16(bytes, localOff + 26);
       const lhExtraLen = u16(bytes, localOff + 28);
       const start = localOff + 30 + lhNameLen + lhExtraLen;
-      const slice = bytes.subarray(start, start + compSize);
-      if (method === 0) out.set(name, slice);
-      else if (method === 8) out.set(name, await inflateRaw(slice));
+      const end = start + compSize;
+      if (end > bytes.length || end < start) throw new Error('بيانات ZIP مبتورة');
+      const slice = bytes.subarray(start, end);
+      let contents;
+      if (method === 0) contents = slice;
+      else if (method === 8) contents = await inflateRaw(slice, MAX_ENTRY_BYTES);
       else throw new Error('طريقة ضغط غير مدعومة في DOCX: ' + method);
+      if (contents.byteLength !== uncompressedSize) throw new Error('حجم محتوى ZIP لا يطابق الفهرس');
+      totalUncompressed += contents.byteLength;
+      if (totalUncompressed > MAX_TOTAL_BYTES) throw new Error('يتجاوز مجموع محتويات DOCX الحد المسموح بعد فك الضغط');
+      out.set(name, contents);
     }
     return out;
   }
@@ -9224,7 +9401,7 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       ? `<div class="job-banner"><strong>مهام إخراج متوقفة (${pendingJobs.length})</strong><p class="tiny" style="margin:4px 0 8px">يمكن استئنافها من مراجعتها المثبتة فقط دون خلط مع أي مراجعة أحدث.</p>${pendingJobs
           .map(
             (j) =>
-              `<div class="inline" style="justify-content:space-between;gap:8px;margin-top:6px"><span class="tiny">${j.type === 'docx' ? 'Word' : 'PDF'} · ${roleLabel(j.copyRole)} · مراجعة ${j.rev}${j.error ? ' · ' + esc(j.error) : ''}</span><span class="inline" style="gap:6px">${btn('resumeJob', 'استكمال', 'play', 'small primary', j.id)}${btn('dismissJob', 'إلغاء', 'close', 'small redText', j.id)}</span></div>`,
+              `<div class="inline" style="justify-content:space-between;gap:8px;margin-top:6px"><span class="tiny">${j.type === 'docx' ? 'Word' : 'PDF'} · ${roleLabel(j.copyRole)}${j.documentRole ? ' · ' + esc(j.documentRole) : ''} · مراجعة ${j.rev}${j.error ? ' · ' + esc(j.error) : ''}</span><span class="inline" style="gap:6px">${btn('resumeJob', 'استكمال', 'play', 'small primary', j.id)}${btn('dismissJob', 'إلغاء', 'close', 'small redText', j.id)}</span></div>`,
           )
           .join('')}</div>`
       : '';
@@ -9560,12 +9737,14 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     let roleBlockedReason = '';
     let roleBanner = MatnDocx.COPY_PROFILES?.[activeCopyRole]?.banner || '';
     let roleMasterStyle = null;
-    if (activeDocRoleId && DM) {
-      const guard = DM.canExportRole(docStatus(), activeDocRoleId, 'draft');
+    const previewRoleId = activeDocRoleId ||
+      (activeCopyRole === 'extract' ? 'EXTRACT' : activeCopyRole === 'original' ? 'ORIGINAL' : '');
+    if (previewRoleId && DM) {
+      const guard = DM.canExportRole(docStatus(), previewRoleId, 'draft');
       if (!guard.ok) {
         roleBlockedReason = guard.reason;
       } else {
-        const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
+        const prep = DM.prepareRoleView(bundle.doc, previewRoleId, r.meta);
         viewDoc = prep.doc;
         roleBanner = prep.banner;
         roleMasterStyle = prep.masterStyle;
@@ -9575,7 +9754,12 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     const a = roleBlockedReason ? { ...viewAssess, ready: false } : viewAssess;
     const pinnedRecord = { ...r, doc: viewDoc };
     previewPin = a.ready
-      ? C.snap(pinnedRecord, r.rev, MatnDocx.layoutVersion, activeDocRoleId ? { banner: roleBanner, documentRole: activeDocRoleId, masterStyle: roleMasterStyle } : {})
+      ? C.snap(
+          pinnedRecord,
+          r.rev,
+          MatnDocx.layoutVersion,
+          previewRoleId ? { banner: roleBanner, documentRole: previewRoleId, masterStyle: roleMasterStyle } : {},
+        )
       : null;
     const rawView = a.ready ? previewPin.view : C.render(viewDoc);
     const tmp = roleBanner ? { ...rawView, notice: `${roleBanner}   •   ${rawView.notice}` } : rawView;
@@ -9633,25 +9817,25 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
       pin = previewPin;
       exportMasterStyle = previewPin.masterStyle || exportMasterStyle;
     } else if (fromPreview && activeDocRoleId && DM) {
-      const prep = DM.prepareRoleView(bundle.doc, activeDocRoleId, r.meta);
-      exportMasterStyle = prep.masterStyle;
-      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: activeDocRoleId, masterStyle: prep.masterStyle });
+      const snapshot = DM.snapshotRoleView({ ...r, doc: bundle.doc }, activeDocRoleId, MatnDocx.layoutVersion);
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
     } else if (!fromPreview && DM && (role === 'extract' || role === 'original')) {
       const targetRoleId = role === 'extract' ? 'EXTRACT' : 'ORIGINAL';
-      const prep = DM.prepareRoleView(bundle.doc, targetRoleId, r.meta);
-      exportMasterStyle = prep.masterStyle;
-      pin = C.snap({ ...r, doc: prep.doc }, r.rev, MatnDocx.layoutVersion, { banner: prep.banner, documentRole: targetRoleId, masterStyle: prep.masterStyle });
+      const snapshot = DM.snapshotRoleView({ ...r, doc: bundle.doc }, targetRoleId, MatnDocx.layoutVersion);
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
     } else {
       pin = C.snap({ ...r, doc: bundle.doc }, r.rev, MatnDocx.layoutVersion);
     }
     if (!pin || pin.id !== r.id || pin.revision !== r.rev)
       throw new Error('تغيّرت المراجعة، أعد فتح المعاينة.');
-    const job = await session.beginExport(pin, type, role);
+    const documentRole = pin.documentRole || '';
+    const job = await session.beginExport(pin, type, role, documentRole ? { documentRole } : {});
     try {
       const bytes = type === 'docx' ? MatnDocx.make(pin, { copyRole: role, masterStyle: exportMasterStyle }) : null;
       const sha256 = bytes ? await sha256Hex(bytes) : '';
       const name = currentName('docx', pin.revision, role);
-      await session.receipt(pin, type, sha256, role, job?.id || '');
       if (type === 'docx') {
         saveAs(bytes, MatnDocx.mime, name);
         const tag = role === 'extract' ? ' (مستخرج)' : role === 'original' ? ' (نسخة أصل)' : '';
@@ -9671,6 +9855,7 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
         if (document.fonts) await document.fonts.ready;
         window.print();
       }
+      await session.receipt(pin, type, sha256, role, job?.id || '');
     } catch (err) {
       if (job?.id && store.failExportJob) await store.failExportJob(job.id, err.message);
       throw err;
@@ -9683,23 +9868,44 @@ globalThis.__MATN_DOMAIN__ = {"contractTypes":[{"contractTypeId":"sale_real_esta
     const rec = await store.load(job.key);
     if (!rec) throw new Error('المستند المرتبط بالمهمة غير موجود.');
     const revEntry = rec.history?.find((h) => h.rev === job.rev);
-    if (!revEntry) throw new Error(`المراجعة المثبتة (${job.rev}) غير متوفرة للاستعادة.`);
-    const bundle = effectiveBundle(revEntry.doc, rec);
-    const pin = C.snap({ ...rec, rev: revEntry.rev, doc: bundle.doc }, revEntry.rev, job.layoutVersion);
-    const bytes = job.type === 'docx' ? MatnDocx.make(pin, { copyRole: job.copyRole }) : null;
+    const sourceDoc = job.sourceDoc || revEntry?.doc;
+    if (!sourceDoc) throw new Error(`المراجعة المثبتة (${job.rev}) غير متوفرة للاستعادة.`);
+    const pinnedRecord = {
+      ...rec,
+      rev: job.rev,
+      time: Number(job.sourceTime) || revEntry?.time || job.startedAt || rec.time,
+      meta: job.sourceMeta || revEntry?.meta || rec.meta,
+      doc: sourceDoc,
+    };
+    const bundle = effectiveBundle(sourceDoc, pinnedRecord);
+    const roleId = job.documentRole || '';
+    let exportMasterStyle = bundle.doc.docStyle || null;
+    let pin;
+    if (DM && roleId) {
+      const snapshot = DM.snapshotRoleView(
+        { ...pinnedRecord, doc: bundle.doc },
+        roleId,
+        job.layoutVersion,
+      );
+      exportMasterStyle = snapshot.masterStyle;
+      pin = snapshot.pin;
+    } else {
+      pin = C.snap({ ...pinnedRecord, doc: bundle.doc }, revEntry.rev, job.layoutVersion);
+    }
+    const bytes = job.type === 'docx' ? MatnDocx.make(pin, { copyRole: job.copyRole, masterStyle: exportMasterStyle }) : null;
     const sha256 = bytes ? await sha256Hex(bytes) : '';
-    await store.completeExportJob(job.id, sha256);
     if (bytes) {
-      const name = `${cleanName(revEntry.doc.ref || revEntry.doc.title)}${job.copyRole === 'extract' ? '-ext' : job.copyRole === 'original' ? '-orig' : ''}-r${pin.revision}.docx`;
+      const name = `${cleanName(sourceDoc.ref || sourceDoc.title)}${job.copyRole === 'extract' ? '-ext' : job.copyRole === 'original' ? '-orig' : ''}-r${pin.revision}.docx`;
       saveAs(bytes, MatnDocx.mime, name);
     } else {
       closeDialog();
       closeRails();
-      const banner = MatnDocx.COPY_PROFILES?.[job.copyRole]?.banner || '';
+      const banner = pin.view?.banner || MatnDocx.COPY_PROFILES?.[job.copyRole]?.banner || '';
       const view = banner ? { ...pin.view, notice: `${banner}   •   ${pin.view.notice}` } : pin.view;
       $('#printRoot').innerHTML = `<article class="paper">${S.paperHTML(view, { rev: pin.revision })}</article>`;
       window.print();
     }
+    await store.completeExportJob(job.id, sha256);
     toast(`اكتمل استئناف مهمة الإخراج للمراجعة المثبتة ${job.rev}.`);
     if (modal.open) await historyDialog('receipts');
   }

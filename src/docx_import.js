@@ -12,6 +12,10 @@
   'use strict';
 
   const dec = new TextDecoder('utf-8');
+  const MAX_ZIP_BYTES = 5 * 1024 * 1024;
+  const MAX_ENTRY_BYTES = 5 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+  const MAX_ENTRIES = 512;
 
   function u16(b, i) {
     return b[i] | (b[i + 1] << 8);
@@ -20,23 +24,56 @@
     return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
   }
 
-  async function inflateRaw(data) {
+  async function inflateRaw(data, limit = MAX_ENTRY_BYTES) {
     if (typeof DecompressionStream === 'function') {
       const ds = new DecompressionStream('deflate-raw');
-      const w = ds.writable.getWriter();
-      w.write(data);
-      w.close();
-      const buf = await new Response(ds.readable).arrayBuffer();
-      return new Uint8Array(buf);
+      const writer = ds.writable.getWriter();
+      const reader = ds.readable.getReader();
+      const writing = (async () => {
+        await writer.write(data);
+        await writer.close();
+      })();
+      const chunks = [];
+      let size = 0;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > limit) {
+            await reader.cancel();
+            throw new Error('يتجاوز محتوى DOCX الحد المسموح بعد فك الضغط');
+          }
+          chunks.push(value);
+        }
+        await writing;
+      } catch (error) {
+        await writer.abort().catch(() => {});
+        await writing.catch(() => {});
+        throw error;
+      }
+      const out = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
     }
     if (typeof require === 'function') {
-      return new Uint8Array(require('node:zlib').inflateRawSync(data));
+      try {
+        return new Uint8Array(require('node:zlib').inflateRawSync(data, { maxOutputLength: limit }));
+      } catch (error) {
+        if (error?.code === 'ERR_BUFFER_TOO_LARGE') throw new Error('يتجاوز محتوى DOCX الحد المسموح بعد فك الضغط');
+        throw error;
+      }
     }
     throw new Error('المتصفح لا يدعم فك ضغط DEFLATE محليًا');
   }
 
   async function readZip(raw) {
     const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (bytes.byteLength > MAX_ZIP_BYTES) throw new Error('يتجاوز ملف DOCX الحد الأقصى البالغ 5 ميغابايت');
     let eocd = -1;
     for (let i = Math.max(0, bytes.length - 65557); i <= bytes.length - 22; i++) {
       if (u32(bytes, i) === 0x06054b50) eocd = i;
@@ -45,24 +82,36 @@
     const totalEntries = u16(bytes, eocd + 10);
     let ptr = u32(bytes, eocd + 16);
     const out = new Map();
+    let totalUncompressed = 0;
+    if (totalEntries > MAX_ENTRIES) throw new Error('يحتوي DOCX على عدد مفرط من الملفات');
     for (let n = 0; n < totalEntries; n++) {
-      if (u32(bytes, ptr) !== 0x02014b50) throw new Error('فهرس ZIP معطوب');
+      if (ptr + 46 > bytes.length || u32(bytes, ptr) !== 0x02014b50) throw new Error('فهرس ZIP معطوب');
       const method = u16(bytes, ptr + 10);
       const compSize = u32(bytes, ptr + 20);
+      const uncompressedSize = u32(bytes, ptr + 24);
       const nameLen = u16(bytes, ptr + 28);
       const extraLen = u16(bytes, ptr + 30);
       const commentLen = u16(bytes, ptr + 32);
       const localOff = u32(bytes, ptr + 42);
+      const nextPtr = ptr + 46 + nameLen + extraLen + commentLen;
+      if (nextPtr > bytes.length || uncompressedSize > MAX_ENTRY_BYTES) throw new Error('يتجاوز أحد محتويات DOCX الحد المسموح');
       const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
-      ptr += 46 + nameLen + extraLen + commentLen;
-      if (u32(bytes, localOff) !== 0x04034b50) throw new Error('ترويسة ZIP محلية معطوبة');
+      ptr = nextPtr;
+      if (localOff + 30 > bytes.length || u32(bytes, localOff) !== 0x04034b50) throw new Error('ترويسة ZIP محلية معطوبة');
       const lhNameLen = u16(bytes, localOff + 26);
       const lhExtraLen = u16(bytes, localOff + 28);
       const start = localOff + 30 + lhNameLen + lhExtraLen;
-      const slice = bytes.subarray(start, start + compSize);
-      if (method === 0) out.set(name, slice);
-      else if (method === 8) out.set(name, await inflateRaw(slice));
+      const end = start + compSize;
+      if (end > bytes.length || end < start) throw new Error('بيانات ZIP مبتورة');
+      const slice = bytes.subarray(start, end);
+      let contents;
+      if (method === 0) contents = slice;
+      else if (method === 8) contents = await inflateRaw(slice, MAX_ENTRY_BYTES);
       else throw new Error('طريقة ضغط غير مدعومة في DOCX: ' + method);
+      if (contents.byteLength !== uncompressedSize) throw new Error('حجم محتوى ZIP لا يطابق الفهرس');
+      totalUncompressed += contents.byteLength;
+      if (totalUncompressed > MAX_TOTAL_BYTES) throw new Error('يتجاوز مجموع محتويات DOCX الحد المسموح بعد فك الضغط');
+      out.set(name, contents);
     }
     return out;
   }

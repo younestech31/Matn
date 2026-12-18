@@ -459,6 +459,23 @@ class Engine:
         snapshot = canonical(checked["project"])
         sha = digest(snapshot)
         changed = not prior or prior["sha256"] != sha
+        if changed and prior_state in ("SIGNED", "REGISTERED", "PUBLISHED", "ARCHIVED"):
+            raise Refused("FROZEN", state=prior_state)
+        if changed and prior_state == "VALIDATED":
+            prior_meta = json.loads(prior_meta_json or "{}")
+            log = prior_meta.get("stateLog")
+            if not isinstance(log, list):
+                log = []
+            log.append({
+                "from": "VALIDATED",
+                "to": "DRAFT",
+                "actor": actor.principal,
+                "note": "content edit invalidated validation",
+            })
+            prior_meta["status"] = "DRAFT"
+            prior_meta["stateLog"] = log
+            prior_meta_json = canonical(prior_meta)
+            prior_state = "DRAFT"
         new_rev = head + int(changed)
         if changed:
             prev_hash = prior["chain_hash"] if prior else ("0" * 64)
@@ -488,8 +505,8 @@ class Engine:
             )
             if head:
                 cur = self.db.execute(
-                    "UPDATE draft SET head=? WHERE office=? AND draft=? AND head=?",
-                    (new_rev, office, draft, head),
+                    "UPDATE draft SET head=?, state=? WHERE office=? AND draft=? AND head=?",
+                    (new_rev, prior_state, office, draft, head),
                 )
                 if cur.rowcount != 1:
                     raise Refused("STALE", head=self._head(office, draft))
@@ -559,6 +576,8 @@ class Engine:
                     "sha256": prior["sha256"],
                     "chainHash": prior["chain_hash"],
                 }
+            if target_state in ("VALIDATED", "SIGNED") and not prior["ready"]:
+                raise Refused("NOT_READY", state=current, target=target_state)
             if target_state not in ALLOWED_TRANSITIONS.get(current, ()):
                 raise Refused("INVALID_TRANSITION", current=current, target=target_state)
             meta = json.loads(prior["meta_json"] or "{}")

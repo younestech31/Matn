@@ -216,12 +216,15 @@ test('20 | local source limits reject missing or too many clauses, overlong text
   }
 });
 test('21 | creating an empty template does not alter the original document or the static words', () => {
-  const d = sample(),
-    t = C.freshTemplate(d);
+  const d = sample();
+  d.partyRoles = { seller: { snapshot: { name: 'بيانات طرف اصطناعية' } } };
+  const t = C.freshTemplate(d);
   assert(t.fields.every((f) => f.value === ''));
   assert.equal(t.ref, '');
   assert.deepEqual(t.sections, d.sections);
   assert.equal(t.sample, false);
+  assert.equal(t.partyRoles, undefined, 'templates must not retain identity snapshots');
+  assert.ok(d.partyRoles.seller.snapshot.name, 'template sanitization must not mutate the source draft');
   assert.ok(d.fields.every((f) => f.value));
 });
 test('22 | same-content commit is a no-op, stale writers cannot replace a head', () => {

@@ -427,6 +427,8 @@ test('51 | M20 Original vs Extract DOCX isolation, invalid copyRole rejection, a
   // Simulate stalled/failed job on rev 1, advance draft to rev 2, then recover pinned rev 1 cleanly!
   const jobOrig = await sess.beginExport(pin1, 'docx', 'original');
   const jobExt = await sess.beginExport(pin1, 'docx', 'extract');
+  assert.equal(jobOrig.sourceDoc.title, sess.record.doc.title);
+  assert.equal(jobOrig.sourceTime, sess.record.time);
   assert.equal((await store.pendingExportJobs()).length, 2);
   await store.failExportJob(jobOrig.id, 'انقطاع مؤقت');
 
@@ -434,12 +436,25 @@ test('51 | M20 Original vs Extract DOCX isolation, invalid copyRole rejection, a
     d.title = 'عنوان مراجعة ثانية';
   }, 'تحديث');
   await sess.flush();
-  assert.equal(sess.record.rev, 2);
+  for (let i = 0; i < 30; i++) {
+    sess.edit((d) => {
+      d.title = `مراجعة لاحقة ${i + 1}`;
+    }, `تحديث ${i + 1}`);
+    await sess.flush();
+  }
+  assert.equal(sess.record.rev, 32);
 
-  // Recover from history rev 1 strictly
+  // The 30-revision history window has dropped rev 1; the pending job still pins its source.
   const rec = await store.load(sess.record.id);
-  const pinnedRev1 = rec.history.find((h) => h.rev === jobOrig.rev);
-  const recoveredBytes = D.make(C.snap({ ...rec, rev: pinnedRev1.rev, doc: pinnedRev1.doc }, 1), {
+  assert.equal(rec.history.some((h) => h.rev === jobOrig.rev), false);
+  const recoveredRecord = {
+    ...rec,
+    rev: jobOrig.rev,
+    time: jobOrig.startedAt,
+    meta: jobOrig.sourceMeta,
+    doc: jobOrig.sourceDoc,
+  };
+  const recoveredBytes = D.make(C.snap(recoveredRecord, jobOrig.rev), {
     copyRole: jobOrig.copyRole,
   });
   const recoveredHash = await BK.sha256Hex(recoveredBytes);
@@ -525,6 +540,9 @@ test('54 | M20 backup preserves original/extract copyRole on receipts and artifa
   const pin = C.snap(sess.record, 1, D.layoutVersion);
   const origHash = await BK.sha256Hex(D.make(pin, { copyRole: 'original' }));
   await sess.receipt(pin, 'docx', origHash, 'original');
+  const customPin = DM.snapshotRoleView(sess.record, 'REFERENCE_COPY', D.layoutVersion).pin;
+  const customHash = await BK.sha256Hex(D.make(customPin, { copyRole: 'standard', masterStyle: customPin.masterStyle }));
+  await sess.receipt(customPin, 'docx', customHash, 'standard');
   const archive = await BK.buildWorkspaceBackup({
     drafts: await store1.all(),
     templates: await store1.templates(),
@@ -532,8 +550,11 @@ test('54 | M20 backup preserves original/extract copyRole on receipts and artifa
     artifacts: await store1.artifacts(),
   });
   const verified = await BK.verifyWorkspaceBackup(JSON.stringify(archive));
-  assert.equal(verified.payload.records.drafts[0].events[0].copyRole, 'original');
-  assert.equal(verified.payload.records.artifacts[0].copyRole, 'original');
+  const events = verified.payload.records.drafts[0].events;
+  assert(events.some((event) => event.copyRole === 'original'));
+  assert(events.some((event) => event.copyRole === 'standard' && event.documentRole === 'REFERENCE_COPY'));
+  assert.notEqual(verified.payload.records.artifacts[0].id, verified.payload.records.artifacts[1].id);
+  assert(verified.payload.records.artifacts.some((artifact) => artifact.documentRole === 'REFERENCE_COPY'));
 });
 
 test('55 | M25 replaces all repeated singular role mentions & M21 verifies footer/headers across copy profiles', async () => {
@@ -597,7 +618,7 @@ test('57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypt
   const sess = Session.create(store1, { delay: 10 });
   await sess.start(T.sale(), 'بداية');
   const pin = C.snap(sess.record, 1, D.layoutVersion);
-  const job = await sess.beginExport(pin, 'docx', 'original');
+  const job = await sess.beginExport(pin, 'docx', 'standard', { documentRole: 'REFERENCE_COPY' });
   await store1.failExportJob(job.id, 'توقف اختباري');
 
   const archive = await BK.buildWorkspaceBackup({
@@ -621,12 +642,14 @@ test('57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypt
   await assert.rejects(() => BK.decryptWorkspaceBackup(encrypted, 'Wrong-Passphrase-2026!'), /تعذر فك تشفير/);
 
   // Tampered ciphertext rejected
-  const tampered = { ...encrypted, ciphertext: 'A' + encrypted.ciphertext.slice(1) };
+  const firstCipherChar = encrypted.ciphertext[0] === 'A' ? 'B' : 'A';
+  const tampered = { ...encrypted, ciphertext: firstCipherChar + encrypted.ciphertext.slice(1) };
   await assert.rejects(() => BK.decryptWorkspaceBackup(tampered, 'Matn-Passphrase-2026!'), /تعذر فك تشفير/);
 
   // Valid decryption + atomic replace restore into clean store preserves drafts and pending exportJobs
   const verified = await BK.decryptWorkspaceBackup(JSON.stringify(encrypted), 'Matn-Passphrase-2026!');
   assert.equal(verified.summary.exportJobs, 1);
+  assert.equal(verified.payload.records.exportJobs[0].documentRole, 'REFERENCE_COPY');
 
   const store2 = await globalThis.MatnStore.create();
   const res = await store2.restoreBackup(verified.payload, 'replace');
@@ -634,7 +657,7 @@ test('57 | M24 atomic replace restore preserves exportJobs & AES-256-GCM encrypt
   assert.equal(res.restoredExportJobs, 1);
   const pending = await store2.pendingExportJobs();
   assert.equal(pending.length, 1);
-  assert.equal(pending[0].copyRole, 'original');
+  assert.equal(pending[0].copyRole, 'standard');
   assert.equal(pending[0].status, 'failed');
 });
 
@@ -774,6 +797,12 @@ test('60 | W3 EXTRACT redacts 9,000,000 price before snap() & restricted roles b
   assert.match(plainText, /حقول محجوبة/);
   assert.match(plainText, /توقيع الموثّق/);
   assert(!plainText.includes('توقيع الطرف الأول'));
+  const resumedSnapshot = DM.snapshotRoleView(rec, 'EXTRACT', D.layoutVersion);
+  assert.equal(resumedSnapshot.pin.documentRole, 'EXTRACT');
+  assert(resumedSnapshot.redactedFields.includes('price'));
+  const resumedText = resumedSnapshot.pin.view.sections.map((s) => s.runs.map((r) => r.text).join('')).join('\n');
+  assert(!resumedText.includes('9000000'));
+  assert(resumedSnapshot.masterStyle);
 
   // Transition DRAFT -> VALIDATED unblocks ENFORCEABLE_COPY
   rec = C.transitionState(rec, 'VALIDATED', 'notary-1', 'مصادقة للمراجعة');
@@ -781,6 +810,33 @@ test('60 | W3 EXTRACT redacts 9,000,000 price before snap() & restricted roles b
   assert.equal(DM.canExportRole(rec.meta.status, 'ENFORCEABLE_COPY', 'final').ok, true);
   const enfView = DM.prepareRoleView(rec.doc, 'ENFORCEABLE_COPY', rec.meta, { mode: 'final' });
   assert.equal(enfView.role.roleId, 'ENFORCEABLE_COPY');
+
+  // Invalid documents cannot be validated; editing a validated draft demotes it;
+  // after SIGNED, content changes are rejected while lifecycle transitions remain possible.
+  const blank = C.commit(null, T.blank(), 0, 'blank');
+  assert.throws(() => C.transitionState(blank, 'VALIDATED'), /غير جاهز/);
+  const edited = C.commit(rec, { ...rec.doc, title: 'عقد بعد المراجعة' }, rec.rev);
+  assert.equal(edited.meta.status, 'DRAFT');
+  const revalidated = C.transitionState(edited, 'VALIDATED');
+  const signed = C.transitionState(revalidated, 'SIGNED');
+  assert.throws(
+    () => C.commit(signed, { ...signed.doc, title: 'تغيير بعد التوقيع' }, signed.rev),
+    /مجمّد/,
+  );
+  assert.throws(
+    () => C.commit(signed, signed.doc, signed.rev, 'تجاوز دورة الحالة', Date.now(), { ...signed.meta, status: 'DRAFT' }),
+    /انتقال حالة غير مسموح/,
+  );
+  const registered = C.transitionState(signed, 'REGISTERED');
+  assert.equal(registered.meta.status, 'REGISTERED');
+  const published = C.transitionState(registered, 'PUBLISHED');
+  const archived = C.transitionState(published, 'ARCHIVED');
+  for (const frozen of [registered, published, archived]) {
+    assert.throws(
+      () => C.commit(frozen, { ...frozen.doc, title: 'تغيير بعد التجميد' }, frozen.rev),
+      /مجمّد/,
+    );
+  }
 });
 
 test('61 | W4 + W5 chained SHA-256 history, partyRoles sync to doc, tamper detection, & backup round-trip', async () => {
@@ -946,11 +1002,11 @@ test('65 | M26 StorageAdapter decouples session/export/meta logic across local a
       case 'drafts.approve':
         return backing.approve(params.key, params.rev, params.reviewer, params.note);
       case 'exports.record':
-        return backing.record(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole);
+        return backing.record(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole, params.documentRole);
       case 'exports.recordArtifact':
-        return backing.recordArtifact(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole);
+        return backing.recordArtifact(params.key, params.rev, params.type, params.layoutVersion, params.sha256, params.copyRole, params.documentRole);
       case 'exports.enqueue':
-        return backing.enqueueExportJob(params.key, params.rev, params.type, params.layoutVersion, params.copyRole);
+        return backing.enqueueExportJob(params.key, params.rev, params.type, params.layoutVersion, params.copyRole, params.details);
       case 'exports.complete':
         return backing.completeExportJob(params.jobId, params.sha256);
       case 'exports.fail':
@@ -992,11 +1048,56 @@ test('65 | M26 StorageAdapter decouples session/export/meta logic across local a
   assert.deepEqual(r2.meta.tags, ['اختبار-نقل']);
   const r3 = await sessRemote.transitionState('VALIDATED', 'writer-1', 'اعتماد مرحلة');
   assert.equal(r3.meta.status, 'VALIDATED');
+  await assert.rejects(
+    () => sessRemote.updateMeta((m) => ({ ...m, status: 'SIGNED' }), 'محاولة تجاوز انتقال الحالة'),
+    /انتقال الحالة المصرّح به/,
+  );
+  const recoveryPin = C.snap(r3, r3.rev, D.layoutVersion);
+  const recoveredJob = await sessRemote.beginExport(recoveryPin, 'docx', 'standard', { documentRole: 'REFERENCE_COPY' });
+  assert.equal(recoveredJob.documentRole, 'REFERENCE_COPY');
   assert(ops.includes('drafts.save'));
   assert(ops.includes('drafts.saveMeta'));
   assert(ops.includes('drafts.transitionState'));
   assert(bytes.length > 500);
 });
+test('backup sanitation scrubs legacy template values and party identity snapshots', async () => {
+  const doc = C.cleanProject(T.sale());
+  doc.partyRoles = { seller: { snapshot: { name: 'هوية لا يجب نسخها' } } };
+  const backup = await BK.buildWorkspaceBackup({
+    templates: [{
+      id: 'legacy-template',
+      familyId: 'legacy-family',
+      version: 1,
+      title: 'قالب قديم',
+      frozenSha256: 'a'.repeat(64),
+      doc,
+    }],
+  });
+  const cleanTemplate = backup.records.templates[0];
+  assert(cleanTemplate.doc.fields.every((field) => field.value === ''));
+  assert.equal(cleanTemplate.doc.partyRoles, undefined);
+  assert.equal(cleanTemplate.frozenSha256, undefined, 'discard hash when sanitation changes its content');
+  const verified = await BK.verifyWorkspaceBackup(backup);
+  assert.equal(verified.payload.records.templates[0].doc.partyRoles, undefined);
+});
 
+test('DOCX import rejects oversized entries and enforces the inflate cap even if ZIP sizes lie', async () => {
+  const oversized = 'x'.repeat(5 * 1024 * 1024 + 1);
+  const zip = makeTestZip({ 'word/document.xml': oversized }, { deflate: true });
+  await assert.rejects(() => DI.parseDocx(zip), /يتجاوز أحد محتويات DOCX الحد المسموح/);
 
-
+  // A hostile archive can under-report its uncompressed size; the decompressor still must cap output.
+  const lyingZip = makeTestZip({ 'word/document.xml': oversized }, { deflate: true });
+  const view = new DataView(lyingZip.buffer, lyingZip.byteOffset, lyingZip.byteLength);
+  let centralOffset = -1;
+  for (let i = 0; i <= lyingZip.length - 4; i++) {
+    if (lyingZip[i] === 0x50 && lyingZip[i + 1] === 0x4b && lyingZip[i + 2] === 0x01 && lyingZip[i + 3] === 0x02) {
+      centralOffset = i;
+      break;
+    }
+  }
+  assert.notEqual(centralOffset, -1);
+  view.setUint32(22, 0, true);
+  view.setUint32(centralOffset + 24, 0, true);
+  await assert.rejects(() => DI.parseDocx(lyingZip), /يتجاوز محتوى DOCX الحد المسموح بعد فك الضغط/);
+});
