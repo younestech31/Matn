@@ -195,16 +195,17 @@ def _quick_approve(engine, depot):
     engine.approve(depot, signer="local")
 
 
-def test_index_gate_blocks_until_all_documents_attached(engine):
+def test_index_requires_approval_but_not_optional_attachments(engine):
     depot = engine.create_depot("أحمد الاختبار", "سعاد النموذج", "بيع عقار", 1000.0)
-    _quick_approve(engine, depot)
+    assert engine.missing_documents(depot)
     with pytest.raises(EngineError):
         engine.index_acte(depot, act_date="2026-03-04")
-    for label in list(engine.missing_documents(depot)):
-        engine.attach_document(depot, label, f"{label}.pdf", PDF_BYTES)
-    assert engine.missing_documents(depot) == []
+    _quick_approve(engine, depot)
+    missing = engine.missing_documents(depot)
+    assert missing
     depot_indexed = engine.index_acte(depot, act_date="2026-03-04")
     assert depot_indexed["repertoire"]
+    assert engine.missing_documents(depot) == missing
 
 
 # ------------------------------------------------------------- numbering chain

@@ -290,12 +290,12 @@
           </div>
           <div id="gtabTafqeet" hidden>
             <div class="ce-form-grid">
-              <label class="formlabel">نوع التحويل<select id="tfKind"><option value="amount">مبلغ مالي (دج)</option><option value="number">عدد</option><option value="date">تاريخ (YYYY-MM-DD)</option></select></label>
+              <label class="formlabel">نوع التحويل<select id="tfKind"><option value="amount">مبلغ مالي (دج)</option><option value="number">عدد</option><option value="area">مساحة (متر مربع)</option><option value="date">تاريخ (YYYY-MM-DD)</option></select></label>
               <label class="formlabel">القيمة<input id="tfValue" placeholder="مثال: 2500000" dir="ltr" /></label>
+              <label class="formlabel">الإعراب<select id="tfCase"><option value="nom">مرفوع (ثلاثون)</option><option value="gen">مجرور أو منصوب (ثلاثين)</option></select></label>
             </div>
             <div class="gram-preview" id="tfPreview">—</div>
             <div class="inline" style="gap:8px;">
-              <button class="btn primary small" type="button" id="tfCalc">تحويل بالحروف</button>
               <button class="btn outline small" type="button" id="tfCopy">نسخ النتيجة</button>
               <button class="btn outline small" type="button" id="tfClear">مسح</button>
             </div>
@@ -354,27 +354,40 @@
               }
             };
           }
-          content.querySelector('#tfCalc').onclick = async () => {
+          let tfTimer, tfSequence = 0;
+          const updateTafqeet = () => {
+            clearTimeout(tfTimer);
+            const sequence = ++tfSequence;
+            const value = content.querySelector('#tfValue').value.trim();
+            const preview = content.querySelector('#tfPreview');
             setError('');
-            try {
-              const r = await CE.call('tafqeet', {
-                kind: content.querySelector('#tfKind').value,
-                value: content.querySelector('#tfValue').value,
-              });
-              content.querySelector('#tfPreview').textContent = r.text;
-            } catch (err) {
-              content.querySelector('#tfPreview').textContent = '—';
-              setError(err.message);
-            }
+            if (!value) { preview.textContent = '—'; return; }
+            preview.textContent = 'جارٍ التحويل…';
+            tfTimer = setTimeout(async () => {
+              try {
+                const r = await CE.call('tafqeet', {
+                  kind: content.querySelector('#tfKind').value,
+                  value,
+                  grammatical_case: content.querySelector('#tfCase').value,
+                });
+                if (sequence === tfSequence) preview.textContent = r.text;
+              } catch (err) {
+                if (sequence !== tfSequence) return;
+                preview.textContent = '—';
+                setError(err.message);
+              }
+            }, 250);
           };
+          content.querySelector('#tfValue').addEventListener('input', updateTafqeet);
+          content.querySelector('#tfKind').addEventListener('change', updateTafqeet);
+          content.querySelector('#tfCase').addEventListener('change', updateTafqeet);
           content.querySelector('#tfClear').onclick = () => {
             content.querySelector('#tfValue').value = '';
-            content.querySelector('#tfPreview').textContent = '—';
-            setError('');
+            updateTafqeet();
           };
           content.querySelector('#tfCopy').onclick = () => {
             const t = content.querySelector('#tfPreview').textContent;
-            if (t && t !== '—') { navigator.clipboard?.writeText(t); toast('تم نسخ التفقيط'); }
+            if (t && t !== '—' && t !== 'جارٍ التحويل…') { navigator.clipboard?.writeText(t); toast('تم نسخ التفقيط'); }
           };
         },
       });
@@ -872,7 +885,7 @@
           <p class="explain">تُنشأ النسخة مباشرةً من محرك Python (` + '`engine.backup()`' + `) وتشمل قاعدة البيانات والخزنة وبصمة التحقق SHA-256.</p>
           <div class="stack">
             <button class="rowitem" type="button" id="bkCreateBtn">
-              <div class="itemText"><b>إنشاء وتنزيل نسخة احتياطية كاملة (ZIP)</b><small>تتضمن engine.db وملفات الخزنة</small></div>
+              <div class="itemText"><b>إنشاء وتنزيل نسخة احتياطية كاملة</b><small>نسخة مشفّرة عند تفعيل الخزنة، وإلا ZIP غير مشفّر</small></div>
               ${ic('download', 17)}
             </button>
             <button class="rowitem" type="button" id="bkVerifyBtn">
@@ -892,7 +905,7 @@
             try {
               const res = await CE.call('backup_create');
               downloadBase64(res.content_b64, res.filename, res.mime);
-              toast(`تم إنشاء النسخة (${fmtBytes(res.bytes)})`);
+              toast(res.info && res.info.warning ? res.info.warning : `تم إنشاء النسخة المشفّرة (${fmtBytes(res.bytes)})`, res.info && res.info.warning ? 'error' : undefined);
             } catch (err) {
               setError(err.message);
             }
@@ -921,17 +934,10 @@
         if (String(file.name || '').toLowerCase().endsWith('.ceb')) {
           const pass = window.prompt('أدخل عبارة مرور النسخة المشفّرة للتحقق من الاستعادة:') || '';
           const res = await CE.call('backup_restore_check', { content_b64, passphrase: pass });
-          msg = `نجح اختبار الاستعادة المعزولة للنسخة المشفّرة (${res.report && res.report.files_verified != null ? res.report.files_verified : 0} ملف)`;
+          msg = `نجح اختبار الاستعادة المعزولة للنسخة المشفّرة (${res.report && res.report.files != null ? res.report.files : 0} ملف)`;
         } else {
           const res = await CE.call('backup_verify', { content_b64 });
-          let restoreNote = '';
-          try {
-            const rr = await CE.call('backup_restore_check', { content_b64 });
-            if (rr.ok) restoreNote = ' · واجتازت اختبار الاستعادة المعزولة ✓';
-          } catch (_e) {
-            restoreNote = '';
-          }
-          msg = `النسخة سليمة (${res.entries} عنصر · ${fmtBytes(res.bytes)} · SHA-256: ${res.sha256.slice(0, 16)}…)${restoreNote}`;
+          msg = `اجتازت النسخة فحص الاستعادة المعزولة (${res.entries} عنصر · ${fmtBytes(res.bytes)} · SHA-256: ${res.sha256.slice(0, 16)}…)`;
         }
         if (out) out.innerHTML = `<div class="notice">${esc(msg)}</div>`;
         toast(msg);

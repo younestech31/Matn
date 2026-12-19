@@ -30,13 +30,24 @@ async function startTempServer(opts = {}) {
 }
 
 test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode claim, clean DB start, method allowlist, CSP hash, and logout', async () => {
+  assert.ok(ALLOWED_CE_METHODS.has('preview_draft_text'));
   const savedPassEnv = process.env.MATN_ACCESS_PASSCODE;
   delete process.env.MATN_ACCESS_PASSCODE;
 
   const t = await startTempServer({ demoMode: false });
+  const request = (url, opts = {}) => fetch(url, { ...opts, headers: { Origin: t.baseUrl, ...(opts.headers || {}) } });
   try {
+    const missingOrigin = await fetch(`${t.baseUrl}/api/auth/setup`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode: 'office-pass-2026' }),
+    });
+    assert.equal(missingOrigin.status, 403);
+    assert.equal((await request(`${t.baseUrl}/legacy`)).status, 401);
+    const weak = await request(`${t.baseUrl}/api/auth/setup`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode: 'short123' }),
+    });
+    assert.equal(weak.status, 400);
     // 1. Unauthenticated /api/ce is blocked with 401
-    const unauth = await fetch(`${t.baseUrl}/api/ce`, {
+    const unauth = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: 'meta', params: {} }),
@@ -44,12 +55,12 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.equal(unauth.status, 401);
 
     // 2. Auth status shows first-run setup required
-    const st1 = await (await fetch(`${t.baseUrl}/api/auth/status`)).json();
+    const st1 = await (await request(`${t.baseUrl}/api/auth/status`)).json();
     assert.equal(st1.needsSetup, true);
     assert.equal(st1.authenticated, false);
 
     // 3. First-run setup creates scrypt credential and returns Bearer token, then locks /setup
-    const setupRes = await fetch(`${t.baseUrl}/api/auth/setup`, {
+    const setupRes = await request(`${t.baseUrl}/api/auth/setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: 'office-pass-2026' }),
@@ -58,8 +69,15 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     const setupJson = await setupRes.json();
     assert.equal(setupJson.ok, true);
     assert.ok(setupJson.token && setupJson.token.includes('.'));
+    assert.equal((await request(`${t.baseUrl}/legacy`, { headers: { Authorization: `Bearer ${setupJson.token}` } })).status, 200);
+    const forgedOrigin = await request(`${t.baseUrl}/api/ce`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${setupJson.token}`,
+                                Origin: 'https://attacker.example', 'X-Forwarded-Host': 'attacker.example' },
+      body: JSON.stringify({ method: 'meta' }),
+    });
+    assert.equal(forgedOrigin.status, 403);
 
-    const secondSetup = await fetch(`${t.baseUrl}/api/auth/setup`, {
+    const secondSetup = await request(`${t.baseUrl}/api/auth/setup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: 'attacker-pass' }),
@@ -67,7 +85,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.equal(secondSetup.status, 409);
 
     // 4. Production office start has ZERO auto-seeded fake demo depots
-    const depotsRes = await fetch(`${t.baseUrl}/api/ce`, {
+    const depotsRes = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -82,7 +100,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
 
     // 5. Explicit allowlist rejects unknown RPC method with 403
     assert.equal(ALLOWED_CE_METHODS.has('evil_shell_exec'), false);
-    const badMethod = await fetch(`${t.baseUrl}/api/ce`, {
+    const badMethod = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -93,7 +111,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.equal(badMethod.status, 403);
 
     // 6. Cross-origin POST is rejected with 403
-    const crossOrigin = await fetch(`${t.baseUrl}/api/ce`, {
+    const crossOrigin = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -105,7 +123,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.equal(crossOrigin.status, 403);
 
     // 7. Logout invalidates the Bearer token
-    const outRes = await fetch(`${t.baseUrl}/api/auth/logout`, {
+    const outRes = await request(`${t.baseUrl}/api/auth/logout`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -115,7 +133,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     });
     assert.equal(outRes.status, 200);
 
-    const afterLogout = await fetch(`${t.baseUrl}/api/ce`, {
+    const afterLogout = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -126,14 +144,14 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.equal(afterLogout.status, 401);
 
     // 8. Wrong passcode fails, valid login issues new Bearer token
-    const badLogin = await fetch(`${t.baseUrl}/api/auth/login`, {
+    const badLogin = await request(`${t.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: 'wrong-pass' }),
     });
     assert.equal(badLogin.status, 401);
 
-    const goodLogin = await fetch(`${t.baseUrl}/api/auth/login`, {
+    const goodLogin = await request(`${t.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode: 'office-pass-2026' }),
@@ -143,7 +161,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.ok(goodJson.token);
 
     // 9. Explicit demo loading works ONLY on an empty database, and refuses once populated
-    const loadDemo = await fetch(`${t.baseUrl}/api/ce`, {
+    const loadDemo = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -157,7 +175,7 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     assert.ok(loadDemoJson.result.depot_id >= 1);
 
     // 10. Built HTML uses SHA-256 CSP hash with zero unsafe-inline in script-src
-    const htmlRes = await fetch(`${t.baseUrl}/`);
+    const htmlRes = await request(`${t.baseUrl}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
@@ -170,4 +188,26 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
       process.env.MATN_ACCESS_PASSCODE = savedPassEnv;
     }
   }
+});
+
+
+test('forwarded client IP cannot bypass the login failure limit', async () => {
+  const t = await startTempServer();
+  const headers = { 'Content-Type': 'application/json', Origin: t.baseUrl };
+  try {
+    const setup = await fetch(`${t.baseUrl}/api/auth/setup`, { method: 'POST', headers, body: JSON.stringify({ passcode: 'office-pass-2026' }) });
+    assert.equal(setup.status, 200);
+    for (let i = 0; i < 8; i++) {
+      const response = await fetch(`${t.baseUrl}/api/auth/login`, {
+        method: 'POST', headers: { ...headers, 'X-Forwarded-For': `192.0.2.${i + 1}` },
+        body: JSON.stringify({ passcode: 'incorrect-password' }),
+      });
+      assert.equal(response.status, 401);
+    }
+    const blocked = await fetch(`${t.baseUrl}/api/auth/login`, {
+      method: 'POST', headers: { ...headers, 'X-Forwarded-For': '192.0.2.100' },
+      body: JSON.stringify({ passcode: 'office-pass-2026' }),
+    });
+    assert.equal(blocked.status, 429);
+  } finally { await t.close(); }
 });

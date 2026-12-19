@@ -47,6 +47,7 @@ def test_queue_requires_working_copy_before_becoming_approvable(demo):
     assert queue["ready"] == 0
     row = queue["rows"][0]
     assert row["depot_id"] == depot
+    assert row["type_label"] == engine.depot_view(depot)["type"]["label_ar"]
     assert row["approvable"] is False
     assert row["needs_working_copy"] is True
 

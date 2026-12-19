@@ -38,24 +38,24 @@ DAYS_ORDINAL = {
 }
 
 
-def _under_1000(n: int) -> str:
+def _under_1000(n: int, grammatical_case: str = "nom") -> str:
     """Number to Arabic words for 1..999."""
     parts: list[str] = []
     hundreds = (n // 100) * 100
     if hundreds:
-        parts.append(HUNDREDS[hundreds])
+        parts.append("مائتين" if hundreds == 200 and grammatical_case == "gen" else HUNDREDS[hundreds])
     rest = n % 100
     if rest:
         if rest in TEENS:
-            parts.append(TEENS[rest])
+            parts.append("اثني عشر" if rest == 12 and grammatical_case == "gen" else TEENS[rest])
         else:
             unit = rest % 10
             tens = (rest // 10) * 10
             words = []
             if unit:
-                words.append(ONES[unit])
+                words.append("اثنين" if unit == 2 and grammatical_case == "gen" else ONES[unit])
             if tens:
-                words.append(TENS[tens])
+                words.append(TENS[tens][:-2] + "ين" if grammatical_case == "gen" else TENS[tens])
             parts.append(" و".join(words) if len(words) > 1 else words[0])
     return " و".join(parts)
 
@@ -116,13 +116,15 @@ def parse_amount(value) -> Decimal:
     return number.quantize(Decimal("0.01"))
 
 
-def number_to_words(n: int) -> str:
+def number_to_words(n: int, grammatical_case: str = "nom") -> str:
     """Arabic cardinal numbers, through 999 trillion."""
+    if grammatical_case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
     n = int(n)
     if abs(n) > MAX_NUMBER:
         raise ValueError("العدد يتجاوز الحد المدعوم للتفقيط")
     if n < 0:
-        return "سالب " + number_to_words(-n)
+        return "سالب " + number_to_words(-n, grammatical_case)
     if not n:
         return "صفر"
     chunks = []
@@ -136,35 +138,38 @@ def number_to_words(n: int) -> str:
         if count == 1:
             chunks.append(singular)
         elif count == 2:
-            chunks.append(dual)
+            chunks.append(dual[:-2] + "ين" if grammatical_case == "gen" else dual)
         elif count:
-            chunks.append(_under_1000(count) + " " + (plural if count <= 10 else singular))
+            chunks.append(_under_1000(count, grammatical_case) + " " + (plural if count <= 10 else singular))
     if n:
-        chunks.append(_under_1000(n))
+        chunks.append(_under_1000(n, grammatical_case))
     return " و".join(chunks)
 
 
-def _currency_part(n: int, singular: str, dual: str, plural: str) -> str:
+def _currency_part(n: int, singular: str, dual: str, plural: str, grammatical_case: str = "nom", dual_gen: str | None = None) -> str:
     if n == 1:
         return singular + " واحد"
     if n == 2:
-        return dual
-    return number_to_words(n) + " " + (plural if 3 <= n <= 10 else singular)
+        return dual_gen if grammatical_case == "gen" and dual_gen else dual
+    return number_to_words(n, grammatical_case) + " " + (plural if 3 <= n <= 10 else singular)
 
 
-def amount_to_words(value, currency: str = "دينار جزائري", with_numbers: bool = False) -> str:
+def amount_to_words(value, currency: str = "دينار جزائري", with_numbers: bool = False,
+                    grammatical_case: str = "nom") -> str:
+    if grammatical_case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
     amount = parse_amount(value)
     dinars = int(amount)
     cents = int((amount - dinars) * 100)
     if currency == "دينار جزائري":
-        main = _currency_part(dinars, "دينار جزائري", "ديناران جزائريان", "دنانير جزائرية")
+        main = _currency_part(dinars, "دينار جزائري", "ديناران جزائريان", "دنانير جزائرية", grammatical_case, "دينارين جزائريين")
     else:
         # Preserve the historical customization API; grammatical forms require
         # explicit currency rules and are not inferred for unknown currencies.
-        main = number_to_words(dinars) + " " + currency
+        main = number_to_words(dinars, grammatical_case) + " " + currency
     parts = [main] if dinars or not cents else []
     if cents:
-        parts.append(_currency_part(cents, "سنتيم", "سنتيمان", "سنتيمات"))
+        parts.append(_currency_part(cents, "سنتيم", "سنتيمان", "سنتيمات", grammatical_case, "سنتيمين"))
     text = " و".join(parts)
     if with_numbers:
         currency_label = "دج" if currency == "دينار جزائري" else currency
@@ -172,16 +177,41 @@ def amount_to_words(value, currency: str = "دينار جزائري", with_numbe
     return text
 
 
+
+def area_to_words(value, grammatical_case: str = "nom") -> str:
+    """Square metres with hundredths expressed as square decimetres (1 m² = 100 dm²)."""
+    if grammatical_case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
+    try:
+        area = parse_amount(value)
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("المبلغ", "المساحة")) from exc
+    metres = int(area)
+    decimetres = int((area - metres) * 100)
+    parts = []
+    if metres or not decimetres:
+        parts.append(_currency_part(metres, "متر مربع", "متران مربعان", "أمتار مربعة",
+                                    grammatical_case, "مترين مربعين"))
+    if decimetres:
+        parts.append(_currency_part(decimetres, "ديسيمتر مربع", "ديسيمتران مربعان", "ديسيمترات مربعة",
+                                    grammatical_case, "ديسيمترين مربعين"))
+    return " و".join(parts)
+
 def _fmt_amount(value) -> str:
     return f"{parse_amount(value):,.2f}".rstrip("0").rstrip(".")
 
 
-def date_to_words(value: date | str, day_ordinal: bool = True) -> str:
-    """``2026-12-18`` → ``الثامن عشر من شهر ديسمبر سنة ألفان وستة وعشرون``."""
+def date_to_words(value: date | str, day_ordinal: bool = True, grammatical_case: str = "nom") -> str:
+    """``2026-12-18`` → ``الثامن عشر ديسمبر عام ألفان وستة وعشرون``."""
     d = _as_date(value)
-    day = DAYS_ORDINAL[d.day] if day_ordinal else number_to_words(d.day)
-    year_words = number_to_words(d.year)
-    return f"{day} من شهر {MONTHS[d.month - 1]} سنة {year_words}"
+    if grammatical_case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
+    day = DAYS_ORDINAL[d.day] if day_ordinal else number_to_words(d.day, grammatical_case)
+    if day_ordinal and grammatical_case == "gen":
+        for nominative, genitive in (("العشرون", "العشرين"), ("الثلاثون", "الثلاثين")):
+            day = day.replace(nominative, genitive)
+    year_words = number_to_words(d.year, grammatical_case)
+    return f"{day} {MONTHS[d.month - 1]} عام {year_words}"
 
 
 def year_to_words(value: date | str) -> str:
@@ -190,11 +220,11 @@ def year_to_words(value: date | str) -> str:
 
 def day_month_to_words(value: date | str) -> str:
     d = _as_date(value)
-    return f"{DAYS_ORDINAL[d.day]} من شهر {MONTHS[d.month - 1]}"
+    return f"{DAYS_ORDINAL[d.day]} {MONTHS[d.month - 1]}"
 
 
 def day_month_year_with_digits(value: date | str) -> str:
-    """``الثامن عشر من شهر ديسمبر سنة ألفان وستة وعشرون (2026-12-18)``."""
+    """``الثامن عشر ديسمبر عام ألفان وستة وعشرون (2026-12-18)``."""
     d = _as_date(value)
     return f"{date_to_words(d)} ({d.isoformat()})"
 

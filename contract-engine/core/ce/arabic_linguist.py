@@ -126,21 +126,28 @@ def agree_phrase(
     return f"{noun} {adj} المشار {pron}"
 
 
-def tafqeet(kind: str, raw_value: str) -> str:
+def tafqeet(kind: str, raw_value: str, grammatical_case: str = "nom") -> str:
     """Convert numbers, amounts, or dates to Arabic legal words using ce.letters."""
     text = str(raw_value or "").strip()
     if not text:
         raise ValueError("أدخل قيمة للتحويل")
+    if grammatical_case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
     if kind == "amount":
-        return letters.amount_to_words(text, with_numbers=True)
+        return letters.amount_to_words(text, with_numbers=True, grammatical_case=grammatical_case)
+    if kind == "area":
+        return letters.area_to_words(text, grammatical_case=grammatical_case)
     if kind == "date":
-        return letters.date_to_words(text)
+        try:
+            return letters.date_to_words(text, grammatical_case=grammatical_case)
+        except ValueError as exc:
+            raise ValueError("تاريخ غير صالح — استعمل YYYY-MM-DD") from exc
     if kind == "number":
         val = letters.parse_decimal(text)
         if val != val.to_integral_value():
             raise ValueError("أدخل عددًا صحيحًا")
         val = int(val)
-        return letters.number_to_words(val)
+        return letters.number_to_words(val, grammatical_case)
     raise ValueError(f"نوع تفقيط غير مدعوم: {kind}")
 
 

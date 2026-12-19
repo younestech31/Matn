@@ -220,6 +220,8 @@ def test_followup_cannot_be_cascade_orphaned(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         engine.db.conn.execute("INSERT INTO depot_followup (depot_id, created_at) "
                                "VALUES (9999, '2026-01-01')")
+    engine.db.conn.execute("DELETE FROM depot WHERE id = ?", (depot,))
+    assert engine.db.conn.execute("SELECT COUNT(*) FROM depot_followup WHERE depot_id = ?", (depot,)).fetchone()[0] == 0
 
 
 def test_today_hook_pins_the_document_context(tmp_path, monkeypatch):

@@ -5,95 +5,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, execFileSync } = require('child_process');
 
-const ALLOWED_CE_METHODS = new Set([
-  'meta',
-  'dashboard',
-  'load_demo_data',
-  'search_depots',
-  'create_depot',
-  'mark_document',
-  'attach_document',
-  'detach_document',
-  'log_followup',
-  'index_acte',
-  'depot_detail',
-  'start_draft',
-  'save_draft',
-  'set_variable',
-  'set_exclusions',
-  'clause_add',
-  'clause_update',
-  'clause_duplicate',
-  'clause_delete',
-  'clause_move',
-  'clause_set_meta',
-  'clause_set_rule',
-  'var_rename',
-  'var_remove',
-  'var_occurrences',
-  'snapshot_view',
-  'snapshot_diff',
-  'restore_snapshot',
-  'grammar_compute',
-  'tafqeet',
-  'linguist_analyze',
-  'linguist_apply',
-  'parties_list',
-  'party_save',
-  'party_delete',
-  'party_bind',
-  'party_unbind',
-  'docx_import_preview',
-  'docx_import_apply',
-  'modeles_list',
-  'modele_get',
-  'modele_create',
-  'modele_update',
-  'modele_duplicate',
-  'modele_save',
-  'modele_delete',
-  'search_clauses',
-  'backup_create',
-  'backup_verify',
-  'backup_restore_check',
-  'audit_export',
-  'advance',
-  'draft_readiness',
-  'approval_queue',
-  'working_copy_status',
-  'download_working_copy',
-  'signing_dates',
-  'set_signing_dates',
-  'set_signing_date_rule',
-  'approve',
-  'open_new_revision',
-  'preview_report',
-  'export_document',
-  'export_pdf',
-  'delivery_receipt',
-  'receipt_history',
-  'template_report_for_depot',
-  'download_file',
-  'record_registration',
-  'record_publication',
-  'deliver',
-  'archive_package',
-  'library',
-  'install_library',
-  'template_report',
-  'settings',
-  'save_office_identity',
-  'set_followup_settings',
-  'health_check',
-  'compliance_status',
-  'drafts_ready',
-  'security_status',
-  'set_idle_lock',
-  'setup_encryption',
-  'unlock_encryption',
-  'lock_encryption',
-  'rotate_passphrase',
-]);
+const ALLOWED_CE_METHODS = new Set(require('./server/ce_methods.json'));
 
 const BLOCKED_PREFIXES = [
   '/service',
@@ -234,7 +146,7 @@ function createMatnServer(options = {}) {
   }
 
   function checkRateLimit(req) {
-    const key = req.ip || 'local';
+    const key = req.socket.remoteAddress || 'local';
     const now = Date.now();
     const entry = authFailures.get(key);
     if (!entry || now > entry.resetAt) return true;
@@ -242,7 +154,7 @@ function createMatnServer(options = {}) {
   }
 
   function recordAuthFailure(req) {
-    const key = req.ip || 'local';
+    const key = req.socket.remoteAddress || 'local';
     const now = Date.now();
     const entry = authFailures.get(key);
     if (!entry || now > entry.resetAt) {
@@ -253,7 +165,7 @@ function createMatnServer(options = {}) {
   }
 
   function clearAuthFailures(req) {
-    authFailures.delete(req.ip || 'local');
+    authFailures.delete(req.socket.remoteAddress || 'local');
   }
 
   // Persistent Python bridge worker (stdio JSON-lines)
@@ -349,7 +261,8 @@ function createMatnServer(options = {}) {
 
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  // Never trust client-supplied proxy headers for authentication or origin checks.
+  app.set('trust proxy', false);
 
   // Security headers (no wildcard CORS)
   app.use((req, res, next) => {
@@ -364,18 +277,15 @@ function createMatnServer(options = {}) {
   // Same-origin enforcement for API POST requests
   function verifySameOrigin(req, res, next) {
     const origin = req.get('origin');
-    if (origin) {
-      try {
-        const originHost = new URL(origin).host.toLowerCase();
-        const forwardedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
-        if (!forwardedHost || originHost !== forwardedHost) {
-          res.status(403).json({ ok: false, error: 'مصدر الطلب غير مصرّح به' });
-          return;
-        }
-      } catch (_err) {
-        res.status(403).json({ ok: false, error: 'مصدر الطلب غير صالح' });
-        return;
-      }
+    try {
+      if (!origin) throw new Error('missing origin');
+      const parsed = new URL(origin);
+      const host = (req.get('host') || '').trim().toLowerCase();
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin ||
+          !host || parsed.host.toLowerCase() !== host) throw new Error('origin mismatch');
+    } catch (_err) {
+      res.status(403).json({ ok: false, error: 'مصدر الطلب مفقود أو غير مصرّح به' });
+      return;
     }
     next();
   }
@@ -406,8 +316,8 @@ function createMatnServer(options = {}) {
       return;
     }
     const passcode = req.body && typeof req.body.passcode === 'string' ? req.body.passcode : '';
-    if (passcode.length < 6 || passcode.length > 128) {
-      res.status(400).json({ ok: false, error: 'يجب أن تتكون كلمة المرور من 6 إلى 128 محرفًا' });
+    if (passcode.length < 12 || passcode.length > 128) {
+      res.status(400).json({ ok: false, error: 'يجب أن تتكون كلمة المرور من 12 إلى 128 محرفًا' });
       return;
     }
     try {
@@ -524,6 +434,10 @@ function createMatnServer(options = {}) {
   });
 
   app.get(['/legacy', '/Matn-Editor.html'], (req, res) => {
+    if (!verifyBearerToken(extractBearer(req))) {
+      res.status(401).type('text/plain').send('Authentication required');
+      return;
+    }
     if (!fs.existsSync(legacyEditorPath)) {
       res.status(404).type('text/plain').send('Matn-Editor.html not found.');
       return;
@@ -546,7 +460,7 @@ function createMatnServer(options = {}) {
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
-  const host = process.env.HOST || '0.0.0.0';
+  const host = process.env.HOST || '127.0.0.1';
   const srv = createMatnServer();
   srv.ensureWebDist();
   srv.startPythonBridge()

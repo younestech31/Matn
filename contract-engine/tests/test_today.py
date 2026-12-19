@@ -33,8 +33,6 @@ def _depot(engine, party1="أحمد الاختبار", party2="سعاد النم
 def _ready(engine, depot) -> None:
     for label in engine.missing_documents(depot):
         engine.attach_document(depot, label, "piece.pdf", b"%PDF-1.4 demo")
-    if engine.depot(depot)["state"] == lifecycle.DEPOSIT:
-        engine.advance(depot, lifecycle.READY)
     engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
     engine.start_draft(depot, markdown=DRAFT)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")
@@ -62,8 +60,8 @@ def test_missing_documents_are_named_with_a_count(tmp_path):
     depot = _depot(engine)
     items = engine.work_queue()["items"]
     row = [item for item in items if item["depot_id"] == depot and item["kind"] == "missing"][0]
-    assert "وثيقة ناقصة" in row["reason"]
-    assert row["action"] == "متابعة الوثائق الناقصة"
+    assert "وثيقة اختيارية غير مرفقة" in row["reason"]
+    assert row["action"] == "متابعة المرفقات الاختيارية"
     assert row["state_label"] == lifecycle.LABELS_AR[lifecycle.DEPOSIT]
 
 
@@ -135,7 +133,7 @@ def test_the_queue_is_capped_but_the_total_is_honest(tmp_path):
     assert len(report["items"]) == 2
     assert report["total"] == 6
     assert report["counts"]["missing"] == 6
-    assert report["labels"]["missing"] == "متابعة الوثائق الناقصة"
+    assert report["labels"]["missing"] == "متابعة المرفقات الاختيارية"
 
 
 def test_the_cli_prints_the_work_queue(tmp_path):

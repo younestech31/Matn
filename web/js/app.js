@@ -712,6 +712,8 @@
                                 ${isFrozen ? 'disabled' : ''}
                               />
                               ${v.vtype === 'amount' ? `<div class="inline-hint" data-amount-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل مبلغًا لعرض التفقيط.'}</div><div class="inline-hint">لإدراج الحروف في نص البند: <code>[${esc(v.name)}|amount_letters]</code>، وللأرقام والحروف: <code>[${esc(v.name)}|amount_words_with_digits]</code></div>` : ''}
+                              ${v.vtype === 'amount' && state.editorMode === 'markdown' && !isFrozen ? `<button type="button" class="btn outline small" data-insert-amount-letters="${esc(v.name)}">إدراج المبلغ بالحروف في النص</button>` : ''}
+                              ${v.vtype === 'area' ? `<div class="inline-hint" data-area-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل المساحة بالمتر المربع لعرض التفقيط.'}</div>` : ''}
                               ${hasErr ? `<div class="inline-hint">${esc(hasErr.message)}</div>` : ''}
                             </div>
                           `;
@@ -837,6 +839,11 @@
           </div>
           <p class="muted" style="margin:10px 0 12px;">استخدم <code># عنوان البند</code> لفتح بند جديد و<code>[اسم المتغير]</code> لإدراج حقل تفاعلي موحّد.</p>
           <textarea class="ce-md-area" id="mdEditor" ${isFrozen ? 'readonly' : ''}>${esc(state.draftMd)}</textarea>
+          <section class="notice" style="margin-top:14px;">
+            <strong>معاينة نص البنود المباشرة</strong>
+            <p class="muted">تظهر القيم والحروف هنا أثناء التحرير، دون تغيير النص الأصلي أو حفظ قيمة منفصلة. التنسيق النهائي في نسخة Word.</p>
+            <div id="mdLivePreview" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere;">جارٍ إعداد المعاينة…</div>
+          </section>
           ${(detail.warnings || []).length ? `<div class="notice warm" style="margin-top:12px;">${detail.warnings.map((w) => `<div>• ${esc(w)}</div>`).join('')}</div>` : ''}
         </div>
       `;
@@ -1166,6 +1173,42 @@
       };
     }
 
+    // Preview uses the same Python clause resolver as DOCX, never stores derived text.
+    const livePreview = root.querySelector('#mdLivePreview');
+    const liveMd = root.querySelector('#mdEditor');
+    let previewTimer, previewSequence = 0;
+    const scheduleTextPreview = () => {
+      if (!livePreview || !liveMd) return;
+      clearTimeout(previewTimer);
+      const sequence = ++previewSequence;
+      const values = Object.create(null);
+      (detail.variables || []).forEach((v) => { values[v.name] = String(v.value || ''); });
+      root.querySelectorAll('[data-var-input]').forEach((inp) => { values[inp.dataset.varInput] = inp.value; });
+      const markdown = liveMd.value;
+      livePreview.textContent = 'جارٍ إعداد المعاينة…';
+      previewTimer = setTimeout(async () => {
+        try {
+          const result = await CE.call('preview_draft_text', { depot_id: state.depotId, markdown, values });
+          if (sequence === previewSequence && livePreview.isConnected) livePreview.textContent = result.text || 'لا توجد بنود للمعاينة.';
+        } catch (err) {
+          if (sequence === previewSequence && livePreview.isConnected) livePreview.textContent = `تعذرت المعاينة: ${err.message}`;
+        }
+      }, 300);
+    };
+    if (liveMd) {
+      liveMd.addEventListener('input', scheduleTextPreview);
+      scheduleTextPreview();
+    }
+    root.querySelectorAll('[data-insert-amount-letters]').forEach((button) => {
+      button.onclick = () => {
+        if (!liveMd || isFrozen) return;
+        const token = `[${button.dataset.insertAmountLetters}|amount_letters]`;
+        liveMd.setRangeText(token, liveMd.selectionStart, liveMd.selectionEnd, 'end');
+        liveMd.dispatchEvent(new Event('input', { bubbles: true }));
+        liveMd.focus();
+      };
+    });
+
     // Python is the sole source for both the inline preview and filtered chips.
     root.querySelectorAll('[data-amount-preview]').forEach((preview) => {
       const inp = Array.from(root.querySelectorAll('[data-var-input]')).find((el) => el.dataset.varInput === preview.dataset.amountPreview);
@@ -1173,6 +1216,9 @@
       const update = () => {
         clearTimeout(timer);
         const current = ++sequence, value = inp.value.trim();
+        root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
+          if (chip.dataset.amountChip === inp.dataset.varInput) chip.textContent = value ? 'جارٍ التفقيط…' : inp.dataset.varInput;
+        });
         if (!value) { preview.textContent = 'أدخل مبلغًا لعرض التفقيط.'; return; }
         timer = setTimeout(async () => {
           try {
@@ -1194,8 +1240,77 @@
       inp.addEventListener('input', update);
       update();
     });
+    // A filter may be visible while its input is hidden by search or another tab,
+    // or while a legacy variable is typed as text. Render those chips too.
+    const visibleAmountInputs = new Set(Array.from(root.querySelectorAll('[data-amount-preview]'), (el) => el.dataset.amountPreview));
+    const hiddenAmountNames = new Set(Array.from(root.querySelectorAll('[data-amount-chip]'), (el) => el.dataset.amountChip));
+    hiddenAmountNames.forEach(async (name) => {
+      if (visibleAmountInputs.has(name)) return;
+      const input = Array.from(root.querySelectorAll('[data-var-input]')).find((el) => el.dataset.varInput === name);
+      const saved = (detail.variables || []).find((v) => v.name === name);
+      const value = String(input ? input.value : (saved && saved.value) || '').trim();
+      if (!value) return;
+      try {
+        const result = await CE.call('tafqeet', { kind: 'amount', value });
+        if (input && input.value.trim() !== value) return;
+        root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
+          if (chip.isConnected && chip.dataset.amountChip === name) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
+        });
+      } catch (_err) {
+        if (input && input.value.trim() !== value) return;
+        root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
+          if (chip.isConnected && chip.dataset.amountChip === name) chip.textContent = 'مبلغ غير صالح';
+        });
+      }
+    });
+    root.querySelectorAll('[data-area-preview]').forEach((preview) => {
+      const inp = Array.from(root.querySelectorAll('[data-var-input]')).find((el) => el.dataset.varInput === preview.dataset.areaPreview);
+      let timer, sequence = 0;
+      const update = () => {
+        clearTimeout(timer);
+        const current = ++sequence, value = inp.value.trim();
+        if (!value) { preview.textContent = 'أدخل المساحة بالمتر المربع لعرض التفقيط.'; return; }
+        preview.textContent = 'جارٍ التفقيط…';
+        timer = setTimeout(async () => {
+          try {
+            const result = await CE.call('tafqeet', { kind: 'area', value });
+            if (current === sequence) preview.textContent = `بالحروف: ${result.text}`;
+          } catch (err) {
+            if (current === sequence) preview.textContent = `قيمة غير صالحة: ${err.message}`;
+          }
+        }, 300);
+      };
+      inp.addEventListener('input', update);
+      update();
+    });
     // Variable inputs -> save directly to Python Engine
     root.querySelectorAll('[data-var-input]').forEach((inp) => {
+      let legacyTimer, legacySequence = 0;
+      inp.addEventListener('input', () => {
+        const name = inp.dataset.varInput;
+        if (!visibleAmountInputs.has(name) && hiddenAmountNames.has(name)) {
+          clearTimeout(legacyTimer);
+          const sequence = ++legacySequence, value = inp.value.trim();
+          const chips = Array.from(root.querySelectorAll('[data-amount-chip]')).filter((chip) => chip.dataset.amountChip === name);
+          chips.forEach((chip) => { chip.textContent = value ? 'جارٍ التفقيط…' : name; });
+          if (value) legacyTimer = setTimeout(async () => {
+            try {
+              const result = await CE.call('tafqeet', { kind: 'amount', value });
+              if (sequence === legacySequence) chips.forEach((chip) => {
+                if (chip.isConnected) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
+              });
+            } catch (_err) {
+              if (sequence === legacySequence) chips.forEach((chip) => { if (chip.isConnected) chip.textContent = 'مبلغ غير صالح'; });
+            }
+          }, 300);
+        }
+        root.querySelectorAll('[data-chip-var]').forEach((chip) => {
+          if (chip.dataset.chipVar !== name || chip.dataset.amountChip) return;
+          chip.textContent = inp.value.trim() || name;
+          chip.classList.toggle('blank', !inp.value.trim());
+        });
+        scheduleTextPreview();
+      });
       inp.onchange = async () => {
         const name = inp.dataset.varInput;
         try {
@@ -1284,6 +1399,7 @@
         mdArea.value += snippet;
         state.draftMd = mdArea.value;
         state.dirtyMd = true;
+        mdArea.dispatchEvent(new Event('input', { bubbles: true }));
         mdArea.focus();
       };
     }
@@ -1300,6 +1416,7 @@
           state.dirtyMd = true;
           mdArea.focus();
           mdArea.setSelectionRange(start + 1, start + tok.length - 1);
+          mdArea.dispatchEvent(new Event('input', { bubbles: true }));
           return;
         }
         // In paper mode, open quick insert variable dialog
@@ -2247,7 +2364,7 @@
     if (healthBtn) {
       healthBtn.onclick = async () => {
         try {
-          await CE.call('health_check', { allow_unencrypted: true });
+          await CE.call('health_check');
           toast('تم تحديث فحص الصحة وجرد البيانات الشخصية');
           await renderSettings(root);
         } catch (err) {
@@ -2305,7 +2422,21 @@
   /* ------------------------------------------------------------------ */
   /* MODALS                                                              */
   /* ------------------------------------------------------------------ */
-  function openNewDepotModal() {
+  async function openNewDepotModal() {
+    try {
+      const security = await CE.call('security_status');
+      if (!security.encryption.configured || security.locked) {
+        openModal({
+          title: 'إعداد الخزنة قبل إنشاء ملف', icon: 'scales',
+          bodyHtml: `<p class="explain">${security.locked ? 'الخزنة مقفلة؛ افتحها بعبارة المرور أولًا.' : 'فعّل تشفير الخزنة من إعدادات الأمان قبل إنشاء ملف حقيقي. احتفظ بعبارة المرور: لا يمكن استعادة الملفات المشفّرة دونها.'}</p><p class="muted">التشفير يحمي الخزنة والأعمدة المصنّفة، لكنه لا يشفّر ملف SQLite كاملًا؛ فعّل تشفير القرص أيضًا.</p>`,
+          footHtml: `<button class="btn primary" type="button" id="goVaultSettings">إعدادات الأمان</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+          onMount(content, { close }) {
+            content.querySelector('#goVaultSettings').onclick = () => { close(); navigate('settings'); };
+          },
+        });
+        return;
+      }
+    } catch (err) { toast(err.message, 'error'); return; }
     const types = (state.meta && state.meta.act_types) || ['بيع عقار'];
     openModal({
       title: 'تسجيل ملف إيداع جديد',
@@ -2914,12 +3045,12 @@
             </p>
             <form id="authGateForm" style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
               <label class="formlabel">كلمة المرور *
-                <input type="password" name="passcode" minlength="${needsSetup ? 6 : 1}" maxlength="128" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" required placeholder="${needsSetup ? '6 محارف على الأقل' : 'أدخل كلمة المرور'}" />
+                <input type="password" name="passcode" minlength="${needsSetup ? 12 : 1}" maxlength="128" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" required placeholder="${needsSetup ? '12 محرفًا على الأقل' : 'أدخل كلمة المرور'}" />
               </label>
               ${
                 needsSetup
                   ? `<label class="formlabel">تأكيد كلمة المرور *
-                      <input type="password" name="confirm" minlength="6" maxlength="128" autocomplete="new-password" required placeholder="أعد كتابة كلمة المرور" />
+                      <input type="password" name="confirm" minlength="12" maxlength="128" autocomplete="new-password" required placeholder="أعد كتابة كلمة المرور" />
                     </label>`
                   : ''
               }
