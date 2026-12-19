@@ -167,7 +167,8 @@ def amount_to_words(value, currency: str = "دينار جزائري", with_numbe
         parts.append(_currency_part(cents, "سنتيم", "سنتيمان", "سنتيمات"))
     text = " و".join(parts)
     if with_numbers:
-        text += f" ({_fmt_amount(amount)} {currency})"
+        currency_label = "دج" if currency == "دينار جزائري" else currency
+        text += f" ({_fmt_amount(amount)} {currency_label})"
     return text
 
 
