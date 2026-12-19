@@ -7,6 +7,7 @@ contract logic. All contract rules run in Python (contract-engine/core/ce).
 from __future__ import annotations
 
 import base64
+import hashlib
 import pathlib
 import re
 import sys
@@ -59,8 +60,11 @@ def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
     if "</script" in scripts.lower():
         raise ValueError("Script payload contains closing script tag")
 
+    script_sha_b64 = base64.b64encode(hashlib.sha256(scripts.encode("utf-8")).digest()).decode("ascii")
+
     html = shell
     for marker, payload in [
+        ("SCRIPT_HASH", script_sha_b64),
         ("FONTS", inline_fonts()),
         ("STYLES", styles),
         ("SCRIPTS", scripts),

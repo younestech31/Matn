@@ -1,0 +1,27 @@
+# Runtime & local office databases / vaults (never commit to Git)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.access.json
+
+# Environment secrets
+.env
+.env.local
+
+# Dependencies & caches
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Build & test artifacts
+web/dist/
+.playwright-cli/
+check-output/
+sale-demo.docx

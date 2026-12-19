@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# تثبيت محلي (بلا جذر) لمحرّك العقود على جهاز المستخدم.
+# تثبيت محلي (بلا جذر) لمحرّك العقود مع الواجهة الموحّدة على جهاز المستخدم.
 set -euo pipefail
 
 APP_NAME="contract-engine"
 PREFIX="${PREFIX:-$HOME/.local}"
 DATA_DIR="${DATA_DIR:-$HOME/.local/share/contract-engine}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$SRC_DIR/.." && pwd)"
 VENV="$DATA_DIR/venv"
 
 echo "==> مجلد البيانات: $DATA_DIR"
@@ -24,11 +25,19 @@ echo "==> تثبيت المكتبة (17 قالبًا) والتحقق الحرف�
   echo "   تحذير: بعض القوالب غير موجودة في assets/templates/source"; }
 "$VENV/bin/python" "$SRC_DIR/tools/cli.py" --data-dir "$DATA_DIR" library >/dev/null
 
-echo "==> أمر التشغيل"
+echo "==> بناء حزمة الواجهة الموحّدة (web/dist/index.html)"
+if [ -f "$ROOT_DIR/web/build_web.py" ]; then
+  "$VENV/bin/python" "$ROOT_DIR/web/build_web.py" >/dev/null
+fi
+
+echo "==> التحقق من توفر Qt WebEngine للواجهة الموحّدة"
+"$VENV/bin/python" -c "from PySide6.QtWebEngineWidgets import QWebEngineView; from PySide6.QtWebChannel import QWebChannel" >/dev/null
+
+echo "==> أمر التشغيل (الواجهة الموحّدة web_main.py)"
 mkdir -p "$PREFIX/bin"
 cat > "$PREFIX/bin/$APP_NAME" <<LAUNCH
 #!/usr/bin/env bash
-exec "$VENV/bin/python" "$SRC_DIR/apps/desktop/main.py" --data-dir "$DATA_DIR" "\$@"
+exec "$VENV/bin/python" "$SRC_DIR/apps/desktop/web_main.py" --data-dir "$DATA_DIR" "\$@"
 LAUNCH
 chmod +x "$PREFIX/bin/$APP_NAME"
 

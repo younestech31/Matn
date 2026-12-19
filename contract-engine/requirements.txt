@@ -1,5 +1,6 @@
-# desktop shell
+# desktop shell (PySide6 + QWebEngineView / QWebChannel)
 PySide6>=6.6
+PySide6-Addons>=6.6
 # at-rest encryption (إلزامي: لا تخفيض تلقائي إلى بديل)
 cryptography>=42
 # PDF derivative (optional but recommended)

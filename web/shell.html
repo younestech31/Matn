@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'unsafe-inline' qrc:; style-src 'unsafe-inline'; connect-src 'self'; font-src data:; img-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'sha256-/*SCRIPT_HASH*/' qrc:; style-src 'unsafe-inline'; connect-src 'self'; font-src data:; img-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'"
     />
     <title>مَتْن — محرّر العقود (محرك Python)</title>
     <style>
@@ -59,6 +59,16 @@
           <button
             class="btn outline small"
             type="button"
+            id="topLockBtn"
+            hidden
+            title="قفل جلسة العمل المحلية"
+          >
+            <i data-ic="scales" data-size="14"></i>
+            <span>قفل الجلسة</span>
+          </button>
+          <button
+            class="btn outline small"
+            type="button"
             id="topNewDepotBtn"
             title="تسجيل ملف إيداع جديد"
           >
@@ -76,8 +86,6 @@
     <input type="file" id="ceDocxImportInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
     <input type="file" id="ceBackupVerifyInput" accept=".zip,.ceb,application/zip" hidden />
     <div id="toaster" aria-live="polite"></div>
-    <script>
-      /*SCRIPTS*/
-    </script>
+    <script>/*SCRIPTS*/</script>
   </body>
 </html>

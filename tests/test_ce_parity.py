@@ -159,6 +159,8 @@ class BridgeDispatcherParityTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.bridge = BridgeDispatcher(pathlib.Path(self._tmp.name) / "ce")
+        # Default production bootstrap starts clean with zero synthetic depots
+        self.assertEqual(len(self.bridge.engine.depots.all()), 0)
 
     def tearDown(self) -> None:
         self.bridge.close()
@@ -169,7 +171,20 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertTrue(resp.get("ok"), f"{method} failed: {resp}")
         return resp["result"]
 
+    def _configure_office(self) -> None:
+        self._call(
+            "save_office_identity",
+            fields={
+                "name_ar": "مكتب التوثيق التجريبي",
+                "addr_ar": "شارع الاستقلال، الجزائر",
+                "wilaya": "الجزائر",
+                "baladia": "الجزائر الوسطى",
+                "tasjil_office": "الجزائر",
+            },
+        )
+
     def _create_ready_draft(self) -> int:
+        self._configure_office()
         meta = self._call("meta")
         type_label = meta["act_types"][0]
         created = self._call("create_depot", party1="أحمد", party2="سارة", type_label=type_label, declared_value=100000)
@@ -439,6 +454,12 @@ class BridgeDispatcherParityTest(unittest.TestCase):
 
         ok, msg = self.bridge.engine.verify_audit()
         self.assertTrue(ok, f"audit chain invalid: {msg}")
+
+    def test_explicit_demo_load_only_when_empty(self) -> None:
+        res = self._call("load_demo_data")
+        self.assertGreaterEqual(res["depot_id"], 1)
+        again = self.bridge.dispatch("load_demo_data", {})
+        self.assertFalse(again["ok"])
 
 
 if __name__ == "__main__":

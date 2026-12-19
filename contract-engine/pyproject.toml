@@ -5,10 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "contract-engine"
 version = "0.3.0"
-description = "Desktop contract engine reproducing the As-Is notarial contract flow and applying the To-Be design"
+description = "Single-user notarial contract engine with unified Web UI over QWebChannel and authenticated local Express bridge"
 requires-python = ">=3.11"
 dependencies = [
-  "PySide6>=6.6",       # desktop shell (ADR-001)
+  "PySide6>=6.6",        # desktop shell (ADR-001 / ADR-017)
+  "PySide6-Addons>=6.6", # QWebEngineView & QWebChannel
+  "cryptography>=42",    # AES-256-GCM vault & PII encryption
 ]
 [project.optional-dependencies]
 pdf = ["fpdf2>=2.7", "arabic-reshaper>=3.0", "python-bidi>=0.4"]
@@ -18,5 +20,5 @@ dev = ["pytest>=8", "pytest-qt>=4"]
 where = ["core"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "../tests"]
 addopts = "-q"

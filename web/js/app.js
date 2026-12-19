@@ -142,6 +142,23 @@
             </div>
           </div>
 
+          ${
+            !state.depots.length
+              ? `<div class="ce-card" style="margin-bottom:14px;">
+                  <div class="ce-card-head">
+                    <h2>${ic('house', 18)}<span>بداية المكتب النظيفة</span></h2>
+                    <span class="ce-tag ok">قاعدة حقيقية فارغة</span>
+                  </div>
+                  <p class="explain">تبدأ قاعدة البيانات دون ملفات تجريبية مفروضة. أدخل هوية المكتب ثم سجّل أول ملف إيداع فعلي، أو حمّل مثالًا تجريبيًا للمعاينة فقط إذا رغبت.</p>
+                  <div class="inline" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+                    <button class="btn primary small" type="button" id="dashEmptyIdentity">${ic('house', 15)}<span>إعداد هوية المكتب</span></button>
+                    <button class="btn outline small" type="button" id="dashEmptyNew">${ic('plus', 15)}<span>تسجيل أول ملف</span></button>
+                    <button class="btn ghost small" type="button" id="dashLoadDemoBtn">${ic('doc', 15)}<span>تحميل بيانات تجريبية للمعاينة</span></button>
+                  </div>
+                </div>`
+              : ''
+          }
+
           <div class="ce-grid-2">
             <div class="ce-card">
               <div class="ce-card-head">
@@ -256,6 +273,22 @@
 
     root.querySelector('#dashRefresh').onclick = () => renderDashboard(root);
     root.querySelector('#dashNew').onclick = () => openNewDepotModal();
+    const emptyIdBtn = root.querySelector('#dashEmptyIdentity');
+    if (emptyIdBtn) emptyIdBtn.onclick = () => navigate('settings');
+    const emptyNewBtn = root.querySelector('#dashEmptyNew');
+    if (emptyNewBtn) emptyNewBtn.onclick = () => openNewDepotModal();
+    const loadDemoBtn = root.querySelector('#dashLoadDemoBtn');
+    if (loadDemoBtn) {
+      loadDemoBtn.onclick = async () => {
+        try {
+          await CE.call('load_demo_data');
+          toast('تم تحميل ملف تجريبي للمعاينة');
+          await renderDashboard(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
     root.querySelectorAll('[data-open-depot]').forEach((btn) => {
       btn.onclick = () => navigate('editor', btn.dataset.openDepot);
     });
@@ -393,12 +426,27 @@
           <div class="ce-screen-inner">
             <div class="ce-card ce-empty">
               <h3>لا توجد ملفات عقود بعد</h3>
-              <p>سجّل ملف إيداع جديد لتبدأ صياغة العقد والتحرير على الورقة.</p>
-              <button class="btn primary" type="button" id="emptyNewBtn" style="margin-top:14px;">${ic('plus', 16)}<span>إيداع جديد</span></button>
+              <p>تبدأ قاعدة المكتب نظيفة دون بيانات وهمية. سجّل ملف إيداع جديد لتبدأ الصياغة، أو أضف بيانات تجريبية للمعاينة.</p>
+              <div class="inline" style="gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px;">
+                <button class="btn primary" type="button" id="emptyNewBtn">${ic('plus', 16)}<span>إيداع جديد</span></button>
+                <button class="btn outline" type="button" id="emptyIdentityBtn">${ic('house', 16)}<span>إعداد هوية المكتب</span></button>
+                <button class="btn ghost" type="button" id="emptyLoadDemoBtn">${ic('doc', 16)}<span>تحميل بيانات تجريبية</span></button>
+              </div>
             </div>
           </div>
         </div>`;
       root.querySelector('#emptyNewBtn').onclick = () => openNewDepotModal();
+      root.querySelector('#emptyIdentityBtn').onclick = () => navigate('settings');
+      root.querySelector('#emptyLoadDemoBtn').onclick = async () => {
+        try {
+          const res = await CE.call('load_demo_data');
+          state.depotId = res.depot_id;
+          toast('تم تحميل ملف تجريبي للمعاينة');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
       return;
     }
 
@@ -2474,8 +2522,96 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* BOOT                                                                */
+  /* SINGLE-MACHINE AUTH GATE & BOOT                                     */
   /* ------------------------------------------------------------------ */
+  function setChromeLocked(locked) {
+    const mainNav = document.getElementById('mainNav');
+    const newBtn = document.getElementById('topNewDepotBtn');
+    const lockBtn = document.getElementById('topLockBtn');
+    if (mainNav) {
+      mainNav.querySelectorAll('button').forEach((b) => {
+        b.disabled = !!locked;
+      });
+    }
+    if (newBtn) newBtn.hidden = !!locked;
+    if (lockBtn) lockBtn.hidden = CE.isQt() || !!locked;
+  }
+
+  function renderAuthGate(st) {
+    setChromeLocked(true);
+    const root = document.getElementById('screenRoot');
+    const needsSetup = !!(st && st.needsSetup);
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner" style="max-width:480px;margin:40px auto;">
+          <div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('scales', 20)}<span>${needsSetup ? 'تأمين برنامج مَتْن على هذا الحاسوب' : 'فتح جلسة العمل المحلية'}</span></h2>
+              <span class="ce-tag ${needsSetup ? 'warn' : 'ok'}">${needsSetup ? 'إعداد أول تشغيل' : 'جلسة محمية'}</span>
+            </div>
+            <p class="explain">
+              ${
+                needsSetup
+                  ? 'يعمل البرنامج لمستخدم واحد على حاسوب واحد دون حسابات متعددة. عيّن كلمة مرور محلية لحماية الوصول إلى محرك العقود وقاعدة البيانات عبر الواجهة.'
+                  : 'أدخل كلمة المرور المحلية لفتح الجلسة والوصول إلى ملفات المكتب.'
+              }
+            </p>
+            <form id="authGateForm" style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
+              <label class="formlabel">كلمة المرور *
+                <input type="password" name="passcode" minlength="${needsSetup ? 6 : 1}" maxlength="128" autocomplete="${needsSetup ? 'new-password' : 'current-password'}" required placeholder="${needsSetup ? '6 محارف على الأقل' : 'أدخل كلمة المرور'}" />
+              </label>
+              ${
+                needsSetup
+                  ? `<label class="formlabel">تأكيد كلمة المرور *
+                      <input type="password" name="confirm" minlength="6" maxlength="128" autocomplete="new-password" required placeholder="أعد كتابة كلمة المرور" />
+                    </label>`
+                  : ''
+              }
+              <div class="dialogError" id="authGateErr" hidden></div>
+              <button class="btn primary" style="width:100%;justify-content:center;" type="submit">${needsSetup ? 'حفظ كلمة المرور والدخول' : 'فتح الجلسة'}</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const form = root.querySelector('#authGateForm');
+    const errBox = root.querySelector('#authGateErr');
+    const passInput = form.querySelector('input[name="passcode"]');
+    if (passInput) passInput.focus();
+
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      errBox.hidden = true;
+      const fd = new FormData(form);
+      const passcode = String(fd.get('passcode') || '');
+      try {
+        if (needsSetup) {
+          const confirmVal = String(fd.get('confirm') || '');
+          if (passcode !== confirmVal) {
+            throw new Error('كلمتا المرور غير متطابقتين');
+          }
+          await CE.setupAuth(passcode);
+          toast('تم إعداد كلمة المرور المحلية بنجاح');
+        } else {
+          await CE.loginAuth(passcode);
+          toast('تم فتح الجلسة');
+        }
+        await startUnlockedApp();
+      } catch (err) {
+        errBox.hidden = false;
+        errBox.textContent = err.message || String(err);
+      }
+    };
+  }
+
+  async function startUnlockedApp() {
+    setChromeLocked(false);
+    state.meta = await CE.call('meta');
+    renderNav();
+    await renderCurrentScreen();
+  }
+
   async function boot() {
     globalThis.UI.hydrateIcons(document);
     features = globalThis.createMatnFeatures({
@@ -2486,6 +2622,26 @@
       btn.onclick = () => navigate(btn.dataset.screen);
     });
     document.getElementById('topNewDepotBtn').onclick = () => openNewDepotModal();
+
+    const lockBtn = document.getElementById('topLockBtn');
+    if (lockBtn) {
+      lockBtn.onclick = async () => {
+        await CE.logoutAuth();
+        state.depotDetail = null;
+        toast('تم قفل الجلسة');
+        const st = await CE.authStatus();
+        renderAuthGate(st);
+      };
+    }
+
+    CE.setOnUnauthorized(async () => {
+      try {
+        const st = await CE.authStatus();
+        renderAuthGate(st);
+      } catch (_e) {
+        renderAuthGate({ needsSetup: false });
+      }
+    });
 
     const attachInput = document.getElementById('ceAttachInput');
     attachInput.onchange = async () => {
@@ -2528,9 +2684,13 @@
     }
 
     try {
-      state.meta = await CE.call('meta');
+      const st = await CE.authStatus();
       renderNav();
-      await renderCurrentScreen();
+      if (!st.authenticated) {
+        renderAuthGate(st);
+        return;
+      }
+      await startUnlockedApp();
     } catch (err) {
       document.getElementById('screenRoot').innerHTML = `
         <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card"><div class="notice warm">تعذّر الاتصال بمحرك Python: ${esc(err.message || String(err))}</div></div></div></div>`;

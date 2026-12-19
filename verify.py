@@ -1,22 +1,30 @@
-"""Run Matn's independent local checks. Does not install anything or serve HTTP."""
+"""Run Matn's independent local checks (legacy, unified web shell, bridge security, and parity)."""
 
 from pathlib import Path
-import hashlib, json, subprocess, sys, tempfile, argparse
+import argparse
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+
 from build import build
+from web.build_web import build_web
 
 BASE = Path(__file__).resolve().parent
 
 
-def sha(p):
+def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def run(*args):
+def run(*args, cwd: Path = BASE) -> None:
     print(">", " ".join(map(str, args)), flush=True)
-    subprocess.run([str(x) for x in args], check=True, cwd=BASE)
+    subprocess.run([str(x) for x in args], check=True, cwd=cwd)
 
 
-def main():
+def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
         "--full",
@@ -39,11 +47,18 @@ def main():
                     f"Checksum mismatch: {name} (omit --manifest when verifying a modified working tree)"
                 )
         print("PASS: checked", len(entries), "packaged files.", flush=True)
+
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         app = build(tmp / "Matn-Editor.html")
         if sha(app) != sha(BASE / "Matn-Editor.html"):
-            raise SystemExit("Run python build.py to regenerate Matn-Editor.html")
+            raise SystemExit("Run python3 build.py to regenerate Matn-Editor.html")
+
+        web_out = build_web(BASE / "web" / "dist" / "index.html")
+        web_html = web_out.read_text("utf-8")
+        if "script-src 'sha256-" not in web_html or "'unsafe-inline'" in web_html.split("style-src", 1)[0]:
+            raise SystemExit("CSP check failed: script-src must use SHA-256 hash without unsafe-inline")
+
         run(
             "node",
             "--test",
@@ -51,10 +66,15 @@ def main():
             "tests/session.test.js",
             "tests/tree.test.js",
             "tests/features.test.js",
+            "tests/test_server_security.js",
         )
         run(sys.executable, "tests/test_engine.py")
+        run(sys.executable, "tests/test_ce_parity.py")
         run(sys.executable, "tests/ooxml_check.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
+        if importlib.util.find_spec("pytest") is not None:
+            run(sys.executable, "-m", "pytest", cwd=BASE / "contract-engine")
+
         if args.full:
             run(sys.executable, "tests/spec_check.py")
             run(sys.executable, "tests/browser.py", "--app", app, "--artifacts", tmp / "ui")
@@ -64,7 +84,7 @@ def main():
             if sha(tmp / "ui/sale.docx") != sha(tmp / "worker.docx"):
                 raise SystemExit("Different browser and worker DOCX bytes")
             print("PASS: browser and worker exported byte-identical sale r1 files.")
-    print("PASS: rebuilt HTML matches, all requested checks passed.")
+    print("PASS: all builds, security checks, and engine parity tests passed.")
 
 
 if __name__ == "__main__":

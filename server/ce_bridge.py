@@ -12,6 +12,7 @@ import base64
 import dataclasses
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -53,9 +54,12 @@ def _plain(obj: Any) -> Any:
 class BridgeDispatcher:
     """Explicit allowlisted JSON dispatcher over one Engine instance."""
 
-    def __init__(self, data_dir: pathlib.Path | str) -> None:
+    def __init__(self, data_dir: pathlib.Path | str, demo_mode: bool | None = None) -> None:
         self.data_dir = pathlib.Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        if demo_mode is None:
+            demo_mode = os.environ.get("MATN_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+        self.demo_mode = bool(demo_mode)
         self.engine = Engine(self.data_dir / "engine.db")
         self._bootstrap()
 
@@ -64,8 +68,15 @@ class BridgeDispatcher:
         parity = self.engine.parity()
         if parity.get("installed", 0) < parity.get("extracted_files", 0):
             self.engine.install_library()
-        if not self.engine.depots.all():
+        if self.demo_mode and not self.engine.depots.all():
             self.engine.seed_demo_full()
+
+    def op_load_demo_data(self) -> dict[str, Any]:
+        """Explicitly load sample demo data ONLY on a completely empty database."""
+        if self.engine.depots.all():
+            raise EngineError("لا يمكن تحميل البيانات التجريبية لأن قاعدة البيانات تحتوي بالفعل على ملفات")
+        depot_id = self.engine.seed_demo_full()
+        return {"depot_id": depot_id, "dashboard": self.op_dashboard()}
 
     def close(self) -> None:
         self.engine.close()
@@ -780,9 +791,9 @@ class BridgeDispatcher:
         return {"result": res, "security": self.op_security_status()}
 
 
-def _serve_stdio(data_dir: pathlib.Path) -> None:
-    dispatcher = BridgeDispatcher(data_dir)
-    sys.stdout.write(json.dumps({"ready": True, "data_dir": str(data_dir)}) + "\n")
+def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:
+    dispatcher = BridgeDispatcher(data_dir, demo_mode=demo_mode)
+    sys.stdout.write(json.dumps({"ready": True, "data_dir": str(data_dir), "demo_mode": dispatcher.demo_mode}) + "\n")
     sys.stdout.flush()
     try:
         for line in sys.stdin:
@@ -806,5 +817,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Matn <-> contract-engine JSON-RPC bridge")
     parser.add_argument("--data-dir", default=str(ROOT / "data" / "ce"))
+    parser.add_argument("--demo", action="store_true", help="Seed sample demo files when the database is empty")
     args = parser.parse_args()
-    _serve_stdio(pathlib.Path(args.data_dir))
+    demo_env = os.environ.get("MATN_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
+    _serve_stdio(pathlib.Path(args.data_dir), demo_mode=bool(args.demo or demo_env))

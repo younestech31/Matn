@@ -1,32 +1,93 @@
+const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { spawn, execFileSync } = require('child_process');
 
-const app = express();
-const port = process.env.PORT || 3000;
-
-const webBuildScript = path.join(__dirname, 'web', 'build_web.py');
-const webDistPath = path.join(__dirname, 'web', 'dist', 'index.html');
-const legacyEditorPath = path.join(__dirname, 'Matn-Editor.html');
-const bridgeScript = path.join(__dirname, 'server', 'ce_bridge.py');
-const dataDir = process.env.CE_DATA_DIR || path.join(__dirname, 'data', 'ce');
-
-function ensureWebDist() {
-  if (fs.existsSync(webDistPath)) return true;
-  try {
-    const out = execFileSync('python3', [webBuildScript], {
-      cwd: __dirname,
-      encoding: 'utf8',
-    });
-    if (out && out.trim()) console.log(out.trim());
-    return fs.existsSync(webDistPath);
-  } catch (err) {
-    console.error('Failed to build web/dist/index.html:', err.message);
-    return false;
-  }
-}
+const ALLOWED_CE_METHODS = new Set([
+  'meta',
+  'dashboard',
+  'load_demo_data',
+  'search_depots',
+  'create_depot',
+  'mark_document',
+  'attach_document',
+  'detach_document',
+  'log_followup',
+  'index_acte',
+  'depot_detail',
+  'start_draft',
+  'save_draft',
+  'set_variable',
+  'set_exclusions',
+  'clause_add',
+  'clause_update',
+  'clause_duplicate',
+  'clause_delete',
+  'clause_move',
+  'clause_set_meta',
+  'clause_set_rule',
+  'var_rename',
+  'var_remove',
+  'var_occurrences',
+  'snapshot_view',
+  'snapshot_diff',
+  'restore_snapshot',
+  'grammar_compute',
+  'tafqeet',
+  'linguist_analyze',
+  'linguist_apply',
+  'parties_list',
+  'party_save',
+  'party_delete',
+  'party_bind',
+  'party_unbind',
+  'docx_import_preview',
+  'docx_import_apply',
+  'modeles_list',
+  'modele_get',
+  'modele_create',
+  'modele_update',
+  'modele_duplicate',
+  'modele_save',
+  'modele_delete',
+  'search_clauses',
+  'backup_create',
+  'backup_verify',
+  'backup_restore_check',
+  'audit_export',
+  'advance',
+  'return_to_author',
+  'approve',
+  'open_new_revision',
+  'preview_report',
+  'export_document',
+  'export_pdf',
+  'delivery_receipt',
+  'receipt_history',
+  'template_report_for_depot',
+  'download_file',
+  'record_registration',
+  'record_publication',
+  'deliver',
+  'archive_package',
+  'library',
+  'install_library',
+  'template_report',
+  'settings',
+  'save_office_identity',
+  'set_followup_settings',
+  'health_check',
+  'compliance_status',
+  'drafts_ready',
+  'security_status',
+  'set_idle_lock',
+  'setup_encryption',
+  'unlock_encryption',
+  'lock_encryption',
+  'rotate_passphrase',
+]);
 
 const BLOCKED_PREFIXES = [
   '/service',
@@ -44,172 +105,464 @@ const BLOCKED_PREFIXES = [
 ];
 const BLOCKED_EXT = /\.(py|sql|sqlite|db|env|lock|ya?ml|js|ts|json|csv|md|txt|sh|docx)$/i;
 
-// ---------------------------------------------------------------------------
-// Persistent Python bridge worker (stdio JSON-lines — zero extra Python deps)
-// ---------------------------------------------------------------------------
-let pyProc = null;
-let pyReady = null;
-let nextId = 1;
-const pending = new Map();
-
-function rejectAllPending(err) {
-  for (const [, entry] of pending) {
-    entry.reject(err);
-  }
-  pending.clear();
+function timingSafeTextEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a), 'utf8').digest();
+  const hb = crypto.createHash('sha256').update(String(b), 'utf8').digest();
+  return crypto.timingSafeEqual(ha, hb);
 }
 
-function startPythonBridge() {
-  if (pyReady) return pyReady;
-  pyReady = new Promise((resolve, reject) => {
-    const proc = spawn('python3', [bridgeScript, '--data-dir', dataDir], {
-      cwd: __dirname,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    pyProc = proc;
-    let settled = false;
+function hashPasscode(passcode, saltHex) {
+  const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
+  const derived = crypto.scryptSync(String(passcode), salt, 64, { N: 16384, r: 8, p: 1 });
+  return { salt: salt.toString('hex'), hash: derived.toString('hex') };
+}
 
-    const rl = readline.createInterface({ input: proc.stdout });
-    rl.on('line', (line) => {
-      let msg;
-      try {
-        msg = JSON.parse(line);
-      } catch (_err) {
-        return;
-      }
-      if (!settled && msg && msg.ready) {
-        settled = true;
-        resolve();
-        return;
-      }
-      const entry = pending.get(msg.id);
-      if (entry) {
-        pending.delete(msg.id);
-        entry.resolve(msg);
-      }
-    });
+function verifyScryptRecord(passcode, record) {
+  if (!record || typeof record.salt !== 'string' || typeof record.hash !== 'string') return false;
+  const { hash } = hashPasscode(passcode, record.salt);
+  const expected = Buffer.from(record.hash, 'hex');
+  const actual = Buffer.from(hash, 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
 
-    proc.stderr.on('data', (chunk) => {
-      process.stderr.write(`[ce-bridge] ${chunk}`);
-    });
+function createMatnServer(options = {}) {
+  const rootDir = options.rootDir || __dirname;
+  const webBuildScript = path.join(rootDir, 'web', 'build_web.py');
+  const webDistPath = options.webDistPath || path.join(rootDir, 'web', 'dist', 'index.html');
+  const legacyEditorPath = path.join(rootDir, 'Matn-Editor.html');
+  const bridgeScript = path.join(rootDir, 'server', 'ce_bridge.py');
+  const dataDir = options.dataDir || process.env.CE_DATA_DIR || path.join(rootDir, 'data', 'ce');
+  const accessFilePath = path.join(dataDir, '.access.json');
+  const demoMode = options.demoMode != null
+    ? Boolean(options.demoMode)
+    : ['1', 'true', 'yes'].includes(String(process.env.MATN_DEMO_MODE || '0').trim().toLowerCase());
 
-    proc.on('exit', (code) => {
-      const err = new Error(`توقف محرك Python (code ${code})`);
-      if (!settled) {
-        settled = true;
-        reject(err);
+  const sessionSecret = process.env.MATN_SESSION_SECRET
+    ? Buffer.from(process.env.MATN_SESSION_SECRET, 'utf8')
+    : crypto.randomBytes(32);
+
+  const sessions = new Map(); // tokenHash -> { createdAt, expiresAt }
+  const authFailures = new Map(); // ip -> { count, resetAt }
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+  function ensureWebDist() {
+    if (fs.existsSync(webDistPath)) return true;
+    try {
+      const out = execFileSync('python3', [webBuildScript], {
+        cwd: rootDir,
+        encoding: 'utf8',
+      });
+      if (out && out.trim()) console.log(out.trim());
+      return fs.existsSync(webDistPath);
+    } catch (err) {
+      console.error('Failed to build web/dist/index.html:', err.message);
+      return false;
+    }
+  }
+
+  function getEnvPasscode() {
+    return typeof process.env.MATN_ACCESS_PASSCODE === 'string'
+      ? process.env.MATN_ACCESS_PASSCODE.trim()
+      : '';
+  }
+
+  function readClaimedAccess() {
+    if (!fs.existsSync(accessFilePath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(accessFilePath, 'utf8'));
+      if (parsed && parsed.scheme === 'scrypt-v1' && parsed.salt && parsed.hash) {
+        return parsed;
       }
-      rejectAllPending(err);
+      return null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function authState() {
+    const envPass = getEnvPasscode();
+    const claimed = readClaimedAccess();
+    return {
+      envConfigured: envPass.length > 0,
+      claimed: claimed !== null,
+      needsSetup: envPass.length === 0 && claimed === null,
+    };
+  }
+
+  function signSessionToken() {
+    const rawId = crypto.randomBytes(24).toString('base64url');
+    const sig = crypto.createHmac('sha256', sessionSecret).update(rawId).digest('base64url');
+    const token = `${rawId}.${sig}`;
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const now = Date.now();
+    sessions.set(tokenHash, { createdAt: now, expiresAt: now + SESSION_TTL_MS });
+    return token;
+  }
+
+  function extractBearer(req) {
+    const auth = req.get('authorization') || '';
+    if (!auth.startsWith('Bearer ')) return '';
+    return auth.slice(7).trim();
+  }
+
+  function verifyBearerToken(token) {
+    if (!token || !token.includes('.')) return false;
+    const [rawId, sig] = token.split('.');
+    if (!rawId || !sig) return false;
+    const expectedSig = crypto.createHmac('sha256', sessionSecret).update(rawId).digest('base64url');
+    if (!timingSafeTextEqual(sig, expectedSig)) return false;
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const rec = sessions.get(tokenHash);
+    if (!rec) return false;
+    if (Date.now() > rec.expiresAt) {
+      sessions.delete(tokenHash);
+      return false;
+    }
+    return true;
+  }
+
+  function revokeBearerToken(token) {
+    if (!token) return;
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    sessions.delete(tokenHash);
+  }
+
+  function checkRateLimit(req) {
+    const key = req.ip || 'local';
+    const now = Date.now();
+    const entry = authFailures.get(key);
+    if (!entry || now > entry.resetAt) return true;
+    return entry.count < 8;
+  }
+
+  function recordAuthFailure(req) {
+    const key = req.ip || 'local';
+    const now = Date.now();
+    const entry = authFailures.get(key);
+    if (!entry || now > entry.resetAt) {
+      authFailures.set(key, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  function clearAuthFailures(req) {
+    authFailures.delete(req.ip || 'local');
+  }
+
+  // Persistent Python bridge worker (stdio JSON-lines)
+  let pyProc = null;
+  let pyReady = null;
+  let nextId = 1;
+  const pending = new Map();
+
+  function rejectAllPending(err) {
+    for (const [, entry] of pending) entry.reject(err);
+    pending.clear();
+  }
+
+  function startPythonBridge() {
+    if (pyReady) return pyReady;
+    pyReady = new Promise((resolve, reject) => {
+      const bridgeArgs = [bridgeScript, '--data-dir', dataDir];
+      if (demoMode) bridgeArgs.push('--demo');
+      const proc = spawn('python3', bridgeArgs, {
+        cwd: rootDir,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      pyProc = proc;
+      let settled = false;
+
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch (_err) {
+          return;
+        }
+        if (!settled && msg && msg.ready) {
+          settled = true;
+          resolve();
+          return;
+        }
+        const entry = pending.get(msg.id);
+        if (entry) {
+          pending.delete(msg.id);
+          entry.resolve(msg);
+        }
+      });
+
+      proc.stderr.on('data', (chunk) => {
+        process.stderr.write(`[ce-bridge] ${chunk}`);
+      });
+
+      proc.on('exit', (code) => {
+        const err = new Error(`توقف محرك Python (code ${code})`);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+        rejectAllPending(err);
+        pyProc = null;
+        pyReady = null;
+      });
+    });
+    return pyReady;
+  }
+
+  async function callEngine(method, params) {
+    await startPythonBridge();
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('انتهت مهلة الاستجابة من محرك Python'));
+      }, 30000);
+      pending.set(id, {
+        resolve: (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      pyProc.stdin.write(JSON.stringify({ id, method, params: params || {} }) + '\n');
+    });
+  }
+
+  function closeBridge() {
+    if (pyProc) {
+      pyProc.kill();
       pyProc = null;
       pyReady = null;
+    }
+  }
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Security headers (no wildcard CORS)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    next();
+  });
+
+  app.use(express.json({ limit: '15mb' }));
+
+  // Same-origin enforcement for API POST requests
+  function verifySameOrigin(req, res, next) {
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        const originHost = new URL(origin).host.toLowerCase();
+        const forwardedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+        if (!forwardedHost || originHost !== forwardedHost) {
+          res.status(403).json({ ok: false, error: 'مصدر الطلب غير مصرّح به' });
+          return;
+        }
+      } catch (_err) {
+        res.status(403).json({ ok: false, error: 'مصدر الطلب غير صالح' });
+        return;
+      }
+    }
+    next();
+  }
+
+  // Auth routes (single-machine local office unlock / first-run passcode setup)
+  app.get('/api/auth/status', (req, res) => {
+    const st = authState();
+    const token = extractBearer(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      required: true,
+      envConfigured: st.envConfigured,
+      claimed: st.claimed,
+      needsSetup: st.needsSetup,
+      authenticated: verifyBearerToken(token),
     });
   });
-  return pyReady;
+
+  app.post('/api/auth/setup', verifySameOrigin, (req, res) => {
+    if (!checkRateLimit(req)) {
+      res.status(429).json({ ok: false, error: 'محاولات متكررة كثيرة — انتظر قليلًا' });
+      return;
+    }
+    const st = authState();
+    if (!st.needsSetup) {
+      res.status(409).json({ ok: false, error: 'تم إعداد كلمة مرور المكتب مسبقًا' });
+      return;
+    }
+    const passcode = req.body && typeof req.body.passcode === 'string' ? req.body.passcode : '';
+    if (passcode.length < 6 || passcode.length > 128) {
+      res.status(400).json({ ok: false, error: 'يجب أن تتكون كلمة المرور من 6 إلى 128 محرفًا' });
+      return;
+    }
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const { salt, hash } = hashPasscode(passcode);
+      const record = {
+        scheme: 'scrypt-v1',
+        salt,
+        hash,
+        createdAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(accessFilePath, JSON.stringify(record, null, 2), { flag: 'wx', mode: 0o600 });
+      clearAuthFailures(req);
+      const token = signSessionToken();
+      res.json({ ok: true, token });
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        res.status(409).json({ ok: false, error: 'تم إعداد كلمة مرور المكتب مسبقًا' });
+        return;
+      }
+      res.status(500).json({ ok: false, error: 'تعذّر حفظ إعدادات الأمان المحلية' });
+    }
+  });
+
+  app.post('/api/auth/login', verifySameOrigin, (req, res) => {
+    if (!checkRateLimit(req)) {
+      res.status(429).json({ ok: false, error: 'تم حظر المحاولات مؤقتًا لكثرة الأخطاء — انتظر 5 دقائق' });
+      return;
+    }
+    const st = authState();
+    if (st.needsSetup) {
+      res.status(409).json({ ok: false, error: 'لم تُعد كلمة مرور محلية بعد — أنشئها أولًا', needsSetup: true });
+      return;
+    }
+    const passcode = req.body && typeof req.body.passcode === 'string' ? req.body.passcode : '';
+    if (!passcode) {
+      res.status(400).json({ ok: false, error: 'أدخل كلمة المرور' });
+      return;
+    }
+    const envPass = getEnvPasscode();
+    let valid = false;
+    if (envPass) {
+      valid = timingSafeTextEqual(passcode, envPass);
+    } else {
+      const record = readClaimedAccess();
+      valid = verifyScryptRecord(passcode, record);
+    }
+    if (!valid) {
+      recordAuthFailure(req);
+      res.status(401).json({ ok: false, error: 'كلمة المرور غير صحيحة' });
+      return;
+    }
+    clearAuthFailures(req);
+    const token = signSessionToken();
+    res.json({ ok: true, token });
+  });
+
+  app.post('/api/auth/logout', verifySameOrigin, (req, res) => {
+    revokeBearerToken(extractBearer(req));
+    res.json({ ok: true });
+  });
+
+  // Protected RPC bridge (requires authenticated session + explicit method allowlist)
+  app.post('/api/ce', verifySameOrigin, async (req, res) => {
+    const token = extractBearer(req);
+    if (!verifyBearerToken(token)) {
+      res.status(401).json({ ok: false, error: 'الجلسة غير مفتوحة — أدخل كلمة المرور أولًا', authRequired: true });
+      return;
+    }
+    const method = req.body && typeof req.body.method === 'string' ? req.body.method.trim() : '';
+    const rawParams = req.body && req.body.params !== undefined ? req.body.params : {};
+    if (
+      !method ||
+      !/^[a-z0-9_]+$/i.test(method) ||
+      !ALLOWED_CE_METHODS.has(method)
+    ) {
+      res.status(403).json({ ok: false, error: `عملية غير مصرّح بها: ${method || '?'}` });
+      return;
+    }
+    if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
+      res.status(400).json({ ok: false, error: 'معاملات غير صالحة' });
+      return;
+    }
+    try {
+      const reply = await callEngine(method, rawParams);
+      res.json(reply);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'خطأ في الاتصال بمحرك Python' });
+    }
+  });
+
+  app.use((req, res, next) => {
+    if (req.path === '/api/ce' || req.path.startsWith('/api/auth/')) return next();
+    const cleanPath = decodeURIComponent(req.path || '/');
+    if (
+      cleanPath.includes('..') ||
+      cleanPath.split('/').some((seg) => seg.startsWith('.')) ||
+      BLOCKED_PREFIXES.some((p) => cleanPath === p || cleanPath.startsWith(p + '/')) ||
+      (cleanPath !== '/Matn-Editor.html' && BLOCKED_EXT.test(cleanPath))
+    ) {
+      res.status(403).type('text/plain').send('Forbidden');
+      return;
+    }
+    next();
+  });
+
+  app.get(['/', '/index.html'], (req, res) => {
+    if (!ensureWebDist()) {
+      res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(webDistPath);
+  });
+
+  app.get(['/legacy', '/Matn-Editor.html'], (req, res) => {
+    if (!fs.existsSync(legacyEditorPath)) {
+      res.status(404).type('text/plain').send('Matn-Editor.html not found.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(legacyEditorPath);
+  });
+
+  app.get('*', (req, res) => {
+    if (!ensureWebDist()) {
+      res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(webDistPath);
+  });
+
+  return { app, ensureWebDist, startPythonBridge, closeBridge, dataDir };
 }
 
-async function callEngine(method, params) {
-  await startPythonBridge();
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('انتهت مهلة الاستجابة من محرك Python'));
-    }, 30000);
-    pending.set(id, {
-      resolve: (msg) => {
-        clearTimeout(timer);
-        resolve(msg);
-      },
-      reject: (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
+if (require.main === module) {
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || '0.0.0.0';
+  const srv = createMatnServer();
+  srv.ensureWebDist();
+  srv.startPythonBridge()
+    .then(() => {
+      console.log(`contract-engine bridge ready (data dir: ${srv.dataDir})`);
+    })
+    .catch((err) => {
+      console.error('Failed to pre-warm Python bridge:', err.message);
     });
-    pyProc.stdin.write(JSON.stringify({ id, method, params: params || {} }) + '\n');
+
+  srv.app.listen(port, host, () => {
+    console.log(`Matn server running on http://${host}:${port}`);
+  });
+
+  process.on('SIGINT', () => {
+    srv.closeBridge();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    srv.closeBridge();
+    process.exit(0);
   });
 }
 
-// ---------------------------------------------------------------------------
-// Middleware & API routes
-// ---------------------------------------------------------------------------
-app.use(express.json({ limit: '15mb' }));
-
-app.post('/api/ce', async (req, res) => {
-  const method = req.body && typeof req.body.method === 'string' ? req.body.method.trim() : '';
-  const params = req.body && req.body.params && typeof req.body.params === 'object' ? req.body.params : {};
-  if (!method || !/^[a-z0-9_]+$/i.test(method)) {
-    res.status(400).json({ ok: false, error: 'اسم عملية غير صالح' });
-    return;
-  }
-  try {
-    const reply = await callEngine(method, params);
-    res.json(reply);
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message || 'خطأ في الاتصال بمحرك Python' });
-  }
-});
-
-app.use((req, res, next) => {
-  if (req.path === '/api/ce') return next();
-  const cleanPath = decodeURIComponent(req.path || '/');
-  if (
-    cleanPath.includes('..') ||
-    cleanPath.split('/').some((seg) => seg.startsWith('.')) ||
-    BLOCKED_PREFIXES.some((p) => cleanPath === p || cleanPath.startsWith(p + '/')) ||
-    (cleanPath !== '/Matn-Editor.html' && BLOCKED_EXT.test(cleanPath))
-  ) {
-    res.status(403).type('text/plain').send('Forbidden');
-    return;
-  }
-  next();
-});
-
-app.get(['/', '/index.html'], (req, res) => {
-  if (!ensureWebDist()) {
-    res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
-    return;
-  }
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(webDistPath);
-});
-
-app.get(['/legacy', '/Matn-Editor.html'], (req, res) => {
-  if (!fs.existsSync(legacyEditorPath)) {
-    res.status(404).type('text/plain').send('Matn-Editor.html not found.');
-    return;
-  }
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(legacyEditorPath);
-});
-
-app.get('*', (req, res) => {
-  if (!ensureWebDist()) {
-    res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
-    return;
-  }
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(webDistPath);
-});
-
-ensureWebDist();
-
-startPythonBridge()
-  .then(() => {
-    console.log(`contract-engine bridge ready (data dir: ${dataDir})`);
-  })
-  .catch((err) => {
-    console.error('Failed to pre-warm Python bridge:', err.message);
-  });
-
-app.listen(port, '0.0.0.0', () => {
-  console.log(`Matn server running on http://0.0.0.0:${port}`);
-});
-
-process.on('SIGINT', () => {
-  if (pyProc) pyProc.kill();
-  process.exit(0);
-});
-process.on('SIGTERM', () => {
-  if (pyProc) pyProc.kill();
-  process.exit(0);
-});
+module.exports = { createMatnServer, ALLOWED_CE_METHODS };
