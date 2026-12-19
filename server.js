@@ -55,6 +55,23 @@ function createMatnServer(options = {}) {
     ? Boolean(options.demoMode)
     : ['1', 'true', 'yes'].includes(String(process.env.MATN_DEMO_MODE || '0').trim().toLowerCase());
 
+  // Explicit public origin for reverse proxies which do not preserve Host or
+  // Fetch Metadata. A single exact origin is accepted; never trust forwarded headers.
+  const configuredOrigin = String(options.publicOrigin ?? process.env.MATN_PUBLIC_ORIGIN ?? '').trim();
+  let publicOrigin = '';
+  if (configuredOrigin) {
+    try {
+      const parsed = new URL(configuredOrigin);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password ||
+          parsed.hostname.includes('*') || parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.origin === 'null') {
+        throw new Error('invalid origin');
+      }
+      publicOrigin = parsed.origin;
+    } catch (_err) {
+      throw new Error('MATN_PUBLIC_ORIGIN must be one exact HTTP(S) origin without a path, query, credentials or wildcard');
+    }
+  }
+
   const sessionSecret = process.env.MATN_SESSION_SECRET
     ? Buffer.from(process.env.MATN_SESSION_SECRET, 'utf8')
     : crypto.randomBytes(32);
@@ -290,7 +307,10 @@ function createMatnServer(options = {}) {
       // ordinary forms from using this fallback. Never trust X-Forwarded-Host.
       const proxiedSameOriginBrowser = req.get('sec-fetch-site') === 'same-origin' &&
         req.get('x-matn-request') === '1';
-      if (!hostMatches && !proxiedSameOriginBrowser) throw new Error('origin mismatch');
+      const configuredOriginMatches = publicOrigin && parsed.origin === publicOrigin;
+      if (!hostMatches && !proxiedSameOriginBrowser && !configuredOriginMatches) {
+        throw new Error('origin mismatch');
+      }
     } catch (_err) {
       res.status(403).json({ ok: false, error: 'مصدر الطلب مفقود أو غير مصرّح به' });
       return;
