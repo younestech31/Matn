@@ -297,6 +297,7 @@
             <div class="inline" style="gap:8px;">
               <button class="btn primary small" type="button" id="tfCalc">تحويل بالحروف</button>
               <button class="btn outline small" type="button" id="tfCopy">نسخ النتيجة</button>
+              <button class="btn outline small" type="button" id="tfClear">مسح</button>
             </div>
           </div>
         `,
@@ -362,8 +363,14 @@
               });
               content.querySelector('#tfPreview').textContent = r.text;
             } catch (err) {
+              content.querySelector('#tfPreview').textContent = '—';
               setError(err.message);
             }
+          };
+          content.querySelector('#tfClear').onclick = () => {
+            content.querySelector('#tfValue').value = '';
+            content.querySelector('#tfPreview').textContent = '—';
+            setError('');
           };
           content.querySelector('#tfCopy').onclick = () => {
             const t = content.querySelector('#tfPreview').textContent;

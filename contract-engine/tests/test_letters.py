@@ -18,3 +18,65 @@ def test_date_parts():
     assert letters.year_to_words("2026-03-04").startswith("ألفان")
     assert "مارس" in letters.day_month_to_words("2026-03-04")
     assert letters.date_to_words("2026-03-04").startswith("الرابع")
+
+import pytest
+from decimal import Decimal
+from ce import authoring, arabic_linguist, tokens, editor_ops
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("0", "صفر دينار جزائري"),
+    ("1", "دينار جزائري واحد"),
+    ("2", "ديناران جزائريان"),
+    ("3", "ثلاثة دنانير جزائرية"),
+    ("11", "أحد عشر دينار جزائري"),
+    ("1000", "ألف دينار جزائري"),
+    ("1000.01", "ألف دينار جزائري وسنتيم واحد"),
+    ("1000.50", "ألف دينار جزائري وخمسون سنتيم"),
+    ("1000.75", "ألف دينار جزائري وخمسة وسبعون سنتيم"),
+    ("12500000.00", "اثنا عشر مليون وخمسمائة ألف دينار جزائري"),
+    ("12500000.50", "اثنا عشر مليون وخمسمائة ألف دينار جزائري وخمسون سنتيم"),
+    ("0.01", "سنتيم واحد"),
+    ("0.50", "خمسون سنتيم"),
+    ("1.01", "دينار جزائري واحد وسنتيم واحد"),
+    ("1.50", "دينار جزائري واحد وخمسون سنتيم"),
+    ("1000000000", "مليار دينار جزائري"),
+    ("999999999999999.99", "تسعمائة وتسعة وتسعون تريليون وتسعمائة وتسعة وتسعون مليار وتسعمائة وتسعة وتسعون مليون وتسعمائة وتسعة وتسعون ألف وتسعمائة وتسعة وتسعون دينار جزائري وتسعة وتسعون سنتيم"),
+])
+def test_exact_money_words(value, expected):
+    assert letters.amount_to_words(value) == expected
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("1,5", "1.50"), ("2,000", "2000.00"),
+    ("2.000.000,50", "2000000.50"), ("2,000,000.50", "2000000.50"),
+    ("٢٬٠٠٠٬٠٠٠٫٥٠", "2000000.50"), ("۲٬۰۰۰٬۰۰۰٫۵۰", "2000000.50"),
+    ("2\u00a0000\u202f000,50", "2000000.50"), ("1.5000", "1.50"),
+])
+def test_money_normalization(value, expected):
+    assert letters.parse_amount(value) == Decimal(expected)
+    assert authoring.parse_number(value) == Decimal(expected)
+    assert arabic_linguist.tafqeet("amount", value).startswith(letters.amount_to_words(value))
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "0.001", "1.2345", "1000000000000000", "1,2,3"])
+def test_money_errors(value):
+    with pytest.raises(ValueError):
+        letters.amount_to_words(value)
+
+
+def test_filter_and_authoring_share_one_variable():
+    md = "# بند\n[الثمن] [الثمن|amount_letters] [الثمن|amount_words_with_digits] [الثمن]"
+    parsed = authoring.parse(md)
+    assert [(v.name, v.occurrences) for v in parsed.variables] == [("الثمن", 4)]
+    result = authoring.preview_markdown(md, {"الثمن": "1.50"})
+    assert result.count("1.50") >= 2
+    assert result.count("دينار جزائري واحد وخمسون سنتيم") == 2
+    assert not authoring.unresolved_in(md, {"الثمن": "1.50"})
+    assert tokens.apply_filter("1,5", "amount_letters") == letters.amount_to_words("1.5")
+
+    renamed, count = editor_ops.rename_variable(md, "الثمن", "المبلغ")
+    assert count == 4 and "[المبلغ|amount_letters]" in renamed
+    assert len(editor_ops.variable_occurrences(renamed, "المبلغ")) == 4
+    assert editor_ops.remove_variable(renamed, "المبلغ")[1] == 4
+    assert editor_ops.evaluate_rule({"var": "الثمن", "op": "gt", "value": "1,4"}, {"الثمن": "1,5"})

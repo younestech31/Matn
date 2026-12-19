@@ -14,9 +14,10 @@ import pathlib
 import re
 import shutil
 from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Iterable
 
-from . import (approval, authoring, crypto, library, letters, lifecycle, numbering, receipt_pdf,
+from . import (approval, authoring, crypto, library, letters, lifecycle, numbering, receipt_pdf, tokens,
                receipt, security)
 from .ai import Assistant
 from . import db as db_module
@@ -881,7 +882,8 @@ class Engine:
         signing = self.resolve_signing_date(depot_id)
         act_date = signing["date"] or (acte["act_date"] if acte else "")
         values = self._office_values()
-        declared_val = float(depot["declared_value"] or 0)
+        declared_val = Decimal(str(depot["declared_value"] or 0))
+        khoms = (declared_val / 5).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         values.update({
             "type_acte": type_row.get("label_ar", ""),
             "nom_acte": type_row.get("label_ar", ""),
@@ -892,8 +894,8 @@ class Engine:
             "declared_value": f"{declared_val:,.2f}",
             "act_value_letters": letters.amount_to_words(declared_val),
             "prix_vente": letters.amount_to_words(declared_val, with_numbers=True),
-            "khoms_value": letters.amount_to_words(declared_val / 5),
-            "valeur_khoms": letters.amount_to_words(declared_val / 5),
+            "khoms_value": letters.amount_to_words(khoms),
+            "valeur_khoms": letters.amount_to_words(khoms),
             "total": f"{declared_val:,.2f} دج",
             "total_chiffre": f"{declared_val:,.2f}",
             "totalLettre": letters.amount_to_words(declared_val, with_numbers=True),
@@ -3060,6 +3062,17 @@ class Engine:
             if reason:
                 errors.append({"name": name, "vtype": vtype, "reason": reason,
                                "field": name, "message": VARIABLE_REASON_AR.get(reason, reason)})
+        # A monetary filter must be valid even when a legacy variable is typed text.
+        for token in tokens.scan(draft["markdown"], syntaxes=("bracket",)).tokens:
+            if not any(f in {"letters", "amount_letters", "amount_words_with_digits"} for f in token.filters):
+                continue
+            row = next ( (r for r in rows if r["name"] == token.name), None)
+            if row and row["value"] and not any(e["name"] == token.name for e in errors):
+                try:
+                    letters.amount_to_words(row["value"])
+                except ValueError as exc:
+                    errors.append({"name": token.name, "field": token.name, "vtype": row["vtype"],
+                                   "reason": "amount-filter", "message": str(exc)})
         return {"errors": errors, "warnings": warnings, "ok": not errors}
 
     def draft_readiness(self, depot_id: int) -> dict:
@@ -3292,6 +3305,8 @@ TIMELINE_LABELS = {
 VARIABLE_REASON_AR = {
     "empty": "القيمة مطلوبة",
     "not-a-number": "ليست رقمًا صالحًا",
+    "amount-precision": "المبلغ يتجاوز خانتين عشريتين",
+    "amount-range": "المبلغ يتجاوز الحد المدعوم للتفقيط",
     "negative-amount": "المبلغ لا يكون سالبًا",
     "not-positive": "يجب أن تكون القيمة أكبر من صفر",
     "not-a-date": "تاريخ غير صالح — استعمل 2026-03-04 أو 04/03/2026",
@@ -3308,7 +3323,13 @@ def _check_typed_value(vtype: str, value: str, engine: "Engine") -> str:
     if vtype in {"amount"}:
         if number is None:
             return "not-a-number"
-        return "negative-amount" if number < 0 else ""
+        if number < 0:
+            return "negative-amount"
+        try:
+            letters.amount_to_words(value)
+        except ValueError as exc:
+            return "amount-range" if "الحد المدعوم" in str(exc) else "amount-precision"
+        return ""
     if vtype == "number":
         return "" if number is not None else "not-a-number"
     if vtype == "area":

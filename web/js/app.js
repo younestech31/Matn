@@ -711,6 +711,7 @@
                                 placeholder="أدخل القيمة…"
                                 ${isFrozen ? 'disabled' : ''}
                               />
+                              ${v.vtype === 'amount' ? `<div class="inline-hint" data-amount-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل مبلغًا لعرض التفقيط.'}</div><div class="inline-hint">لإدراج الحروف في نص البند: <code>[${esc(v.name)}|amount_letters]</code>، وللأرقام والحروف: <code>[${esc(v.name)}|amount_words_with_digits]</code></div>` : ''}
                               ${hasErr ? `<div class="inline-hint">${esc(hasErr.message)}</div>` : ''}
                             </div>
                           `;
@@ -897,9 +898,11 @@
         if (rawName.startsWith('وسم:')) {
           out += `<span class="chip refchip">${esc(rawName)}</span>`;
         } else {
-          const val = String(varValueMap[rawName] || '').trim();
+          const [name, filter] = rawName.split('|').map((x) => x.trim());
+          const val = String(varValueMap[name] || '').trim();
           const cls = val ? 'chip' : 'chip blank';
-          out += `<button type="button" class="${cls}" data-chip-var="${esc(rawName)}" title="${esc(rawName)}">${esc(val || rawName)}</button>`;
+          const monetary = ['amount_letters', 'amount_words_with_digits'].includes(filter);
+          out += `<button type="button" class="${cls}" data-chip-var="${esc(name)}" ${monetary ? `data-amount-chip="${esc(name)}" data-amount-filter="${esc(filter)}"` : ''} title="${esc(rawName)}">${esc(monetary && val ? 'جارٍ التفقيط…' : (val || rawName))}</button>`;
         }
       }
       last = re.lastIndex;
@@ -1163,6 +1166,34 @@
       };
     }
 
+    // Python is the sole source for both the inline preview and filtered chips.
+    root.querySelectorAll('[data-amount-preview]').forEach((preview) => {
+      const inp = Array.from(root.querySelectorAll('[data-var-input]')).find((el) => el.dataset.varInput === preview.dataset.amountPreview);
+      let timer, sequence = 0;
+      const update = () => {
+        clearTimeout(timer);
+        const current = ++sequence, value = inp.value.trim();
+        if (!value) { preview.textContent = 'أدخل مبلغًا لعرض التفقيط.'; return; }
+        timer = setTimeout(async () => {
+          try {
+            const result = await CE.call('tafqeet', { kind: 'amount', value });
+            if (current !== sequence) return;
+            preview.textContent = `القيمة المدخلة: ${value} — المنسقة: ${result.normalized} — بالحروف: ${result.words} (صالح)`;
+            root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
+              if (chip.dataset.amountChip === inp.dataset.varInput) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
+            });
+          } catch (err) {
+            if (current !== sequence) return;
+            preview.textContent = `قيمة غير صالحة: ${err.message}`;
+            root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
+              if (chip.dataset.amountChip === inp.dataset.varInput) chip.textContent = 'مبلغ غير صالح';
+            });
+          }
+        }, 300);
+      };
+      inp.addEventListener('input', update);
+      update();
+    });
     // Variable inputs -> save directly to Python Engine
     root.querySelectorAll('[data-var-input]').forEach((inp) => {
       inp.onchange = async () => {

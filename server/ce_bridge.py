@@ -460,7 +460,12 @@ class BridgeDispatcher:
         }
 
     def op_tafqeet(self, kind: str, value: str) -> dict[str, Any]:
-        return {"text": arabic_linguist.tafqeet(str(kind), str(value))}
+        result = {"text": arabic_linguist.tafqeet(str(kind), str(value))}
+        if kind == "amount":
+            from ce import letters
+            result["normalized"] = f"{letters.parse_amount(value):,.2f}"
+            result["words"] = letters.amount_to_words(value)
+        return result
 
     def op_linguist_analyze(self, depot_id: int) -> dict[str, Any]:
         _, draft = self._require_draft(depot_id)

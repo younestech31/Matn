@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from . import letters, tokens
+
 # 12 semantic types observed in the reference "dynamic form" (evidence E14)
 VARIABLE_TYPES = [
     ("text", "نص / رقم"),
@@ -148,7 +150,7 @@ def parse(markdown: str, keep_preamble: bool = False) -> ParsedDocument:
     index: dict[str, Variable] = {}
     for clause in doc.clauses:
         for m in VARIABLE_RE.finditer(clause.body):
-            name = m.group("name").strip()
+            name = m.group("name").split("|", 1)[0].strip()
             if name.startswith("وسم:"):      # explicit entity tag namespace
                 continue
             var = index.get(name)
@@ -173,7 +175,18 @@ def parse(markdown: str, keep_preamble: bool = False) -> ParsedDocument:
 def render_clause_body(clause: Clause, values: dict[str, str]) -> str:
     """Substitute interactive variables inside one clause body (fill-once semantics)."""
     def repl(m: re.Match[str]) -> str:
-        return values.get(m.group("name").strip(), m.group(0))
+        parts = [p.strip() for p in m.group("name").split("|")]
+        value = values.get(parts[0])
+        if value is None or value == "":
+            return m.group(0)
+        try:
+            for spec in parts[1:]:
+                value = tokens.apply_filter(value, spec)
+        except (ValueError, ArithmeticError):
+            # Do not feed the invalid token back into the DOCX token resolver.
+            # The typed validation gate blocks export and reports the reason.
+            return f"⟦خطأ في قيمة {parts[0]}⟧"
+        return str(value)
     return VARIABLE_RE.sub(repl, clause.body)
 
 
@@ -181,7 +194,7 @@ def unresolved_in(markdown: str, values: dict[str, str]) -> list[str]:
     """Names of variables that still appear verbatim in a rendered text."""
     left = []
     for m in VARIABLE_RE.finditer(markdown):
-        name = m.group("name").strip()
+        name = m.group("name").split("|", 1)[0].strip()
         if not (values or {}).get(name) and name not in left:
             left.append(name)
     return left
@@ -223,48 +236,9 @@ def normalize_digits(text: str) -> str:
     return (text or "").translate(_DIGIT_MAP)
 
 
-def parse_number(value: str) -> float | None:
-    """يقرأ المبلغ كما يكتبه الموظّف، ويعيد ``None`` لما ليس رقمًا.
-
-    القواعد معلنة لأن الغموض حقيقي: في «1,5» الفاصلة عشرية (واحد فاصلة خمسة)،
-    وفي «2,000» فاصلة آلاف (ألفان)، والفصل يُحسم بعدّ الخانات: خانة أو خانتان
-    بعد الفاصلة ⇒ عشرية، ثلاث خانات في كل مجموعة ⇒ آلاف. وإذا وُجد الفاصلان
-    معًا فالأخير هو العشري («2.000.000,50» و«2,000,000.50» كلاهما صحيح).
-    """
-    if value is None:
-        return None
-    text = normalize_digits(str(value)).strip()
-    for arabic, western in _ARABIC_SEPARATORS.items():
-        text = text.replace(arabic, western)
-    text = _SPACES_RE.sub("", text)
-    if not text:
-        return None
-    negative = text.startswith("-")
-    text = text.lstrip("+-") if negative or text.startswith("+") else text
-    if not text or _NOT_A_NUMBER_RE.search(text):
-        return None
-
-    if "," in text and "." in text:
-        decimal = "," if text.rfind(",") > text.rfind(".") else "."
-        thousands = "." if decimal == "," else ","
-        text = text.replace(thousands, "").replace(decimal, ".")
-    elif "," in text:
-        parts = text.split(",")
-        if len(parts) == 2 and 0 < len(parts[1]) <= 2:
-            text = f"{parts[0]}.{parts[1]}"
-        elif all(len(part) == 3 and part.isdigit() for part in parts[1:]):
-            text = "".join(parts)
-        else:
-            return None
-    elif text.count(".") > 1:
-        parts = text.split(".")
-        if all(len(part) == 3 and part.isdigit() for part in parts[1:]):
-            text = "".join(parts)
-        else:
-            return None
-
+def parse_number(value):
+    """Shared localized decimal parser; None retains the legacy validation API."""
     try:
-        number = float(text)
-    except ValueError:
+        return letters.parse_decimal(value)
+    except (ValueError, TypeError):
         return None
-    return -number if negative else number

@@ -12,6 +12,8 @@ deliberate, versioned decision.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal, InvalidOperation
+import re
 
 ONES = ["صفر", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"]
 TEENS = {10: "عشرة", 11: "أحد عشر", 12: "اثنا عشر", 13: "ثلاثة عشر", 14: "أربعة عشر",
@@ -58,56 +60,119 @@ def _under_1000(n: int) -> str:
     return " و".join(parts)
 
 
+MAX_NUMBER = 999_999_999_999_999
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def parse_decimal(value) -> Decimal:
+    """Read localized numeric input using the project's separator conventions."""
+    text = re.sub(r"\s+", "", str(value).translate(_DIGITS))
+    # Preserve the unambiguous Arabic decimal separator during classification.
+    text = text.replace("٬", ",").replace("٫", ".")
+    if not re.fullmatch(r"[+-]?[0-9][0-9.,]*", text):
+        raise ValueError("ليست قيمة رقمية صالحة")
+    sign = ""
+    if text[0] in "+-":
+        sign, text = text[0], text[1:]
+    if "," in text and "." in text:
+        dec = "," if text.rfind(",") > text.rfind(".") else "."
+        group = "." if dec == "," else ","
+        integer, fraction = text.rsplit(dec, 1)
+        groups = integer.split(group)
+        if (dec in integer or not fraction.isdigit() or not groups[0].isdigit()
+                or not 1 <= len(groups[0]) <= 3
+                or any(len(g) != 3 or not g.isdigit() for g in groups[1:])):
+            raise ValueError("فواصل الرقم غير صالحة")
+        text = "".join(groups) + "." + fraction
+    elif "," in text:
+        parts = text.split(",")
+        if len(parts) == 2 and 0 < len(parts[1]) <= 2 and all(p.isdigit() for p in parts):
+            text = ".".join(parts)
+        elif (parts[0].isdigit() and 1 <= len(parts[0]) <= 3 and
+              all(len(p) == 3 and p.isdigit() for p in parts[1:])):
+            text = "".join(parts)
+        else:
+            raise ValueError("فواصل الرقم غير صالحة")
+    elif text.count(".") > 1:
+        parts = text.split(".")
+        if not (parts[0].isdigit() and 1 <= len(parts[0]) <= 3 and
+                all(len(p) == 3 and p.isdigit() for p in parts[1:])):
+            raise ValueError("فواصل الرقم غير صالحة")
+        text = "".join(parts)
+    try:
+        return Decimal(sign + text)
+    except InvalidOperation as exc:
+        raise ValueError("ليست قيمة رقمية صالحة") from exc
+
+
+def parse_amount(value) -> Decimal:
+    number = parse_decimal(value)
+    if number < 0:
+        raise ValueError("المبلغ لا يكون سالبًا")
+    if number > Decimal(MAX_NUMBER) + Decimal("0.99"):
+        raise ValueError("المبلغ يتجاوز الحد المدعوم للتفقيط")
+    if number != number.quantize(Decimal("0.01")):
+        raise ValueError("المبلغ يتجاوز خانتين عشريتين")
+    return number.quantize(Decimal("0.01"))
+
+
 def number_to_words(n: int) -> str:
-    """0..999_999_999 to Arabic words (masculine, simplified grammar)."""
+    """Arabic cardinal numbers, through 999 trillion."""
     n = int(n)
+    if abs(n) > MAX_NUMBER:
+        raise ValueError("العدد يتجاوز الحد المدعوم للتفقيط")
     if n < 0:
         return "سالب " + number_to_words(-n)
-    if n == 0:
-        return ONES[0]
-    if n < 1000:
-        return _under_1000(n)
-
-    chunks: list[str] = []
-    millions, remainder = divmod(n, 1_000_000)
-    thousands, units = divmod(remainder, 1000)
-
-    if millions:
-        if millions == 1:
-            chunks.append("مليون")
-        elif millions == 2:
-            chunks.append("مليونان")
-        elif 3 <= millions <= 10:
-            chunks.append(_under_1000(millions) + " ملايين")
-        else:
-            chunks.append(_under_1000(millions) + " مليون")
-    if thousands:
-        if thousands == 1:
-            chunks.append("ألف")
-        elif thousands == 2:
-            chunks.append("ألفان")
-        elif 3 <= thousands <= 10:
-            chunks.append(_under_1000(thousands) + " آلاف")
-        else:
-            chunks.append(_under_1000(thousands) + " ألف")
-    if units:
-        chunks.append(_under_1000(units))
+    if not n:
+        return "صفر"
+    chunks = []
+    for scale, singular, dual, plural in (
+        (10**12, "تريليون", "تريليونان", "تريليونات"),
+        (10**9, "مليار", "ملياران", "مليارات"),
+        (10**6, "مليون", "مليونان", "ملايين"),
+        (1000, "ألف", "ألفان", "آلاف"),
+    ):
+        count, n = divmod(n, scale)
+        if count == 1:
+            chunks.append(singular)
+        elif count == 2:
+            chunks.append(dual)
+        elif count:
+            chunks.append(_under_1000(count) + " " + (plural if count <= 10 else singular))
+    if n:
+        chunks.append(_under_1000(n))
     return " و".join(chunks)
 
 
-def amount_to_words(value: float, currency: str = "دينار جزائري",
-                    with_numbers: bool = False) -> str:
-    """Amount in words, e.g. ``فقط مليون وستمائة ألف دينار جزائري``."""
-    dinars = int(round(float(value)))
-    text = f"فقط {number_to_words(dinars)} {currency}"
+def _currency_part(n: int, singular: str, dual: str, plural: str) -> str:
+    if n == 1:
+        return singular + " واحد"
+    if n == 2:
+        return dual
+    return number_to_words(n) + " " + (plural if 3 <= n <= 10 else singular)
+
+
+def amount_to_words(value, currency: str = "دينار جزائري", with_numbers: bool = False) -> str:
+    amount = parse_amount(value)
+    dinars = int(amount)
+    cents = int((amount - dinars) * 100)
+    if currency == "دينار جزائري":
+        main = _currency_part(dinars, "دينار جزائري", "ديناران جزائريان", "دنانير جزائرية")
+    else:
+        # Preserve the historical customization API; grammatical forms require
+        # explicit currency rules and are not inferred for unknown currencies.
+        main = number_to_words(dinars) + " " + currency
+    parts = [main] if dinars or not cents else []
+    if cents:
+        parts.append(_currency_part(cents, "سنتيم", "سنتيمان", "سنتيمات"))
+    text = " و".join(parts)
     if with_numbers:
-        text += f" ({_fmt_amount(value)} {currency})"
+        text += f" ({_fmt_amount(amount)} {currency})"
     return text
 
 
-def _fmt_amount(value: float) -> str:
-    """1,600,000.00 → ``1,600,000`` (Arabic thousand separator per office settings)."""
-    return f"{value:,.2f}".rstrip("0").rstrip(".")
+def _fmt_amount(value) -> str:
+    return f"{parse_amount(value):,.2f}".rstrip("0").rstrip(".")
 
 
 def date_to_words(value: date | str, day_ordinal: bool = True) -> str:
