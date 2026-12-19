@@ -20,6 +20,7 @@
     activeClausePos: 0,
     receptionFilter: { query: '', state: '', only_missing: false },
     modelsFilter: { query: '', type_label: '' },
+    settingsAnchor: null,
     attachTarget: null,
     alignOptions: ['right', 'justify', 'center', 'left'],
   };
@@ -46,6 +47,12 @@
   }
 
   async function navigate(screen, depotId) {
+    if (screen === 'library') {
+      screen = 'settings';
+      state.settingsAnchor = 'library';
+    } else if (screen !== 'settings') {
+      state.settingsAnchor = null;
+    }
     if (state.dirtyMd && screen !== state.screen && !window.confirm('لديك تعديلات غير محفوظة في المسوّدة. هل تريد المتابعة دون حفظ؟')) {
       return;
     }
@@ -71,7 +78,10 @@
       } else if (state.screen === 'models') {
         await renderModels(root);
       } else if (state.screen === 'library') {
-        await renderLibrary(root);
+        state.screen = 'settings';
+        state.settingsAnchor = 'library';
+        renderNav();
+        await renderSettings(root);
       } else if (state.screen === 'settings') {
         await renderSettings(root);
       }
@@ -348,13 +358,17 @@
                         <th>نوع العقد</th>
                         <th>القيمة المصرحة</th>
                         <th>تاريخ الاستقبال</th>
-                        <th>النواقص</th>
+                        <th>الوثائق (اختياري)</th>
                         <th>المرحلة</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
-                      ${rows.map((r) => `
+                      ${rows.map((r) => {
+                        const dc = r.docs_completeness || {};
+                        const dcCls = dc.status === 'user_confirmed' ? 'ok' : dc.status === 'has_attachments' ? 'gold' : '';
+                        const dcLabel = dc.label || (r.missing_count ? 'لا توجد وثائق مرفقة' : 'توجد وثائق مرفقة');
+                        return `
                         <tr>
                           <td>
                             <span class="mono">#${esc(r.ref_no)}/${esc(r.year)}</span>
@@ -364,7 +378,7 @@
                           <td>${esc(r.type_label || '—')}</td>
                           <td class="num">${fmtMoney(r.declared_value)}</td>
                           <td class="num">${shortDate(r.received_at)}</td>
-                          <td>${r.missing_count ? `<span class="ce-tag warn">${r.missing_count} ناقصة</span>` : `<span class="ce-tag ok">مكتملة</span>`}</td>
+                          <td><span class="ce-tag ${dcCls}">${esc(dcLabel)}</span></td>
                           <td><span class="ce-tag ${stateTagClass(r.state)}">${esc(r.state_label)}</span></td>
                           <td>
                             <div class="inline" style="gap:6px;">
@@ -373,7 +387,7 @@
                             </div>
                           </td>
                         </tr>
-                      `).join('')}
+                      `; }).join('')}
                     </tbody>
                   </table></div>`
                 : `<div class="ce-empty">لا توجد ملفات مطابقة للبحث الحالي.</div>`
@@ -787,7 +801,7 @@
             الملف <strong>#${depot.ref_no}</strong> (${esc(depot.party1)}${depot.party2 ? ' × ' + esc(depot.party2) : ''}).
             اختر <strong>نموذج عقد</strong> جاهز أو ابدأ مسوّدة فارغة مباشرة بصيغة <code># بند</code> و<code>[اسم المتغير]</code> — لا تُشترط الفهرسة المسبقة للتحرير.
           </p>
-          ${detail.missing_documents.length ? `<div class="notice warm" style="margin-top:14px;">تنبيه نواقص الاستقبال (${detail.missing_documents.length}): ${esc(detail.missing_documents.join('، '))} — يمكنك التحرير الآن واستكمال المرفقات في «المراحل والوثائق» قبل الفهرسة.</div>` : ''}
+          ${detail.missing_documents.length ? `<div class="notice" style="margin-top:14px;">حالة الوثائق (مؤشر معلوماتي): <strong>${esc((detail.docs_completeness && detail.docs_completeness.label) || 'لا توجد وثائق مرفقة')}</strong> — رفع الوثائق اختياري، ويمكنك بدء التحرير فورًا وإضافة المرفقات في أي وقت.</div>` : ''}
           <div class="cardgrid" style="margin-top:18px;">
             ${(detail.modeles || []).map((m) => `
               <button class="tpl" type="button" data-start-modele="${m.id}">
@@ -996,24 +1010,33 @@
 
         <div class="ce-card">
           <div class="ce-card-head">
-            <h2>${ic('folder', 18)}<span>الوثائق المطلوبة والمرفقات (SHA-256) والاعتماد والفهرسة</span></h2>
+            <h2>${ic('folder', 18)}<span>ملف الوثائق والمرفقات (اختياري)</span></h2>
+            <div class="inline" style="gap:8px;">
+              ${(() => {
+                const dc = detail.docs_completeness || {};
+                const dcCls = dc.status === 'user_confirmed' ? 'ok' : dc.status === 'has_attachments' ? 'gold' : '';
+                return `<span class="ce-tag ${dcCls}" id="docsCompletenessTag">${esc(dc.label || 'لا توجد وثائق مرفقة')}</span>
+                        <button class="btn outline small" type="button" id="btnToggleDocsComplete">${dc.user_confirmed ? 'إلغاء تأكيد الاكتمال' : 'تأكيد اكتمال الملف'}</button>`;
+              })()}
+            </div>
           </div>
+          <p class="explain" style="margin-bottom:10px;">رفع الوثائق اختياري ولا يمنع بدء التحرير أو الاعتماد أو الفهرسة؛ يمكنك إضافة مرفق واحد أو عدة مرفقات في أي وقت.</p>
           ${
             docs.length
               ? docs.map((d) => `
                   <div class="ce-doc-row">
                     <div>
                       <strong>${esc(d.label)}</strong>
-                      <div class="muted">${d.stored_uuid ? `مرفق: ${esc(d.original_name)} (${fmtBytes(d.bytes)})` : 'بلا مرفق فعلي (مطلوب قبل الفهرسة الرسمية)'}</div>
+                      <div class="muted">${d.stored_uuid ? `مرفق: ${esc(d.original_name)} (${fmtBytes(d.bytes)})` : 'بلا مرفق حاليًا (اختياري)'}</div>
                     </div>
                     <div class="inline" style="gap:6px;">
-                      <span class="ce-tag ${d.stored_uuid ? 'ok' : 'warn'}">${d.stored_uuid ? 'مرفق ببصمة' : 'ناقص'}</span>
+                      <span class="ce-tag ${d.stored_uuid ? 'ok' : ''}">${d.stored_uuid ? 'مرفق ببصمة' : 'غير مرفق'}</span>
                       <button class="btn outline small" type="button" data-attach-label="${esc(d.label)}">إرفاق ملف</button>
                       ${d.stored_uuid ? `<button class="btn outline small redText" type="button" data-detach-label="${esc(d.label)}">فصل</button>` : ''}
                     </div>
                   </div>
                 `).join('')
-              : `<div class="muted">لا توجد وثائق إلزامية مسجلة لهذا النوع.</div>`
+              : `<div class="muted">لا توجد وثائق مرفقة لهذا الملف حاليًا — يمكنك البدء في التحرير مباشرة وإرفاق الوثائق لاحقًا عند الحاجة.</div>`
           }
           ${
             !depot.is_indexed
@@ -1579,6 +1602,20 @@
       };
     });
 
+    const toggleDocsBtn = root.querySelector('#btnToggleDocsComplete');
+    if (toggleDocsBtn) {
+      toggleDocsBtn.onclick = async () => {
+        const cur = !!(detail.docs_completeness && detail.docs_completeness.user_confirmed);
+        try {
+          await CE.call('set_docs_complete', { depot_id: state.depotId, complete: !cur });
+          toast(!cur ? 'تم تسجيل تأكيد المستخدم لاكتمال الملف (مؤشر معلوماتي)' : 'تم إلغاء تأكيد اكتمال الملف');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
     const lcExportBtn = root.querySelector('#lcExportBtn');
     if (lcExportBtn) {
       lcExportBtn.onclick = async () => {
@@ -1709,7 +1746,7 @@
               <p>مكتبة البنود والصياغات القانونية القابلة للإنشاء والتعديل والحفظ وإعادة الاستخدام في المسوّدات</p>
             </div>
             <div class="ce-actions">
-              <button class="btn outline" type="button" id="mdlGoLibrary">${ic('doc', 15)}<span>عرض القالب المرجعي (Word)</span></button>
+              <button class="btn outline" type="button" id="mdlGoLibrary">${ic('doc', 15)}<span>القوالب المرجعية في الإعدادات</span></button>
               <button class="btn primary" type="button" id="mdlNewBtn">${ic('plus', 15)}<span>نموذج عقد جديد</span></button>
             </div>
           </div>
@@ -1827,105 +1864,20 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* 5. LIBRARY (القوالب المرجعية الرسمية الثابتة — Word .docx)           */
-  /* ------------------------------------------------------------------ */
-  async function renderLibrary(root) {
-    const data = await CE.call('library');
-    const p = data.parity || {};
-    const rows = data.rows || [];
-
-    root.innerHTML = `
-      <div class="ce-screen">
-        <div class="ce-screen-inner">
-          <div class="ce-head">
-            <div>
-              <h1>القوالب المرجعية الرسمية (ثابتة)</h1>
-              <p>${esc(p.reconciliation || '')}</p>
-            </div>
-            <div class="ce-actions">
-              <button class="btn outline" type="button" id="libGoModels">${ic('list', 15)}<span>إدارة نماذج العقود</span></button>
-              <button class="btn primary" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق SHA-256</span></button>
-            </div>
-          </div>
-
-          <div class="notice warm" style="margin-bottom:14px;">
-            <strong>للقراءة والتحقق فقط:</strong>
-            القالب المرجعي موحّد وثابت في محرك Python (ملفات <code>.docx</code> الرسمية للترويسة والإطار والخاتمة)، ولا يتغيّر من داخل البرنامج — تعديله يتم برمجيًا أو خارج البرنامج فقط.
-            لإضافة أو تعديل <strong>صياغة العقود وبنودها</strong> استخدم شاشة <strong>نماذج العقود</strong>.
-          </div>
-
-          <div class="ce-kpis">
-            <div class="ce-kpi"><span>الأنواع المعروضة</span><strong>${p.observed_rows || 0}</strong></div>
-            <div class="ce-kpi ok"><span>مثبّتة بايت-ببايت</span><strong>${p.installed || 0}</strong></div>
-            <div class="ce-kpi warn"><span>بلا ملف في المرجع</span><strong>${p.no_file_in_reference || 0}</strong></div>
-            <div class="ce-kpi warn"><span>مسارات معطوبة (404)</span><strong>${(p.broken_path || []).length}</strong></div>
-          </div>
-
-          <div class="ce-card">
-            <div class="ce-table-wrap">
-              <table class="ce-table">
-                <thead><tr><th>المجموعة</th><th>النوع</th><th>المفتاح</th><th>الحالة</th><th>البصمة</th><th></th></tr></thead>
-                <tbody>
-                  ${rows.map((r) => {
-                    const cls = r.status === 'INSTALLED' ? 'ok' : r.status === 'BROKEN_PATH' ? 'bad' : 'warn';
-                    return `
-                      <tr>
-                        <td class="muted">${esc(r.group)}</td>
-                        <td><strong>${esc(r.label)}</strong>${r.note ? `<div class="muted" style="font-size:12px;">${esc(r.note)}</div>` : ''}</td>
-                        <td><span class="mono">${esc(r.key)}</span></td>
-                        <td><span class="ce-tag ${cls}">${esc(r.status)}</span></td>
-                        <td>${r.sha256 ? `<span class="mono">${esc(r.sha256.slice(0, 14))}…</span>` : '—'}</td>
-                        <td>${r.status === 'INSTALLED' ? `<button class="btn outline small" type="button" data-tpl-report="${esc(r.key)}">فحص</button>` : ''}</td>
-                      </tr>
-                    `;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    root.querySelector('#libGoModels').onclick = () => navigate('models');
-    root.querySelector('#libInstall').onclick = async () => {
-      try {
-        await CE.call('install_library');
-        toast('تم التحقق من القوالب وإعادة تثبيتها');
-        await renderLibrary(root);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    };
-
-    root.querySelectorAll('[data-tpl-report]').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const rep = await CE.call('template_report', { key: btn.dataset.tplReport });
-          openModal({
-            title: `تقرير القالب: ${btn.dataset.tplReport}`,
-            icon: 'doc',
-            wide: true,
-            bodyHtml: `<pre style="direction:ltr;text-align:left;background:#f5f7f8;padding:14px;border-radius:8px;overflow:auto;font-size:12.5px;max-height:55vh;">${esc(JSON.stringify(rep, null, 2))}</pre>`,
-            footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
-          });
-        } catch (err) {
-          toast(err.message, 'error');
-        }
-      };
-    });
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* 5. SETTINGS (هوية المكتب، المتابعة، التدقيق، النظام)                */
+  /* 5. SETTINGS (هوية المكتب، المتابعة، القوالب المرجعية، التدقيق)       */
   /* ------------------------------------------------------------------ */
   async function renderSettings(root) {
-    const data = await CE.call('settings');
+    const [data, libData] = await Promise.all([
+      CE.call('settings'),
+      CE.call('library'),
+    ]);
     const o = data.office || {};
     const fs = data.followup_settings || {};
     const enc = data.encryption || {};
     const audit = data.audit || {};
     const num = data.numbering || {};
+    const p = (libData && libData.parity) || {};
+    const libRows = (libData && libData.rows) || [];
 
     root.innerHTML = `
       <div class="ce-screen">
@@ -2040,6 +1992,48 @@
               <div class="inline" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
                 <button class="btn primary small" type="button" id="setOpenBackupBtn">مركز النسخ الاحتياطي والتدقيق</button>
               </div>
+            </div>
+          </div>
+
+          <div class="ce-card" id="settingsLibrarySection" style="margin-top:14px;">
+            <div class="ce-card-head">
+              <h2>${ic('doc', 18)}<span>القوالب المرجعية الرسمية (ثابتة)</span></h2>
+              <div class="inline" style="gap:8px;flex-wrap:wrap;">
+                <button class="btn outline small" type="button" id="libGoModels">${ic('list', 15)}<span>إدارة نماذج العقود</span></button>
+                <button class="btn primary small" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق SHA-256</span></button>
+              </div>
+            </div>
+            ${p.reconciliation ? `<p class="muted" style="margin-bottom:10px;">${esc(p.reconciliation)}</p>` : ''}
+            <div class="notice warm" style="margin-bottom:14px;">
+              <strong>للقراءة والتحقق فقط:</strong>
+              القالب المرجعي موحّد وثابت في محرك Python (ملفات <code>.docx</code> الرسمية للترويسة والإطار والخاتمة)، ولا يتغيّر من داخل البرنامج — تعديله يتم برمجيًا أو خارج البرنامج فقط.
+              لإضافة أو تعديل <strong>صياغة العقود وبنودها</strong> استخدم شاشة <strong>نماذج العقود</strong>.
+            </div>
+            <div class="ce-kpis" style="margin-bottom:14px;">
+              <div class="ce-kpi"><span>الأنواع المعروضة</span><strong>${p.observed_rows || 0}</strong></div>
+              <div class="ce-kpi ok"><span>مثبّتة بايت-ببايت</span><strong>${p.installed || 0}</strong></div>
+              <div class="ce-kpi warn"><span>بلا ملف في المرجع</span><strong>${p.no_file_in_reference || 0}</strong></div>
+              <div class="ce-kpi warn"><span>مسارات معطوبة (404)</span><strong>${(p.broken_path || []).length}</strong></div>
+            </div>
+            <div class="ce-table-wrap">
+              <table class="ce-table">
+                <thead><tr><th>المجموعة</th><th>النوع</th><th>المفتاح</th><th>الحالة</th><th>البصمة</th><th></th></tr></thead>
+                <tbody>
+                  ${libRows.map((r) => {
+                    const cls = r.status === 'INSTALLED' ? 'ok' : r.status === 'BROKEN_PATH' ? 'bad' : 'warn';
+                    return `
+                      <tr>
+                        <td class="muted">${esc(r.group)}</td>
+                        <td><strong>${esc(r.label)}</strong>${r.note ? `<div class="muted" style="font-size:12px;">${esc(r.note)}</div>` : ''}</td>
+                        <td><span class="mono">${esc(r.key)}</span></td>
+                        <td><span class="ce-tag ${cls}">${esc(r.status)}</span></td>
+                        <td>${r.sha256 ? `<span class="mono">${esc(r.sha256.slice(0, 14))}…</span>` : '—'}</td>
+                        <td>${r.status === 'INSTALLED' ? `<button class="btn outline small" type="button" data-tpl-report="${esc(r.key)}">فحص</button>` : ''}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -2233,6 +2227,48 @@
 
     const setBkBtn = root.querySelector('#setOpenBackupBtn');
     if (setBkBtn) setBkBtn.onclick = () => features.openBackupModal();
+
+    const libGoModels = root.querySelector('#libGoModels');
+    if (libGoModels) libGoModels.onclick = () => navigate('models');
+
+    const libInstall = root.querySelector('#libInstall');
+    if (libInstall) {
+      libInstall.onclick = async () => {
+        try {
+          await CE.call('install_library');
+          toast('تم التحقق من القوالب وإعادة تثبيتها');
+          state.settingsAnchor = 'library';
+          await renderSettings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    root.querySelectorAll('[data-tpl-report]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const rep = await CE.call('template_report', { key: btn.dataset.tplReport });
+          openModal({
+            title: `تقرير القالب: ${btn.dataset.tplReport}`,
+            icon: 'doc',
+            wide: true,
+            bodyHtml: `<pre style="direction:ltr;text-align:left;background:#f5f7f8;padding:14px;border-radius:8px;overflow:auto;font-size:12.5px;max-height:55vh;">${esc(JSON.stringify(rep, null, 2))}</pre>`,
+            footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    if (state.settingsAnchor === 'library') {
+      state.settingsAnchor = null;
+      const libEl = root.querySelector('#settingsLibrarySection');
+      if (libEl && typeof libEl.scrollIntoView === 'function') {
+        libEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -2642,7 +2678,7 @@
       icon: 'users',
       wide: true,
       bodyHtml: `
-        ${detail.missing_documents.length ? `<div class="notice warm" style="margin-bottom:12px;">نواقص حالية: ${esc(detail.missing_documents.join('، '))}</div>` : `<div class="notice" style="margin-bottom:12px;">الملف مكتمل الوثائق الإلزامية.</div>`}
+        <div class="notice" style="margin-bottom:12px;">حالة الوثائق (مؤشر معلوماتي): <strong>${esc((detail.docs_completeness && detail.docs_completeness.label) || 'لا توجد وثائق مرفقة')}</strong></div>
         <form id="fuForm">
           <div class="ce-form-grid">
             <label class="formlabel">النوع

@@ -1,9 +1,10 @@
 """Lifecycle state machine, gates and role permissions.
 
 New single-user workflow order:
-  DEPOSIT -> (READY) -> DRAFTED -> APPROVED -> INDEXED -> EXPORTED -> REGISTERED -> PUBLISHED -> DELIVERED -> ARCHIVED
+  DEPOSIT -> DRAFTED -> APPROVED -> INDEXED -> EXPORTED -> REGISTERED -> PUBLISHED -> DELIVERED -> ARCHIVED
 
-* Authoring starts right after DEPOSIT/READY without pre-indexing.
+* Authoring starts directly from DEPOSIT without waiting for attachments or pre-indexing.
+* Attachments and "docs completeness" are purely informational and never block any stage transition.
 * Mandatory REVIEW hop is removed; live readiness checks replace it continuously.
 * Approval (is_approved) can happen before indexing; indexing (is_indexed) is strictly
   forbidden until approved (one-way invariant: is_indexed => is_approved).
@@ -15,7 +16,7 @@ from typing import Callable
 
 # ---------------------------------------------------------------- states
 DEPOSIT = "DEPOSIT"
-READY = "READY"
+READY = "READY"  # legacy compatibility alias (non-gating)
 DRAFTED = "DRAFTED"
 APPROVED = "APPROVED"
 INDEXED = "INDEXED"
@@ -25,12 +26,12 @@ PUBLISHED = "PUBLISHED"
 DELIVERED = "DELIVERED"
 ARCHIVED = "ARCHIVED"
 
-ORDER = [DEPOSIT, READY, DRAFTED, APPROVED, INDEXED, EXPORTED,
+ORDER = [DEPOSIT, DRAFTED, APPROVED, INDEXED, EXPORTED,
          REGISTERED, PUBLISHED, DELIVERED, ARCHIVED]
 
 LABELS_AR = {
     DEPOSIT: "إيداع / استقبال",
-    READY: "ملف مكتمل — جاهز للتحرير أو الاعتماد",
+    READY: "استقبال (متوافق)",
     DRAFTED: "مسوّدة قيد التحرير والمراجعة",
     APPROVED: "معتمَد (النسخة الموقّعة مقفولة)",
     INDEXED: "مفهرس في السجل",
@@ -96,7 +97,6 @@ class Transition:
 
 
 TRANSITIONS: list[Transition] = [
-    Transition(DEPOSIT, READY, "deposit.edit", "docs_complete", "تأكيد اكتمال الملف"),
     Transition(DEPOSIT, DRAFTED, "draft.edit", "draft_exists", "بدء تحرير المسوّدة"),
     Transition(READY, DRAFTED, "draft.edit", "draft_exists", "بدء تحرير المسوّدة"),
     Transition(DRAFTED, APPROVED, "approve", "approvable", "اعتماد النسخة الموقّعة"),
@@ -123,14 +123,17 @@ class Gates:
         self.ctx = ctx
 
     def docs_complete(self) -> GateResult:
+        """Missing attachments are informational only and never block transitions.
+        Only corrupted/tampered files that were actually attached fail integrity check."""
         missing = self.ctx.get("missing_documents", [])
-        reasons = []
+        warnings = []
         if missing:
-            reasons.append(f"وثائق إلزامية بلا ملف مرفق: {', '.join(missing)}")
+            warnings.append(f"مرفقات غير مرفوعة (اختياري): {', '.join(missing)}")
+        reasons = []
         bad = self.ctx.get("attachments_bad", [])
         if bad:
             reasons.append("مرفقات مفقودة أو بصمتها مختلفة: " + ", ".join(bad))
-        return GateResult(not reasons, reasons)
+        return GateResult(not reasons, reasons, warnings)
 
     def index_ready(self) -> GateResult:
         reasons = []
@@ -270,6 +273,8 @@ class Lifecycle:
 
 
 def state_index(state: str) -> int:
+    if state == READY:
+        return 0
     return ORDER.index(state) if state in ORDER else -1
 
 

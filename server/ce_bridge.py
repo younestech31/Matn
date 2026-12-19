@@ -242,6 +242,10 @@ class BridgeDispatcher:
         self.engine.detach_document(int(depot_id), str(label))
         return self.op_depot_detail(depot_id=int(depot_id))
 
+    def op_set_docs_complete(self, depot_id: int, complete: bool = True) -> dict[str, Any]:
+        self.engine.confirm_docs_complete(int(depot_id), bool(complete))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
     def op_log_followup(
         self, depot_id: int, kind: str = "call", contact: str = "", outcome: str = "",
         note: str = "", next_action_at: str = "", channel: str = "",

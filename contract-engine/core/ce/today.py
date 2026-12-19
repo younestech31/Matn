@@ -13,7 +13,7 @@ EXPORT_KINDS = frozenset({"acte", "copie", "extrait", "attestation_vente",
 PRIORITY = {
     "approve": 1,   # مسوّدة جاهزة مع نسخة عمل مطابقة تنتظر الاعتماد
     "index": 2,     # عقد معتمد بانتظار الفهرسة في السجل
-    "missing": 3,   # نقص وثائق يمنع الفهرسة
+    "missing": 3,   # متابعة مرفقات اختيارية
     "draft": 4,     # مسوّدة تحتاج استكمالًا أو تحميل نسخة عمل
     "deliver": 5,   # ملف نهائي جاهز وبلا تسليم مسجَّل
     "archive": 6,   # مسلَّم بلا حزمة أرشيف
@@ -22,7 +22,7 @@ PRIORITY = {
 ACTION_LABELS = {
     "approve": "اعتماد النسخة الموقّعة",
     "index": "فهرسة العقد المعتمد في السجل",
-    "missing": "متابعة الوثائق الناقصة",
+    "missing": "متابعة المرفقات الاختيارية",
     "draft": "استكمال الصياغة وتحميل نسخة العمل",
     "deliver": "تسجيل تسليم الوثيقة",
     "archive": "إنشاء حزمة الأرشيف",
@@ -65,19 +65,15 @@ def build(engine, limit: int = 8, today: _dt.date | None = None) -> list[dict]:
         else:
             add(depot, "draft", "موقوف: " + "، ".join(row["blocking"][:2]))
 
-    # 2) عقود معتمدة بانتظار الفهرسة + نقص الوثائق
+    # 2) عقود معتمدة بانتظار الفهرسة + تذكير اختياري للمرفقات في الاستقبال
     for depot in by_id.values():
         missing = engine.missing_documents(depot["id"])
         if depot.get("is_approved") and not depot.get("is_indexed"):
-            if missing:
-                add(depot, "missing",
-                    f"معتمد ولكن {len(missing)} وثيقة ناقصة قبل الفهرسة: " + "، ".join(missing[:2]))
-            else:
-                add(depot, "index", "معتمد ومكتمل الوثائق — جاهز للترقيم في الفهرس")
+            add(depot, "index", "معتمد — جاهز للترقيم في الفهرس")
             continue
         if depot["state"] in (lifecycle.DEPOSIT, lifecycle.READY) and missing:
             add(depot, "missing",
-                f"{len(missing)} وثيقة ناقصة: " + "، ".join(missing[:2]))
+                f"{len(missing)} وثيقة اختيارية غير مرفقة: " + "، ".join(missing[:2]))
 
     # 3) مصدَّر بلا تسليم، مسلَّم بلا أرشيف
     for depot in by_id.values():

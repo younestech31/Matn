@@ -244,6 +244,42 @@ class Engine:
         return [r["label"] for r in required
                 if r["mandatory"] and r["label"] not in attached]
 
+    def docs_completeness(self, depot_id: int) -> dict:
+        """مؤشر معلوماتي فقط لاكتمال ملف الوثائق — لا يمنع أي انتقال في دورة الحياة."""
+        depot = self.depot(depot_id)
+        docs = self.depot_docs.for_depot(depot_id)
+        attached = [d for d in docs if d.get("stored_uuid") and d.get("sha256")]
+        expected = self.docs_required.for_type(depot["type_acte_id"])
+        user_confirmed = bool(depot.get("complete"))
+        if user_confirmed:
+            status = "user_confirmed"
+            label = "الملف مستكمل حسب تأكيد المستخدم"
+        elif attached:
+            status = "has_attachments"
+            label = "توجد وثائق مرفقة"
+        else:
+            status = "none"
+            label = "لا توجد وثائق مرفقة"
+        return {
+            "status": status,
+            "label": label,
+            "user_confirmed": user_confirmed,
+            "attached_count": len(attached),
+            "total_expected": len(expected),
+            "blocking": False,
+        }
+
+    def confirm_docs_complete(self, depot_id: int, complete: bool = True,
+                              actor: str = "local") -> dict:
+        """تأكيد أو إلغاء تأكيد اكتمال الوثائق كمؤشر معلوماتي فقط (لا يغيّر المرحلة)."""
+        self._require("deposit.edit")
+        self.depot(depot_id)
+        flag = 1 if complete else 0
+        self.depots.update(depot_id, complete=flag)
+        self.audit.append(actor, "docs.completeness", "depot", depot_id,
+                          f"user_confirmed={flag}", "REQ-VAL-01")
+        return self.docs_completeness(depot_id)
+
     def depot_view(self, depot_id: int) -> dict:
         depot = self.depot(depot_id)
         type_row = self.types.get(depot["type_acte_id"]) or {}
@@ -267,6 +303,7 @@ class Engine:
             "working_copy": working_copy,
             "documents": self.depot_docs.for_depot(depot_id),
             "missing_documents": self.missing_documents(depot_id),
+            "docs_completeness": self.docs_completeness(depot_id),
             "attestation": self.attestations.by_depot(depot_id),
             "files": self.files.for_depot(depot_id),
             "integrations": self.integrations.for_acte(acte["id"]) if acte else [],
@@ -1986,7 +2023,9 @@ class Engine:
             if needle and needle not in haystack.lower():
                 continue
             rows.append({**depot, "missing": missing,
-                         "missing_count": len(missing), "acte": acte})
+                         "missing_count": len(missing),
+                         "docs_completeness": self.docs_completeness(depot["id"]),
+                         "acte": acte})
             if len(rows) >= limit:
                 break
         return rows
@@ -2231,7 +2270,7 @@ class Engine:
             missing = self.missing_documents(depot_id)
             if missing:
                 remaining.append({"code": "documents",
-                                  "label": "وثائق ناقصة (قبل الفهرسة): " + "، ".join(missing)})
+                                  "label": "مرفقات اختيارية غير مرفوعة: " + "، ".join(missing)})
         draft = self.brouillons.by_depot(depot_id)
         if state in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.DRAFTED) and draft:
             ready = self.draft_readiness(depot_id)
@@ -2671,11 +2710,6 @@ class Engine:
         self.audit.append(actor, "docs.attach", "depot", depot_id,
                           f"{label} sha256={stored.sha256[:16]}… bytes={stored.bytes}",
                           "REQ-VAL-01")
-        if (self.depot(depot_id)["state"] == lifecycle.DEPOSIT
-                and not self.missing_documents(depot_id)):
-            gate = self.evaluate(depot_id, lifecycle.READY)
-            if gate:
-                self.advance(depot_id, lifecycle.READY)
         return {"label": label, "uuid": stored.uuid, "sha256": stored.sha256,
                 "bytes": stored.bytes, "mime": mime}
 
@@ -3156,7 +3190,6 @@ class Engine:
                                      type_label="بيع عقار", declared_value=2_000_000.0)
         for doc in [d["label"] for d in self.depot_docs.for_depot(depot_id)]:
             self.attach_document(depot_id, doc, f"{doc}.pdf", DEMO_PDF)
-        self._set_state(depot_id, lifecycle.READY, reason="وثائق مكتملة (بيانات تجريبية)")
         return depot_id
 
 
