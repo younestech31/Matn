@@ -2,15 +2,31 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 
 const app = express();
 const port = process.env.PORT || 3000;
 
+const webBuildScript = path.join(__dirname, 'web', 'build_web.py');
 const webDistPath = path.join(__dirname, 'web', 'dist', 'index.html');
 const legacyEditorPath = path.join(__dirname, 'Matn-Editor.html');
 const bridgeScript = path.join(__dirname, 'server', 'ce_bridge.py');
 const dataDir = process.env.CE_DATA_DIR || path.join(__dirname, 'data', 'ce');
+
+function ensureWebDist() {
+  if (fs.existsSync(webDistPath)) return true;
+  try {
+    const out = execFileSync('python3', [webBuildScript], {
+      cwd: __dirname,
+      encoding: 'utf8',
+    });
+    if (out && out.trim()) console.log(out.trim());
+    return fs.existsSync(webDistPath);
+  } catch (err) {
+    console.error('Failed to build web/dist/index.html:', err.message);
+    return false;
+  }
+}
 
 const BLOCKED_PREFIXES = [
   '/service',
@@ -149,8 +165,8 @@ app.use((req, res, next) => {
 });
 
 app.get(['/', '/index.html'], (req, res) => {
-  if (!fs.existsSync(webDistPath)) {
-    res.status(404).type('text/plain').send('web/dist/index.html not found. Run python3 web/build_web.py first.');
+  if (!ensureWebDist()) {
+    res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
     return;
   }
   res.setHeader('Cache-Control', 'no-store');
@@ -167,13 +183,15 @@ app.get(['/legacy', '/Matn-Editor.html'], (req, res) => {
 });
 
 app.get('*', (req, res) => {
-  if (!fs.existsSync(webDistPath)) {
-    res.status(404).type('text/plain').send('web/dist/index.html not found. Run python3 web/build_web.py first.');
+  if (!ensureWebDist()) {
+    res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
     return;
   }
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(webDistPath);
 });
+
+ensureWebDist();
 
 startPythonBridge()
   .then(() => {

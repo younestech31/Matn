@@ -387,6 +387,59 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         ok, msg = self.bridge.engine.verify_audit()
         self.assertTrue(ok, f"audit chain invalid: {msg}")
 
+    def test_person_table_unification_and_new_capabilities(self) -> None:
+        # 1. party_registry writes real rows into SQLite `person` table (no auto-merge)
+        p1 = self._call("party_save", payload={"kind": "individual", "name": "سالم بن علي", "identifier": "12345"})["party"]
+        p2 = self._call("party_save", payload={"kind": "individual", "name": "سالم بن علي", "identifier": "67890"})["party"]
+        self.assertEqual(p1["storage"], "person")
+        self.assertNotEqual(p1["person_id"], p2["person_id"])
+        db_persons = self.bridge.engine.db.query("SELECT id FROM person")
+        self.assertGreaterEqual(len(db_persons), 2)
+
+        # 2. health_check & pii_inventory & compliance_status & drafts_ready
+        hc = self._call("health_check", allow_unencrypted=True)
+        self.assertIn("checks", hc["health"])
+        self.assertIn("plaintext_values", hc["pii_inventory"])
+        comp = self._call("compliance_status")
+        self.assertIn("items", comp)
+        self.assertIn("at_risk", comp)
+        dr = self._call("drafts_ready")
+        self.assertIn("rows", dr)
+
+        # 3. single-machine security lock (NO multi-user roles)
+        sec = self._call("security_status")
+        self.assertIn("idle_lock_minutes", sec)
+        upd_sec = self._call("set_idle_lock", minutes=15)
+        self.assertEqual(upd_sec["idle_lock_minutes"], 15)
+
+        # 4. template_report_for_depot & backup_restore_check
+        depot_id = self._create_ready_draft()
+        tr = self._call("template_report_for_depot", depot_id=depot_id, template_key="acte")
+        self.assertIn("missing_in_context", tr)
+
+        bk = self._call("backup_create")
+        self._call("backup_restore_check", content_b64=bk["content_b64"])
+
+        # 5. Approve -> deliver -> emit DOCX/PDF delivery receipt + verify reprint history
+        # Using exact registered name proves native `person` table integration with strict REVIEW validation!
+        self._call("set_variable", depot_id=depot_id, name="البائع", value="سالم بن علي")
+        self._call("set_variable", depot_id=depot_id, name="المشتري", value="سالم بن علي")
+        self._call("set_variable", depot_id=depot_id, name="الثمن", value="10000")
+        self._call("advance", depot_id=depot_id, target="REVIEW")
+        self._call("approve", depot_id=depot_id, signer="الموثق", notes="موافق")
+        self._call("export_document", depot_id=depot_id, template_key="acte")
+        dview = self._call("deliver", depot_id=depot_id, doc_kind="نسخة أصلية", recipient="خالد")
+        deliv_id = dview["deliveries"][0]["id"]
+        rc1 = self._call("delivery_receipt", depot_id=depot_id, delivery_id=deliv_id, as_pdf=False)
+        self.assertFalse(rc1["receipt"]["reprint"])
+        rc2 = self._call("delivery_receipt", depot_id=depot_id, delivery_id=deliv_id, as_pdf=False)
+        self.assertTrue(rc2["receipt"]["reprint"])
+        hist = self._call("receipt_history", depot_id=depot_id, delivery_id=deliv_id)["rows"]
+        self.assertEqual(len(hist), 2)
+
+        ok, msg = self.bridge.engine.verify_audit()
+        self.assertTrue(ok, f"audit chain invalid: {msg}")
+
 
 if __name__ == "__main__":
     unittest.main()

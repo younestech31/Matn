@@ -193,6 +193,46 @@
 
               <div class="ce-card">
                 <div class="ce-card-head">
+                  <h2>${ic('pen', 18)}<span>مسوّدات جاهزة للإحالة للمراجعة</span></h2>
+                  <span class="ce-tag ${(data.drafts_ready || []).length ? 'ok' : ''}">${(data.drafts_ready || []).length}</span>
+                </div>
+                ${
+                  (data.drafts_ready || []).length
+                    ? data.drafts_ready.map((dr) => `
+                        <div class="ce-doc-row">
+                          <div>
+                            <strong>#${esc(dr.ref_no || dr.depot_id)} — ${esc(dr.party1 || '')}</strong>
+                            <div class="muted">${esc(dr.headline || 'جميع الحقول مكتملة')}</div>
+                          </div>
+                          <button class="btn outline small" type="button" data-open-depot="${dr.depot_id}">فتح للإحالة</button>
+                        </div>
+                      `).join('')
+                    : `<div class="muted">لا توجد مسوّدات مكتملة تنتظر الإحالة حاليًا.</div>`
+                }
+              </div>
+
+              <div class="ce-card">
+                <div class="ce-card-head">
+                  <h2>${ic('date', 18)}<span>مؤشرات الالتزام بالآجال</span></h2>
+                  <span class="ce-tag ${((data.compliance || {}).at_risk || []).length ? 'bad' : 'ok'}">${((data.compliance || {}).at_risk || []).length ? `${data.compliance.at_risk.length} في خطر` : 'ملتزمة'}</span>
+                </div>
+                ${
+                  ((data.compliance || {}).items || []).length
+                    ? (data.compliance.items || []).slice(0, 6).map((c) => `
+                        <div class="ce-doc-row">
+                          <div>
+                            <strong>فهرس: ${esc(c.repertoire || c.acte_id)}</strong>
+                            <div class="muted">مرّ ${c.days_elapsed != null ? c.days_elapsed : 0} يومًا · الحدّ ${data.compliance.window_days || 30} يومًا</div>
+                          </div>
+                          <span class="ce-tag ${c.at_risk ? 'bad' : (c.registered && c.published) ? 'ok' : 'warn'}">${c.at_risk ? 'متجاوز للأجل' : (c.registered && c.published) ? 'منجَز' : 'ضمن المهلة'}</span>
+                        </div>
+                      `).join('')
+                    : `<div class="muted">لا توجد عقود مفهرسة ضمن متابعة الآجال بعد.</div>`
+                }
+              </div>
+
+              <div class="ce-card">
+                <div class="ce-card-head">
                   <h2>${ic('scales', 18)}<span>حالة المطابقة والأمان</span></h2>
                 </div>
                 <div class="ce-doc-row">
@@ -204,7 +244,7 @@
                   <span class="ce-tag ${numOk ? 'ok' : 'bad'}">${numOk ? 'متسلسلة وسليمة' : 'ثغرة أو خلل'}</span>
                 </div>
                 <div class="ce-doc-row">
-                  <span>حالة المكتبة المرجعية</span>
+                  <span>حالة القوالب المرجعية الرسمية</span>
                   <span class="ce-tag ${parity.all_identical ? 'ok' : 'warn'}">${parity.observed_rows || 0} نوعًا (${parity.installed || 0} مثبّت)</span>
                 </div>
               </div>
@@ -878,7 +918,10 @@
                       <strong>${esc(f.original_name || f.doc_type)}</strong>
                       <div class="muted"><span class="mono">${esc(String(f.sha256 || '').slice(0, 18))}…</span> · ${fmtBytes(f.bytes)}</div>
                     </div>
-                    <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>تنزيل</span></button>
+                    <div class="inline" style="gap:6px;">
+                      ${!String(f.doc_type || '').endsWith('_pdf') ? `<button class="btn outline small" type="button" data-export-pdf="${f.id}">PDF</button>` : ''}
+                      <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>تنزيل</span></button>
+                    </div>
                   </div>
                 `).join('')
               : `<div class="muted">لم يُولَّد أي ملف بعد.</div>`
@@ -898,7 +941,21 @@
             ${detail.acte ? `<button class="btn outline small" type="button" id="lcPubBtn">تسجيل الشهر</button>` : ''}
           </div>
           <div class="ce-doc-row">
-            <div><strong>التسليم</strong><div class="muted">${deliveries.length ? deliveries.map((d) => `${esc(d.doc_kind)} ← ${esc(d.recipient)} (${shortDate(d.delivered_at)})`).join(' | ') : 'لم يُسجَّل تسليم بعد'}</div></div>
+            <div>
+              <strong>التسليم ووصولات التسليم المرقّمة</strong>
+              ${
+                deliveries.length
+                  ? deliveries.map((d) => `
+                      <div class="inline" style="gap:8px;margin-top:6px;flex-wrap:wrap;">
+                        <span class="muted">${esc(d.doc_kind)} ← ${esc(d.recipient)} (${shortDate(d.delivered_at)})</span>
+                        <button class="btn ghost small" type="button" data-receipt-docx="${d.id}">وصل DOCX</button>
+                        <button class="btn ghost small" type="button" data-receipt-pdf="${d.id}">وصل PDF</button>
+                        <button class="btn ghost small" type="button" data-receipt-hist="${d.id}">الطبعات</button>
+                      </div>
+                    `).join('')
+                  : `<div class="muted">لم يُسجَّل تسليم بعد</div>`
+              }
+            </div>
             ${detail.acte ? `<button class="btn outline small" type="button" id="lcDelivBtn">تسجيل تسليم</button>` : ''}
           </div>
           <div class="ce-doc-row">
@@ -1426,6 +1483,54 @@
       }
     };
 
+    root.querySelectorAll('[data-export-pdf]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await CE.call('export_pdf', { depot_id: state.depotId, generated_id: Number(btn.dataset.exportPdf) });
+          const note = res.file && res.file.note ? ` — ${res.file.note}` : '';
+          toast((res.file && res.file.faithful ? 'تم تصدير PDF مطابق' : 'تم تصدير PDF بديل') + note);
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    const emitReceipt = async (deliveryId, asPdf) => {
+      try {
+        const res = await CE.call('delivery_receipt', { depot_id: state.depotId, delivery_id: Number(deliveryId), as_pdf: !!asPdf });
+        if (res.download) downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        toast(res.receipt && res.receipt.reprint ? `تم إصدار نسخة معادة #${res.receipt.print_no}` : 'تم إصدار وصل التسليم الرسمي');
+        await renderEditor(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+    root.querySelectorAll('[data-receipt-docx]').forEach((btn) => {
+      btn.onclick = () => emitReceipt(btn.dataset.receiptDocx, false);
+    });
+    root.querySelectorAll('[data-receipt-pdf]').forEach((btn) => {
+      btn.onclick = () => emitReceipt(btn.dataset.receiptPdf, true);
+    });
+    root.querySelectorAll('[data-receipt-hist]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await CE.call('receipt_history', { depot_id: state.depotId, delivery_id: Number(btn.dataset.receiptHist) });
+          const rows = res.rows || [];
+          openModal({
+            title: 'سجل طبعات وصل التسليم وبصماتها',
+            icon: 'clock',
+            bodyHtml: rows.length
+              ? rows.map((r) => `<div class="ce-doc-row"><div><strong>طبعة #${r.print_no} ${r.reprint ? '(معادة)' : '(الأصل)'}</strong><div class="muted">${shortDate(r.at)} · ${fmtBytes(r.bytes)}</div></div><span class="mono">${esc(String(r.sha256 || '').slice(0, 14))}…</span></div>`).join('')
+              : `<div class="muted">لم يُطبع وصل لهذا التسليم بعد.</div>`,
+            footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
     // Right rail tool buttons (full parity)
     bindClick('#toolSource', () => { state.editorMode = 'markdown'; renderEditor(root); });
     bindClick('#toolParties', () => features.openPartiesModal());
@@ -1729,13 +1834,59 @@
 
             <div class="ce-card">
               <div class="ce-card-head">
-                <h2>${ic('scales', 18)}<span>حالة النظام والأمان</span></h2>
+                <h2>${ic('scales', 18)}<span>أمان الحاسوب المحلي (مستخدم واحد)</span></h2>
+                <span class="ce-tag ${enc.configured ? (enc.locked ? 'warn' : 'ok') : ''}">${enc.configured ? (enc.locked ? 'مقفول بعبارة مرور' : 'مفتوح') : 'بلا عبارة مرور'}</span>
               </div>
-              <div class="ce-doc-row"><span>سلسلة التدقيق</span><span class="ce-tag ${audit.ok ? 'ok' : 'bad'}">${audit.ok ? 'سليمة' : esc(audit.message)}</span></div>
-              <div class="ce-doc-row"><span>سلسلة الترقيم</span><span class="ce-tag ${num.ok ? 'ok' : 'bad'}">${num.ok ? `سليمة (${num.chained} عقد)` : 'تحتاج مراجعة'}</span></div>
+              <p class="muted" style="font-size:12.5px;margin-bottom:10px;">برنامج مخصّص لمستخدم واحد على حاسوب واحد — لا توجد حسابات متعددة أو أدوار.</p>
+              <form id="idleLockForm" class="inline" style="gap:8px;margin-bottom:12px;">
+                <label class="formlabel" style="margin:0;flex:1;">القفل التلقائي عند عدم الاستخدام (دقائق، 0 = معطّل)
+                  <input type="number" min="0" max="240" name="minutes" value="${esc(data.idle_lock_minutes || 0)}" />
+                </label>
+                <button class="btn outline small" type="submit" style="align-self:flex-end;">حفظ</button>
+              </form>
+              <div class="inline" style="gap:8px;flex-wrap:wrap;">
+                ${!enc.configured
+                  ? `<button class="btn primary small" type="button" id="secSetupEncBtn">تعيين عبارة مرور وتشفير الخزنة</button>`
+                  : enc.locked
+                    ? `<button class="btn primary small" type="button" id="secUnlockEncBtn">فتح الخزنة بعبارة المرور</button>`
+                    : `<button class="btn outline small" type="button" id="secLockEncBtn">قفل الآن</button>
+                       <button class="btn outline small" type="button" id="secRotateEncBtn">تغيير عبارة المرور</button>`
+                }
+              </div>
+              <div class="notice" style="margin-top:12px;">تشفير الخزنة <code>AES-256-GCM</code> يتطلب حزمة <code>cryptography</code> المثبّتة محليًا على حاسوبك عند التشغيل المكتبي.</div>
+            </div>
+          </div>
+
+          <div class="ce-grid-2" style="margin-top:14px;">
+            <div class="ce-card">
+              <div class="ce-card-head">
+                <h2>${ic('checkCircle', 18)}<span>فحص صحة النظام وجرد البيانات الشخصية</span></h2>
+                <button class="btn outline small" type="button" id="runHealthBtn">إعادة الفحص</button>
+              </div>
+              ${
+                ((data.health || {}).checks || []).map((chk) => `
+                  <div class="ce-doc-row">
+                    <div><strong>${esc(chk.label)}</strong>${chk.detail ? `<div class="muted" style="font-size:12px;">${esc(chk.detail)}</div>` : ''}</div>
+                    <span class="ce-tag ${chk.status === 'ok' ? 'ok' : 'bad'}">${chk.status === 'ok' ? 'سليم' : 'تنبيه'}</span>
+                  </div>
+                `).join('')
+              }
+              <div class="ce-doc-row">
+                <span>جرد الأعمدة الشخصية (PII Inventory)</span>
+                <span class="ce-tag ${(data.pii_inventory || {}).plaintext_values ? 'warn' : 'ok'}">${(data.pii_inventory || {}).plaintext_values || 0} قيمة غير مشفّرة</span>
+              </div>
               <div class="ce-doc-row"><span>حجم قاعدة البيانات</span><span class="mono">${fmtBytes(data.system.db_bytes)}</span></div>
-              <div class="ce-doc-row"><span>حالة تشفير الخزنة</span><span class="ce-tag ${enc.configured ? 'ok' : 'warn'}">${enc.configured ? (enc.locked ? 'مقفول' : 'مفتوح') : 'غير مفعّل في بيئة المعاينة'}</span></div>
-              <div class="notice" style="margin-top:12px;">لتفعيل تشفير الخزنة AES-256-GCM ونافذة سطح المكتب PySide6 محليًا، شغّل <code>contract-engine/apps/desktop/web_main.py</code> مع تثبيت متطلبات <code>requirements.txt</code>.</div>
+              <div class="ce-doc-row"><span>سلسلة التدقيق / الترقيم</span><span class="ce-tag ${audit.ok && num.ok ? 'ok' : 'bad'}">${audit.ok ? '✓ تدقيق' : '✗ تدقيق'} · ${num.ok ? `✓ ترقيم (${num.chained})` : '✗ ترقيم'}</span></div>
+            </div>
+
+            <div class="ce-card">
+              <div class="ce-card-head">
+                <h2>${ic('save', 18)}<span>النسخ الاحتياطي وفحص الاستعادة</span></h2>
+              </div>
+              <p class="explain">تُصدَّر لقطة SQLite متسقة مع كامل المرفقات وسجل التدقيق، ويمكنك اختبار صلاحية أي نسخة احتياطية للاستعادة داخل مجلد معزول دون المساس بقاعدتك الحالية.</p>
+              <div class="inline" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+                <button class="btn primary small" type="button" id="setOpenBackupBtn">مركز النسخ الاحتياطي والتدقيق</button>
+              </div>
             </div>
           </div>
 
@@ -1793,6 +1944,127 @@
         toast(err.message, 'error');
       }
     };
+
+    const idleForm = root.querySelector('#idleLockForm');
+    if (idleForm) {
+      idleForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        try {
+          const mins = Number(new FormData(ev.currentTarget).get('minutes') || 0);
+          await CE.call('set_idle_lock', { minutes: mins });
+          toast(mins ? `تم ضبط القفل التلقائي على ${mins} دقيقة` : 'تم تعطيل القفل التلقائي');
+          await renderSettings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const setupBtn = root.querySelector('#secSetupEncBtn');
+    if (setupBtn) {
+      setupBtn.onclick = () => {
+        openModal({
+          title: 'تعيين عبارة مرور وتشفير خزنة الحاسوب',
+          icon: 'scales',
+          bodyHtml: `<form id="encSetupForm"><label class="formlabel">عبارة المرور (8 محارف على الأقل) *<input type="password" name="pass" minlength="8" required /></label></form>`,
+          footHtml: `<button class="btn primary" type="submit" form="encSetupForm">تفعيل التشفير</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+          onMount(content, { setError, close }) {
+            content.querySelector('#encSetupForm').onsubmit = async (ev) => {
+              ev.preventDefault();
+              try {
+                await CE.call('setup_encryption', { passphrase: String(new FormData(ev.currentTarget).get('pass') || '') });
+                toast('تم تفعيل تشفير الخزنة المحلي');
+                close();
+                await renderSettings(root);
+              } catch (err) {
+                setError(err.message);
+              }
+            };
+          },
+        });
+      };
+    }
+
+    const unlockBtn = root.querySelector('#secUnlockEncBtn');
+    if (unlockBtn) {
+      unlockBtn.onclick = () => {
+        openModal({
+          title: 'فتح الخزنة بعبارة المرور',
+          icon: 'scales',
+          bodyHtml: `<form id="encUnlockForm"><label class="formlabel">عبارة المرور *<input type="password" name="pass" required /></label></form>`,
+          footHtml: `<button class="btn primary" type="submit" form="encUnlockForm">فتح</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+          onMount(content, { setError, close }) {
+            content.querySelector('#encUnlockForm').onsubmit = async (ev) => {
+              ev.preventDefault();
+              try {
+                const res = await CE.call('unlock_encryption', { passphrase: String(new FormData(ev.currentTarget).get('pass') || '') });
+                if (!res.unlocked) throw new Error('عبارة المرور غير صحيحة');
+                toast('تم فتح الخزنة');
+                close();
+                await renderSettings(root);
+              } catch (err) {
+                setError(err.message);
+              }
+            };
+          },
+        });
+      };
+    }
+
+    const lockBtn = root.querySelector('#secLockEncBtn');
+    if (lockBtn) {
+      lockBtn.onclick = async () => {
+        try {
+          await CE.call('lock_encryption');
+          toast('تم قفل الخزنة');
+          await renderSettings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const rotBtn = root.querySelector('#secRotateEncBtn');
+    if (rotBtn) {
+      rotBtn.onclick = () => {
+        openModal({
+          title: 'تغيير عبارة المرور المحلية',
+          icon: 'scales',
+          bodyHtml: `<form id="encRotForm" class="stack" style="gap:10px;"><label class="formlabel">العبارة الحالية *<input type="password" name="current" required /></label><label class="formlabel">العبارة الجديدة (8 محارف+) *<input type="password" name="new" minlength="8" required /></label></form>`,
+          footHtml: `<button class="btn primary" type="submit" form="encRotForm">تحديث عبارة المرور</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+          onMount(content, { setError, close }) {
+            content.querySelector('#encRotForm').onsubmit = async (ev) => {
+              ev.preventDefault();
+              const fd = new FormData(ev.currentTarget);
+              try {
+                await CE.call('rotate_passphrase', { current: String(fd.get('current') || ''), new: String(fd.get('new') || '') });
+                toast('تم تغيير عبارة المرور بنجاح');
+                close();
+                await renderSettings(root);
+              } catch (err) {
+                setError(err.message);
+              }
+            };
+          },
+        });
+      };
+    }
+
+    const healthBtn = root.querySelector('#runHealthBtn');
+    if (healthBtn) {
+      healthBtn.onclick = async () => {
+        try {
+          await CE.call('health_check', { allow_unencrypted: true });
+          toast('تم تحديث فحص الصحة وجرد البيانات الشخصية');
+          await renderSettings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const setBkBtn = root.querySelector('#setOpenBackupBtn');
+    if (setBkBtn) setBkBtn.onclick = () => features.openBackupModal();
   }
 
   /* ------------------------------------------------------------------ */
@@ -2147,19 +2419,23 @@
 
   async function openPreviewReportModal() {
     try {
-      const rep = await CE.call('preview_report', { depot_id: state.depotId, template_key: 'acte' });
+      const rep = await CE.call('template_report_for_depot', { depot_id: state.depotId, template_key: 'acte' });
+      const missing = rep.missing_in_context || [];
+      const unused = rep.unused_tokens || [];
+      const problems = rep.structure_problems || [];
       openModal({
-        title: 'تقرير حقن قالب Word الفعلي (acte.docx)',
+        title: 'فحص القالب المرجعي (acte.docx) مقابل العقد النشط',
         icon: 'eye',
         wide: true,
         bodyHtml: `
           <div class="ce-kpis">
-            <div class="ce-kpi"><span>حجم الملف المولَّد</span><strong>${fmtBytes(rep.bytes)}</strong></div>
-            <div class="ce-kpi ${rep.unresolved.length ? 'warn' : 'ok'}"><span>رموز غير محلولة</span><strong>${rep.unresolved.length}</strong></div>
-            <div class="ce-kpi ${rep.empty.length ? 'warn' : 'ok'}"><span>رموز فارغة</span><strong>${rep.empty.length}</strong></div>
+            <div class="ce-kpi ${problems.length ? 'warn' : 'ok'}"><span>سلامة بنية الكتل</span><strong>${problems.length ? problems.length + ' تنبيه' : 'سليمة'}</strong></div>
+            <div class="ce-kpi ${missing.length ? 'warn' : 'ok'}"><span>رموز بلا مصدر في العقد</span><strong>${missing.length}</strong></div>
+            <div class="ce-kpi"><span>حقول غير مستعملة بالقالب</span><strong>${unused.length}</strong></div>
           </div>
-          ${rep.unresolved.length ? `<div class="notice warm">رموز غير محلولة: ${esc(rep.unresolved.join('، '))}</div>` : '<div class="notice">كل رموز القالب محلولة بنجاح.</div>'}
-          ${rep.empty.length ? `<div class="notice" style="margin-top:10px;">رموز فارغة (بعضها يُملأ بعد التسجيل): ${esc(rep.empty.join('، '))}</div>` : ''}
+          ${problems.length ? `<div class="notice warm">${problems.map((p) => `<div>• ${esc(p)}</div>`).join('')}</div>` : '<div class="notice">بنية حلقات وشروط القالب سليمة 100%.</div>'}
+          ${missing.length ? `<div class="notice warm" style="margin-top:10px;">رموز غير مغطّاة بسياق هذا العقد: ${esc(missing.join('، '))}</div>` : ''}
+          ${unused.length ? `<div class="notice" style="margin-top:10px;">قيم موجودة لكن القالب لا يذكرها: ${esc(unused.slice(0, 12).join('، '))}</div>` : ''}
         `,
         footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
       });

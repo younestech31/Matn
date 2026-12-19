@@ -1,19 +1,21 @@
-"""Party & representation registry with immutable per-draft binding snapshots.
+"""Unified Party & Representation Registry backed by contract-engine's native `person` table.
 
-Ports src/parties.js directly into contract-engine using Engine.settings JSON
-storage (zero destructive schema migration) and audit_log tracking:
-  - Supports individual, group (>=2 members/partners), and legal entity.
-  - Identical names ALWAYS keep distinct IDs and NEVER auto-merge.
+Aligns directly with REQ-VAR-01 & REQ-SEC-11 (PII_COLUMNS):
+  - Every individual (`kind='natural'`) and legal entity / group (`kind='legal'`)
+    is stored as a real row in SQLite `person`, covered by encryption & `pii_inventory()`.
+  - Group partner breakdowns (`members`) and legal representative metadata are
+    linked by `person.id` (never merging identical names — each entry gets a
+    unique integer `person.id`).
   - Binding a party to a draft variable stores an immutable snapshot inside the
-    draft, so later registry edits never silently rewrite existing contracts.
+    draft, so later registry edits/deletions never rewrite existing contracts.
 """
 from __future__ import annotations
 
 import time
-import uuid
 from typing import Any
 
-REGISTRY_KEY = "parties.registry"
+LEGACY_REGISTRY_KEY = "parties.registry"
+EXT_KEY_PREFIX = "parties.ext."
 BINDINGS_PREFIX = "parties.bindings."
 
 KINDS = ("individual", "group", "entity")
@@ -62,6 +64,19 @@ def _normalize_rep(raw: Any) -> dict[str, str] | None:
     }
 
 
+def _ext_key(person_id: int) -> str:
+    return f"{EXT_KEY_PREFIX}{int(person_id)}"
+
+
+def _load_ext(engine, person_id: int) -> dict[str, Any]:
+    data = engine.settings.get_json(_ext_key(person_id), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _save_ext(engine, person_id: int, ext: dict[str, Any]) -> None:
+    engine.settings.set_json(_ext_key(person_id), ext)
+
+
 def format_summary(party: dict[str, Any]) -> str:
     base = str(party.get("name") or "")
     kind = party.get("kind")
@@ -86,9 +101,69 @@ def format_summary(party: dict[str, Any]) -> str:
     return base[:400]
 
 
+def _row_to_party(engine, row: dict[str, Any]) -> dict[str, Any]:
+    pid = int(row["id"])
+    ext = _load_ext(engine, pid)
+    db_kind = str(row.get("kind") or "natural")
+    if db_kind == "natural":
+        kind = "individual"
+        name = f"{row.get('first_name') or ''} {row.get('last_name') or ''}".strip()
+        identifier = str(row.get("id_number") or "")
+        address = str(row.get("address") or "")
+        capacity = str(ext.get("capacity") or row.get("job") or "")
+    else:
+        is_group = ext.get("party_kind") == "group" or row.get("legal_form") == "مجموعة / شركاء"
+        kind = "group" if is_group else "entity"
+        name = str(row.get("legal_name") or "")
+        identifier = str(row.get("rc_number") or row.get("nif") or "")
+        address = str(row.get("legal_address") or "")
+        capacity = str(ext.get("capacity") or row.get("legal_form") or "")
+    rec = {
+        "id": str(pid),
+        "person_id": pid,
+        "version": int(ext.get("version") or 1),
+        "kind": kind,
+        "name": name,
+        "identifier": identifier,
+        "capacity": capacity,
+        "address": address,
+        "members": ext.get("members") if kind == "group" else [],
+        "representative": ext.get("representative"),
+        "storage": "person",
+        "updated_at": int(ext.get("updated_at") or 0),
+    }
+    if not isinstance(rec["members"], list):
+        rec["members"] = []
+    rec["summary"] = format_summary(rec)
+    return rec
+
+
+def _migrate_legacy_if_needed(engine) -> None:
+    legacy = engine.settings.get_json(LEGACY_REGISTRY_KEY, None)
+    if not isinstance(legacy, list) or not legacy:
+        return
+    for item in legacy:
+        if isinstance(item, dict) and str(item.get("name") or "").strip():
+            try:
+                save_party(engine, item, actor="migration")
+            except ValueError:
+                continue
+    engine.settings.set_json(LEGACY_REGISTRY_KEY, [])
+
+
 def list_parties(engine) -> list[dict[str, Any]]:
-    rows = engine.settings.get_json(REGISTRY_KEY, [])
-    return rows if isinstance(rows, list) else []
+    _migrate_legacy_if_needed(engine)
+    rows = [dict(r) for r in engine.db.query("SELECT * FROM person ORDER BY id DESC")]
+    return [_row_to_party(engine, r) for r in rows]
+
+
+def _resolve_person_id(party_id: str | int | None) -> int | None:
+    if party_id in (None, ""):
+        return None
+    s = str(party_id).strip()
+    if s.startswith("p-"):
+        return None
+    return int(s)
 
 
 def save_party(engine, payload: dict[str, Any], party_id: str | None = None, actor: str = "local") -> dict[str, Any]:
@@ -102,56 +177,84 @@ def save_party(engine, payload: dict[str, Any], party_id: str | None = None, act
     if kind == "group" and len(members) < 2:
         raise ValueError("حالة التعدّد (المجموعة) تتطلب تسمية شريكين على الأقل.")
 
-    rows = list_parties(engine)
+    identifier = _clean_line(payload.get("identifier"), 60)
+    capacity = _clean_line(payload.get("capacity"), 60)
+    address = _clean_line(payload.get("address"), 140)
+    rep = _normalize_rep(payload.get("representative"))
     now = int(time.time())
-    if party_id:
-        idx = next((i for i, r in enumerate(rows) if r.get("id") == party_id), None)
-        if idx is None:
-            raise ValueError("سجل الطرف غير موجود")
-        existing = rows[idx]
-        record = {
-            "id": existing["id"],
-            "version": int(existing.get("version") or 1) + 1,
-            "kind": kind,
-            "name": name,
-            "identifier": _clean_line(payload.get("identifier"), 60),
-            "capacity": _clean_line(payload.get("capacity"), 60),
-            "address": _clean_line(payload.get("address"), 140),
-            "members": members,
-            "representative": _normalize_rep(payload.get("representative")),
-            "updated_at": now,
+
+    if kind == "individual":
+        db_fields = {
+            "kind": "natural",
+            "first_name": name,
+            "last_name": "",
+            "id_number": identifier,
+            "address": address,
+            "job": capacity,
         }
-        rows[idx] = record
+    else:
+        db_fields = {
+            "kind": "legal",
+            "legal_name": name,
+            "legal_form": "مجموعة / شركاء" if kind == "group" else (capacity or "شخص معنوي"),
+            "rc_number": identifier,
+            "legal_address": address,
+        }
+
+    pid = _resolve_person_id(party_id)
+    if pid is not None:
+        existing = engine.db.query_one("SELECT * FROM person WHERE id=?", (pid,))
+        if not existing:
+            raise ValueError("سجل الطرف غير موجود")
+        old_ext = _load_ext(engine, pid)
+        engine.db.update("person", "id", pid, db_fields)
+        version = int(old_ext.get("version") or 1) + 1
+        _save_ext(
+            engine,
+            pid,
+            {
+                "version": version,
+                "party_kind": kind,
+                "capacity": capacity,
+                "members": members,
+                "representative": rep,
+                "updated_at": now,
+            },
+        )
         action = "party.update"
     else:
-        # Distinct UUID guarantees identical names never auto-merge
-        record = {
-            "id": f"p-{uuid.uuid4().hex[:12]}",
-            "version": 1,
-            "kind": kind,
-            "name": name,
-            "identifier": _clean_line(payload.get("identifier"), 60),
-            "capacity": _clean_line(payload.get("capacity"), 60),
-            "address": _clean_line(payload.get("address"), 140),
-            "members": members,
-            "representative": _normalize_rep(payload.get("representative")),
-            "updated_at": now,
-        }
-        rows.append(record)
+        # Always insert a brand-new `person` row — identical names NEVER auto-merge
+        pid = int(engine.create_person(**db_fields))
+        version = 1
+        _save_ext(
+            engine,
+            pid,
+            {
+                "version": version,
+                "party_kind": kind,
+                "capacity": capacity,
+                "members": members,
+                "representative": rep,
+                "updated_at": now,
+            },
+        )
         action = "party.create"
 
-    engine.settings.set_json(REGISTRY_KEY, rows)
-    engine.audit.append(actor, action, "party", record["id"], f"{kind}:{name}:v{record['version']}", "REQ-DATA-01")
-    return {**record, "summary": format_summary(record)}
+    row = dict(engine.db.query_one("SELECT * FROM person WHERE id=?", (pid,)))
+    engine.audit.append(actor, action, "person", pid, f"{kind}:{name}:v{version}", "REQ-VAR-01")
+    return _row_to_party(engine, row)
 
 
 def delete_party(engine, party_id: str, actor: str = "local") -> None:
-    rows = list_parties(engine)
-    kept = [r for r in rows if r.get("id") != party_id]
-    if len(kept) == len(rows):
+    pid = _resolve_person_id(party_id)
+    if pid is None:
         raise ValueError("سجل الطرف غير موجود")
-    engine.settings.set_json(REGISTRY_KEY, kept)
-    engine.audit.append(actor, "party.delete", "party", party_id, "deleted-from-registry-snapshots-preserved", "REQ-AUD-01")
+    existing = engine.db.query_one("SELECT id FROM person WHERE id=?", (pid,))
+    if not existing:
+        raise ValueError("سجل الطرف غير موجود")
+    engine.db.execute("DELETE FROM person WHERE id=?", (pid,))
+    engine.settings.set_json(_ext_key(pid), {})
+    engine.audit.append(actor, "party.delete", "person", pid, "deleted-snapshots-preserved", "REQ-AUD-01")
 
 
 def get_draft_bindings(engine, draft_id: int) -> dict[str, dict[str, Any]]:
@@ -162,33 +265,41 @@ def get_draft_bindings(engine, draft_id: int) -> dict[str, dict[str, Any]]:
 def bind_party_to_variable(
     engine, depot_id: int, draft_id: int, party_id: str, var_name: str, role_label: str = "", actor: str = "local"
 ) -> dict[str, Any]:
-    rows = list_parties(engine)
-    party = next((r for r in rows if r.get("id") == party_id), None)
-    if party is None:
+    pid = _resolve_person_id(party_id)
+    row = engine.db.query_one("SELECT * FROM person WHERE id=?", (pid,)) if pid is not None else None
+    if not row:
         raise ValueError("اختر طرفًا صالحًا من السجل.")
+    party = _row_to_party(engine, dict(row))
     clean_var = str(var_name or "").strip()
     if not clean_var:
         raise ValueError("اختر متغيرًا لربطه بهذا الطرف.")
 
-    summary = format_summary(party)
-    snapshot = dict(party)
+    summary = party["summary"]
     binding = {
         "var_name": clean_var,
         "party_id": party["id"],
+        "person_id": party["person_id"],
         "party_version": int(party.get("version") or 1),
         "kind": party["kind"],
         "role_label": _clean_line(role_label, 70) or party.get("capacity") or "طرف",
         "display_value": summary,
-        "snapshot": snapshot,
+        "snapshot": dict(party),
         "bound_at": int(time.time()),
     }
     bindings = get_draft_bindings(engine, draft_id)
     bindings[clean_var] = binding
-    # Store rich formatted summary as text so REVIEW gate accepts group/rep descriptions
+    # Rich summaries (groups, IDs, representatives) pass strict REVIEW as text,
     # while arabic_linguist still treats every variable in party_bindings as sensitive.
     engine.set_variable(depot_id, clean_var, summary, vtype="text", actor=actor)
     engine.settings.set_json(f"{BINDINGS_PREFIX}{int(draft_id)}", bindings)
-    engine.audit.append(actor, "party.bind", "brouillon", draft_id, f"{clean_var}={party['id']}@v{binding['party_version']}", "REQ-DATA-01")
+    engine.audit.append(
+        actor,
+        "party.bind",
+        "brouillon",
+        draft_id,
+        f"{clean_var}=person#{party['person_id']}@v{binding['party_version']}",
+        "REQ-DATA-01",
+    )
     return binding
 
 

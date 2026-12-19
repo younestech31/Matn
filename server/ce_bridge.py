@@ -165,6 +165,8 @@ class BridgeDispatcher:
         return {
             "work_queue": self.engine.work_queue(limit=int(limit)),
             "review_queue": self.engine.review_queue(),
+            "drafts_ready": self.engine.drafts_ready(),
+            "compliance": self.engine.compliance_status(),
             "reception": self.engine.reception_overview(),
             "parity": self.engine.parity(),
             "modeles_count": len(self.engine.modeles.all()),
@@ -619,6 +621,24 @@ class BridgeDispatcher:
         res = self.engine.export_document(int(depot_id), str(template_key))
         return {"file": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
 
+    def op_export_pdf(self, depot_id: int, generated_id: int) -> dict[str, Any]:
+        res = self.engine.export_pdf(int(depot_id), int(generated_id))
+        return {"file": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_delivery_receipt(self, depot_id: int, delivery_id: int, as_pdf: bool = False) -> dict[str, Any]:
+        res = self.engine.delivery_receipt(int(depot_id), int(delivery_id), as_pdf=bool(as_pdf))
+        file_id = res.get("id") or res.get("file_id")
+        dl = self.op_download_file(int(file_id)) if file_id else None
+        return {"receipt": res, "download": dl, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_receipt_history(self, depot_id: int, delivery_id: int) -> dict[str, Any]:
+        return {"rows": self.engine.receipt_history(int(depot_id), int(delivery_id))}
+
+    def op_template_report_for_depot(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        rep = self.engine.template_report_for_depot(int(depot_id), str(template_key))
+        rep.pop("_used", None)
+        return rep
+
     def op_download_file(self, generated_id: int) -> dict[str, Any]:
         row = self.engine.files.get(int(generated_id))
         if not row:
@@ -689,6 +709,9 @@ class BridgeDispatcher:
             "followup_settings": self.engine.followup_settings(),
             "system": self.engine.system_info(),
             "encryption": self.engine.encryption_status(),
+            "idle_lock_minutes": self.engine.idle_lock_minutes(),
+            "health": self.engine.health_check(allow_unencrypted=True),
+            "pii_inventory": self.engine.pii_inventory(),
             "audit": {"ok": audit_ok, "message": audit_msg},
             "audit_entries": self.engine.audit_entries(limit=100),
             "numbering": self.engine.verify_numbering_chain(),
@@ -705,6 +728,56 @@ class BridgeDispatcher:
             stale_days=int(stale_days), reminder_days=int(reminder_days), channel=str(channel)
         )
         return {"followup_settings": updated, "settings": self.op_settings()}
+
+    # ------------------------------------------------------------ Health, Compliance, Restore & Single-Machine Lock
+    def op_health_check(self, allow_unencrypted: bool = True) -> dict[str, Any]:
+        return {
+            "health": self.engine.health_check(allow_unencrypted=bool(allow_unencrypted)),
+            "pii_inventory": self.engine.pii_inventory(),
+        }
+
+    def op_compliance_status(self, window_days: int | None = None) -> dict[str, Any]:
+        return self.engine.compliance_status(window_days=int(window_days) if window_days else None)
+
+    def op_drafts_ready(self) -> dict[str, Any]:
+        return {"rows": self.engine.drafts_ready()}
+
+    def op_backup_restore_check(self, content_b64: str, passphrase: str = "") -> dict[str, Any]:
+        """Safely test full restore integrity in an isolated temp folder without overwriting the active DB."""
+        raw = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        with tempfile.TemporaryDirectory() as td:
+            src = pathlib.Path(td) / "backup.ceb"
+            target = pathlib.Path(td) / "restored"
+            src.write_bytes(raw)
+            report = self.engine.restore_backup(src, target, passphrase=passphrase or None)
+            return {"ok": True, "report": report}
+
+    def op_security_status(self) -> dict[str, Any]:
+        return {
+            "encryption": self.engine.encryption_status(),
+            "idle_lock_minutes": self.engine.idle_lock_minutes(),
+            "locked": bool(self.engine.locked),
+        }
+
+    def op_set_idle_lock(self, minutes: int) -> dict[str, Any]:
+        val = self.engine.set_idle_lock_minutes(int(minutes))
+        return {"idle_lock_minutes": val, "security": self.op_security_status()}
+
+    def op_setup_encryption(self, passphrase: str) -> dict[str, Any]:
+        res = self.engine.setup_encryption(str(passphrase))
+        return {"result": res, "security": self.op_security_status()}
+
+    def op_unlock_encryption(self, passphrase: str) -> dict[str, Any]:
+        ok = self.engine.unlock_encryption(str(passphrase))
+        return {"unlocked": ok, "security": self.op_security_status()}
+
+    def op_lock_encryption(self) -> dict[str, Any]:
+        self.engine.lock_encryption()
+        return {"security": self.op_security_status()}
+
+    def op_rotate_passphrase(self, current: str, new: str) -> dict[str, Any]:
+        res = self.engine.rotate_passphrase(str(current), str(new))
+        return {"result": res, "security": self.op_security_status()}
 
 
 def _serve_stdio(data_dir: pathlib.Path) -> None:

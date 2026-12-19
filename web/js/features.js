@@ -909,9 +909,23 @@
     async function handleBackupVerifyFile(file) {
       try {
         const content_b64 = await fileToBase64(file);
-        const res = await CE.call('backup_verify', { content_b64 });
         const out = document.getElementById('bkVerifyOut');
-        const msg = `النسخة سليمة (${res.entries} عنصر · ${fmtBytes(res.bytes)} · SHA-256: ${res.sha256.slice(0, 16)}…)`;
+        let msg = '';
+        if (String(file.name || '').toLowerCase().endsWith('.ceb')) {
+          const pass = window.prompt('أدخل عبارة مرور النسخة المشفّرة للتحقق من الاستعادة:') || '';
+          const res = await CE.call('backup_restore_check', { content_b64, passphrase: pass });
+          msg = `نجح اختبار الاستعادة المعزولة للنسخة المشفّرة (${res.report && res.report.files_verified != null ? res.report.files_verified : 0} ملف)`;
+        } else {
+          const res = await CE.call('backup_verify', { content_b64 });
+          let restoreNote = '';
+          try {
+            const rr = await CE.call('backup_restore_check', { content_b64 });
+            if (rr.ok) restoreNote = ' · واجتازت اختبار الاستعادة المعزولة ✓';
+          } catch (_e) {
+            restoreNote = '';
+          }
+          msg = `النسخة سليمة (${res.entries} عنصر · ${fmtBytes(res.bytes)} · SHA-256: ${res.sha256.slice(0, 16)}…)${restoreNote}`;
+        }
         if (out) out.innerHTML = `<div class="notice">${esc(msg)}</div>`;
         toast(msg);
       } catch (err) {
