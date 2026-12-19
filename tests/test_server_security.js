@@ -211,3 +211,31 @@ test('forwarded client IP cannot bypass the login failure limit', async () => {
     assert.equal(blocked.status, 429);
   } finally { await t.close(); }
 });
+
+test('same-origin browser requests work behind a proxy which rewrites Host', async () => {
+  const t = await startTempServer();
+  const publicOrigin = 'https://office.example';
+  const post = (route, headers, body) => fetch(`${t.baseUrl}${route}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+  const browser = { Origin: publicOrigin, 'Sec-Fetch-Site': 'same-origin', 'X-Matn-Request': '1' };
+  try {
+    const missingMarker = await post('/api/auth/setup', { Origin: publicOrigin, 'Sec-Fetch-Site': 'same-origin' }, { passcode: 'office-pass-2026' });
+    assert.equal(missingMarker.status, 403);
+    const crossSite = await post('/api/auth/setup', { ...browser, 'Sec-Fetch-Site': 'cross-site', 'X-Forwarded-Host': 'office.example' }, { passcode: 'office-pass-2026' });
+    assert.equal(crossSite.status, 403);
+    const sameSite = await post('/api/auth/setup', { ...browser, 'Sec-Fetch-Site': 'same-site' }, { passcode: 'office-pass-2026' });
+    assert.equal(sameSite.status, 403);
+    const missingOrigin = await post('/api/auth/setup', { 'Sec-Fetch-Site': 'same-origin', 'X-Matn-Request': '1' }, { passcode: 'office-pass-2026' });
+    assert.equal(missingOrigin.status, 403);
+    const invalidOrigin = await post('/api/auth/setup', { ...browser, Origin: 'null' }, { passcode: 'office-pass-2026' });
+    assert.equal(invalidOrigin.status, 403);
+    const setup = await post('/api/auth/setup', browser, { passcode: 'office-pass-2026' });
+    assert.equal(setup.status, 200);
+    const { token } = await setup.json();
+    const authorized = { ...browser, Authorization: `Bearer ${token}` };
+    assert.equal((await post('/api/ce', authorized, { method: 'meta', params: {} })).status, 200);
+    assert.equal((await post('/api/auth/logout', authorized, {})).status, 200);
+    assert.equal((await post('/api/auth/login', browser, { passcode: 'office-pass-2026' })).status, 200);
+  } finally { await t.close(); }
+});
