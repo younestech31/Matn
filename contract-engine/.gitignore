@@ -1,0 +1,29 @@
+# --- never commit ---------------------------------------------------------
+lnauth/
+*.session
+session.json
+storage_state*.json
+.cookies
+.env
+*.pem
+*.key
+
+# reference material extracted for analysis only — not redistributable
+assets/templates/source/
+study/
+
+# runtime data of the app
+data/
+*.db
+*.db-wal
+*.db-shm
+vault/
+logs/
+build/
+dist/
+*.spec.bak
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+node_modules/

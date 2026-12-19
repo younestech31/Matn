@@ -1,0 +1,346 @@
+{
+ "acte": {
+  "parts": {
+   "word/document.xml": 23025,
+   "word/footer1.xml": 6503
+  },
+  "paras": 17,
+  "tables": 0,
+  "tokens": [
+   "${/block}",
+   "${anne2lettre_acte}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${jourmois2lettre_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${tasjil_acte}",
+   "${titre}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "attistation": {
+  "parts": {
+   "word/document.xml": 30033,
+   "word/footer1.xml": 6027
+  },
+  "paras": 21,
+  "tables": 1,
+  "tokens": [
+   "${/block}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${office_addr_fr}",
+   "${office_addr}",
+   "${office_mail}",
+   "${office_name_fr}",
+   "${office_name}",
+   "${office_tel}",
+   "${office_wilaya}",
+   "${titre}",
+   "${today_date}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "boal": {
+  "parts": {
+   "word/document.xml": 2511
+  },
+  "paras": 6,
+  "tables": 0,
+  "tokens": [
+   "${boal_text_ar}",
+   "${boal_text_fr}"
+  ],
+  "office_literal": false
+ },
+ "br4bis": {
+  "parts": {
+   "word/document.xml": 69325,
+   "word/footer1.xml": 4062
+  },
+  "paras": 129,
+  "tables": 2,
+  "tokens": [
+   "${office_addr}",
+   "${office_mail}",
+   "${office_name}",
+   "${office_tel}",
+   "${office_wilaya}",
+   "${today_date}"
+  ],
+  "office_literal": false
+ },
+ "bulletin_versement": {
+  "parts": {
+   "word/document.xml": 74243
+  },
+  "paras": 111,
+  "tables": 6,
+  "tokens": [
+   "${client_name}",
+   "${client_n}",
+   "${date}",
+   "${office_name_fr}",
+   "${totalLettre}",
+   "${total}"
+  ],
+  "office_literal": false
+ },
+ "copie_acte": {
+  "parts": {
+   "word/document.xml": 23025,
+   "word/footer1.xml": 6503
+  },
+  "paras": 17,
+  "tables": 0,
+  "tokens": [
+   "${/block}",
+   "${anne2lettre_acte}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${jourmois2lettre_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${tasjil_acte}",
+   "${titre}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "extrait": {
+  "parts": {
+   "word/document.xml": 53123
+  },
+  "paras": 53,
+  "tables": 2,
+  "tokens": [
+   "${/block}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${office_tasjil}",
+   "${office_wilaya}",
+   "${pages_acte}",
+   "${titre}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "extrait_donation": {
+  "parts": {
+   "word/document.xml": 54355
+  },
+  "paras": 53,
+  "tables": 2,
+  "tokens": [
+   "${/block}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${office_tasjil}",
+   "${office_wilaya}",
+   "${pages_acte}",
+   "${titre}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "extrait_location": {
+  "parts": {
+   "word/document.xml": 106930
+  },
+  "paras": 133,
+  "tables": 2,
+  "tokens": [],
+  "office_literal": false
+ },
+ "fiche_versement": {
+  "parts": {
+   "word/document.xml": 52051
+  },
+  "paras": 75,
+  "tables": 3,
+  "tokens": [
+   "${Motif}",
+   "${cheque}",
+   "${client_name}",
+   "${client_n}",
+   "${date}",
+   "${espece}",
+   "${office_name_fr}",
+   "${totalLettre}",
+   "${total}"
+  ],
+  "office_literal": false
+ },
+ "fiche_versement_ar": {
+  "parts": {
+   "word/document.xml": 65306
+  },
+  "paras": 71,
+  "tables": 3,
+  "tokens": [
+   "${Motif}",
+   "${cheque}",
+   "${client_name}",
+   "${client_n}",
+   "${date}",
+   "${espece}",
+   "${office_name}",
+   "${totalLettre}",
+   "${total}"
+  ],
+  "office_literal": false
+ },
+ "fiscale": {
+  "parts": {
+   "word/document.xml": 68242
+  },
+  "paras": 62,
+  "tables": 1,
+  "tokens": [
+   "${act_value}",
+   "${c_1}",
+   "${c_2}",
+   "${date_acte}",
+   "${fiscal_par1}",
+   "${fiscal_par2}",
+   "${fiscal_par3}",
+   "${fiscal_par4}",
+   "${fiscal_par5}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${office_wilaya}",
+   "${today_date}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "hypoth": {
+  "parts": {
+   "word/document.xml": 101817,
+   "word/footer1.xml": 5944
+  },
+  "paras": 152,
+  "tables": 2,
+  "tokens": [
+   "${office_addr}",
+   "${office_name}",
+   "${today_date}"
+  ],
+  "office_literal": false
+ },
+ "proce_verbal": {
+  "parts": {
+   "word/document.xml": 55648,
+   "word/footer1.xml": 3258
+  },
+  "paras": 56,
+  "tables": 1,
+  "tokens": [
+   "${c_1}",
+   "${c_2}",
+   "${date_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_fax}",
+   "${office_mail}",
+   "${office_name}",
+   "${office_tel}",
+   "${today_date}",
+   "${today_year}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "publication": {
+  "parts": {
+   "word/document.xml": 85077,
+   "word/footer1.xml": 6555
+  },
+  "paras": 56,
+  "tables": 2,
+  "tokens": [
+   "${/block}",
+   "${anne2lettre_acte}",
+   "${block}",
+   "${clause}",
+   "${date_acte}",
+   "${jourmois2lettre_acte}",
+   "${num_acte}",
+   "${office_addr}",
+   "${office_name}",
+   "${pages2lettre_acte}",
+   "${pub_conserv_wilaya}",
+   "${pub_conserv}",
+   "${pub_tax}",
+   "${tasjil_acte}",
+   "${titre}",
+   "${type_acte}"
+  ],
+  "office_literal": false
+ },
+ "recu_compta": {
+  "parts": {
+   "word/document.xml": 48626
+  },
+  "paras": 49,
+  "tables": 2,
+  "tokens": [
+   "${/block}",
+   "${act_date}",
+   "${adresse}",
+   "${at3ab}",
+   "${autre}",
+   "${block}",
+   "${chahr}",
+   "${champre}",
+   "${consultation}",
+   "${c}",
+   "${frais_dossier}",
+   "${id_f}",
+   "${index2}",
+   "${index}",
+   "${ministere}",
+   "${name}",
+   "${numtolettre}",
+   "${office_name}",
+   "${pub_general}",
+   "${pub_journal}",
+   "${sm_f}",
+   "${taba3}",
+   "${tasjil}",
+   "${total}",
+   "${tva}",
+   "${unite_travail}"
+  ],
+  "office_literal": false
+ },
+ "recu_depot": {
+  "parts": {
+   "word/document.xml": 23468
+  },
+  "paras": 14,
+  "tables": 0,
+  "tokens": [
+   "${office_addr}",
+   "${office_name}"
+  ],
+  "office_literal": false
+ }
+}

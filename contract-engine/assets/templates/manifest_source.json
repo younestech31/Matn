@@ -1,0 +1,155 @@
+[
+  {
+    "key": "acte",
+    "label": "أصل العقد",
+    "reference_path": "outputpdf/act_templates/acte.docx",
+    "file": "acte.docx",
+    "bytes": 18316,
+    "sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+    "is_docx_zip": true
+  },
+  {
+    "key": "copie_acte",
+    "label": "نسخة العقد",
+    "reference_path": "outputpdf/act_templates/copieActe.docx",
+    "file": "copie_acte.docx",
+    "bytes": 18316,
+    "sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+    "is_docx_zip": true
+  },
+  {
+    "key": "extrait",
+    "label": "المستخرج",
+    "reference_path": "outputpdf/act_templates/extrait.docx",
+    "file": "extrait.docx",
+    "bytes": 21087,
+    "sha256": "482da140c4e6ad697aac0d297039fa008ba4cc540061ef6f2adcc935f4962525",
+    "is_docx_zip": true
+  },
+  {
+    "key": "attistation",
+    "label": "شهادة البيع",
+    "reference_path": "outputpdf/act_templates/attistation.docx",
+    "file": "attistation.docx",
+    "bytes": 22436,
+    "sha256": "1d849b03133b01444ab7bc06dee51a24d09e4426bfab96655322dac26d05d08f",
+    "is_docx_zip": true
+  },
+  {
+    "key": "publication",
+    "label": "إجراء الشهر",
+    "reference_path": "outputpdf/act_templates/publication.docx",
+    "file": "publication.docx",
+    "bytes": 21750,
+    "sha256": "650ed5ab5440f5a7a9c2151288e54ba862e40f21fb861d43ce5037c221be1fd3",
+    "is_docx_zip": true
+  },
+  {
+    "key": "fiscale",
+    "label": "الوضعية الجبائية",
+    "reference_path": "outputpdf/act_templates/fiscale.docx",
+    "file": "fiscale.docx",
+    "bytes": 19028,
+    "sha256": "85fb7ae007edcece9aba0515dfcc5d2495a71a68dc0ec2ae25c423a67f8d902f",
+    "is_docx_zip": true
+  },
+  {
+    "key": "hypoth",
+    "label": "قيد الرهن",
+    "reference_path": "outputpdf/act_templates/hypoth.docx",
+    "file": "hypoth.docx",
+    "bytes": 25857,
+    "sha256": "b97dfb8558616ed11c87ef24950cf11ed3b860e10932d06bc76439063060c5f3",
+    "is_docx_zip": true
+  },
+  {
+    "key": "boal",
+    "label": "BOAL",
+    "reference_path": "outputpdf/act_templates/BOAL.docx",
+    "file": "boal.docx",
+    "bytes": 7979,
+    "sha256": "96c49aea9ee58807face224691bdacbbbca6680f4bcd7b22d20877a096ea53c2",
+    "is_docx_zip": true
+  },
+  {
+    "key": "proce_verbal",
+    "label": "الصيغة التنفيذية",
+    "reference_path": "outputpdf/act_templates/proce_verbal.docx",
+    "file": "proce_verbal.docx",
+    "bytes": 25218,
+    "sha256": "d3bb22b0123e00b9fb2ef0f77439394877cd25743ddafe202efc0b4f7fb7a0d8",
+    "is_docx_zip": true
+  },
+  {
+    "key": "extrait_donation",
+    "label": "مستخرج الهبات",
+    "reference_path": "outputpdf/act_templates/extrait_donation.docx",
+    "file": "extrait_donation.docx",
+    "bytes": 24520,
+    "sha256": "6ee8f38f27abc37a8680bcd788dfbedac68aca642e92d65828c5b4b13ea27260",
+    "is_docx_zip": true
+  },
+  {
+    "key": "extrait_location",
+    "label": "مستخرج الإيجارات",
+    "reference_path": "outputpdf/act_templates/extrait_location.docx",
+    "file": "extrait_location.docx",
+    "bytes": 32669,
+    "sha256": "8e40ddea3a49acf6234a0ca1df093afeb5348d311c1de59b72e5f9c28d1bb353",
+    "is_docx_zip": true
+  },
+  {
+    "key": "recu_depot",
+    "label": "وصل إستلام الوديعة",
+    "reference_path": "outputpdf/act_templates/recu_depot.docx",
+    "file": "recu_depot.docx",
+    "bytes": 23042,
+    "sha256": "ce38ba91f52770fb40e490d913ce58cbcb2baa898df9edd4298eb3ee6e8ae887",
+    "is_docx_zip": true
+  },
+  {
+    "key": "recu_compta",
+    "label": "وصل حساب العقد",
+    "reference_path": "outputpdf/act_templates/recu_compta.docx",
+    "file": "recu_compta.docx",
+    "bytes": 17323,
+    "sha256": "6670c188143b6cdb5d3c765c651b0d782d105e4ca1876413a996c39eec03dfc9",
+    "is_docx_zip": true
+  },
+  {
+    "key": "br4bis",
+    "label": "طلب PR4BIS",
+    "reference_path": "outputpdf/act_templates/br4bis.docx",
+    "file": "br4bis.docx",
+    "bytes": 22771,
+    "sha256": "e364cfb4b1d9bfe39cdd6c5867a21d4fb3695e3d0d350edf69363e4923f8ce0b",
+    "is_docx_zip": true
+  },
+  {
+    "key": "fiche_versement_ar",
+    "label": "بطاقة الدفع بالعربية",
+    "reference_path": "outputpdf/act_templates/fiche_versement_ar.docx",
+    "file": "fiche_versement_ar.docx",
+    "bytes": 17826,
+    "sha256": "81d58ff3e37ce141e5c032b9de68ff2843568b04538c3b6d6cf68f014b3267b8",
+    "is_docx_zip": true
+  },
+  {
+    "key": "fiche_versement",
+    "label": "بطاقة الدفع بالفرنسية",
+    "reference_path": "outputpdf/act_templates/fiche_versement.docx",
+    "file": "fiche_versement.docx",
+    "bytes": 16703,
+    "sha256": "d49d9c8698f7a9d469ba88e309b997f12391b26a11264b25db79432d3ba7e906",
+    "is_docx_zip": true
+  },
+  {
+    "key": "bulletin_versement",
+    "label": "قسيمة الإيداع",
+    "reference_path": "outputpdf/act_templates/BULLETIN_VERSEMENT.docx",
+    "file": "bulletin_versement.docx",
+    "bytes": 16692,
+    "sha256": "b4fc92aa9ffca8c3eca4a37d16efd9057e24ff5a336113899b58ec17df27d0d5",
+    "is_docx_zip": true
+  }
+]

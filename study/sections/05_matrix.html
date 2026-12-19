@@ -1,0 +1,101 @@
+<h2 class="sec pagebreak" id="sec-matrix"><span class="num">6</span>مصفوفة تتبع المتطلبات</h2>
+
+<p>
+كل متطلب أدناه <b>قابل للتنفيذ والاختبار</b>، ومشتقّ من دليل مُرقَّم في <a href="#sec-evidence">ملحق أ</a>. الأولويات: <span class="sev sev-c">P0</span> فوري (مخاطر/امتثال)، <span class="sev sev-h">P1</span> قريب، <span class="sev sev-m">P2</span> متوسط، <span class="sev sev-l">P3</span> تحسين.
+</p>
+
+<table>
+<thead><tr><th style="width:92px">المعرّف</th><th style="width:78px">المحور</th><th>المتطلب (To-Be)</th><th style="width:64px">الدليل</th><th style="width:56px">الأولوية</th><th style="width:70px">المرحلة</th></tr></thead>
+<tbody>
+<tr><td><code>REQ-SEC-01</code></td><td>تقني/أمان</td><td>منع الوصول العام إلى ملفات العقود: إخراج <span class="mono">/blackbox/</span> من جذر الويب، إلغاء <span class="mono">Directory Listing</span>، تسليم عبر واجهة تتحقق من الجلسة + ملكية الملف + الصلاحية، وأسماء <span class="mono">UUID</span>.</td><td>E21</td><td><span class="sev sev-c">P0</span></td><td>0</td></tr>
+<tr><td><code>REQ-SEC-02</code></td><td>تقني/أمان</td><td>إلغاء <span class="mono">user_password</span>: توكن عشوائي مُهشَّر في قاعدة البيانات، مربوط بجهاز، بانتهاء، وقابل للإبطال + <span class="mono">Secure/HttpOnly/SameSite</span> + صفحة «إنهاء كل الجلسات».</td><td>E01</td><td><span class="sev sev-c">P0</span></td><td>0</td></tr>
+<tr><td><code>REQ-SEC-03</code></td><td>تقني/أمان</td><td>رؤوس أمان: <span class="mono">CSP</span>، <span class="mono">X-Frame-Options: SAMEORIGIN</span>، <span class="mono">HSTS</span>، <span class="mono">Referrer-Policy</span>، وتحديث <span class="mono">jQuery</span> ومكوّنات الواجهة.</td><td>E21</td><td><span class="sev sev-h">P1</span></td><td>0</td></tr>
+<tr><td><code>REQ-SEC-04</code></td><td>تقني/أمان</td><td>حماية قوالب الوثائق من التنزيل العام (‏<span class="mono">/outputpdf/act_templates/</span>): المصادقة + التحقق من ملكية القالب.</td><td>E21</td><td><span class="sev sev-m">P2</span></td><td>0</td></tr>
+<tr><td><code>REQ-SEC-05</code></td><td>تقني/أمان</td><td>التحقق من الملكية على كل طلب بمعرّف (<span class="mono">IDOR</span>): <span class="mono">depot_id</span>/<span class="mono">acte_id</span> يجب أن يُقيَّد بمكتب المستخدم، مع اختبار آلي.</td><td>E05</td><td><span class="sev sev-h">P1</span></td><td>1</td></tr>
+<tr><td><code>REQ-VAL-01</code></td><td>عملي</td><td><b>بوّابة تحقّق قبل التصدير:</b> منع التوليد أو وسمه «غير صالح» عند بقاء أي <code>[متغير]</code>، أو غياب رقم الفهرس/التاريخ، أو نقص وثيقة إلزامية.</td><td>E16، E06</td><td><span class="sev sev-c">P0</span></td><td>1</td></tr>
+<tr><td><code>REQ-VAL-02</code></td><td>تقني</td><td><b>فشل مُعلن بدل الصمت:</b> القيمة الغائبة في <code>${…}</code> تُنتج علامة ظاهرة/سجل خطأ، ومُصفّي <code>${req:…}</code> يوقف التصدير.</td><td>E16، E10</td><td><span class="sev sev-h">P1</span></td><td>1</td></tr>
+<tr><td><code>REQ-TPL-01</code></td><td>تقني</td><td>تحكّم منطقي متوافق مع المحرك القائم: <code>${if:var=val}…${else}…${/if}</code>، <code>${each:list as x}…${/each}</code>، بجانب <code>${block}</code> دون كسر القوالب الحالية.</td><td>E09، E12</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-TPL-02</code></td><td>تقني</td><td>تطبيع الرموز آليًا في «فاحص القالب»: تجميع المقاطع المقسومة (‏Run Splitting) وإعادة كتابتها كمقطع واحد، وتقرير رموز مجهولة/مكرّرة/غير مستخدمة.</td><td>E09، E08</td><td><span class="sev sev-h">P1</span></td><td>1</td></tr>
+<tr><td><code>REQ-TPL-03</code></td><td>تقني</td><td>توثيق المحرك توثيقًا تنفيذيًا: ترتيب الحل، الأولوية عند التعارض، سلوك الفراغ/الخطأ، وأمثلة معتمدة (‏Golden templates) تُختبر آليًا عند كل تحديث.</td><td>E10</td><td><span class="sev sev-m">P2</span></td><td>2</td></tr>
+<tr><td><code>REQ-VAR-01</code></td><td>تقني</td><td>فرض النوع الدلالي: <span class="mono">مبلغ</span> يُنسَّق حسب إعدادات النظام ويُشتق منه «بالحروف»؛ <span class="mono">شخص طبيعي/معنوي</span> و<span class="mono">NAE</span> اختيار من مرجع لا نص حر.</td><td>E14</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-VAR-02</code></td><td>تقني</td><td>مدخل تاريخ واحد يُخرج: أرقامًا، حروفًا، سنة وشهر، وصيغة «في يوم» — بدل متغيّرين منفصلين يُعبَّآن مرتين.</td><td>E14، E09</td><td><span class="sev sev-m">P2</span></td><td>2</td></tr>
+<tr><td><code>REQ-VAR-03</code></td><td>منهجي</td><td><b>مكتبة بنود مركّزية (Clause Library)</b> مع إصدار لكل بند ومرجع قانوني؛ النماذج تُركَّب من مراجع بنود لا من نسخ نصّية. (علاج جذر تعدّد النماذج.)</td><td>E11، E12</td><td><span class="sev sev-m">P2</span></td><td>3</td></tr>
+<tr><td><code>REQ-VER-01</code></td><td>قانوني/تقني</td><td><b>قفل النسخة النهائية:</b> «اعتماد» يُجمّد المسوّدة، ويحفظ <span class="mono">SHA-256</span> للملف مع المعتمِد والطابع الزمني، ويُعرض في سجل التدقيق.</td><td>E06</td><td><span class="sev sev-c">P0</span></td><td>1</td></tr>
+<tr><td><code>REQ-VER-02</code></td><td>قانوني</td><td>كائن <b>«اعتماد» (Attestation)</b> يمثّل التوقيع المهني، ويُربط به التسليم البيومتري، مع منع أي تعديل بعده إلا بإصدار جديد مرقّم.</td><td>E06</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-STATE-01</code></td><td>عملي</td><td>حالة عقد واحدة مرجعية بمحاور فرعية + بوّابات انتقال (وثائق، متغيرات، مراجع) مع منع التجاوز أو تسجيل سبب التجاوز.</td><td>E05</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-ROLE-01</code></td><td>عملي</td><td>فصل أدوار: محرّر / مراجع / معتمِد / مسلِّم، بمفاتيح دقيقة (لا ثلاثة مفاتيح عامة)، وأثر باسم المنفّذ في كل انتقال.</td><td>E18</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-AUD-01</code></td><td>قانوني</td><td>سجل تدقيق <i>Append-only</i> يشمل <span class="mono">diff</span> ومرجع الإصدار وسبب التغيير، مع تصدير تدقيقي دوري.</td><td>E06</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-DOC-01</code></td><td>عملي</td><td><b>حزمة العقد</b> كوحدة أرشيفية وبحثية واحدة (أصل/نسخ/مستخرج/تسجيل/شهر/تسليمات) بفهرس موحّد وبحث نصّي عبر <span class="mono">OCR</span>.</td><td>E19</td><td><span class="sev sev-m">P2</span></td><td>3</td></tr>
+<tr><td><code>REQ-ARCH-01</code></td><td>قانوني</td><td>أرشفة نهائية <span class="mono">PDF/A</span> + <span class="mono">checksum</span> + سياسة استبقاء معلنة، وتحقّق دوري من سلامة الأرشيف.</td><td>E19</td><td><span class="sev sev-m">P2</span></td><td>3</td></tr>
+<tr><td><code>REQ-NUM-01</code></td><td>قانوني</td><td>سلامة الترقيم: <b>سلسلة تجزئة</b> (‏رقم العقد + بصمة سابقه) تجعل الحذف/الإدراج مكشوفًا، وإشعار صريح عند أي فجوة في التسلسل.</td><td>E17</td><td><span class="sev sev-m">P2</span></td><td>3</td></tr>
+<tr><td><code>REQ-LEG-01</code></td><td>قانوني</td><td>تحويل آجال التسجيل/الشهر من «تنبيهات» إلى <b>مؤشرات التزام</b>: عدّاد أيام، قائمة «عقود في خطر تجاوز الأجل»، وتقرير شهري.</td><td>E17، E04</td><td><span class="sev sev-h">P1</span></td><td>2</td></tr>
+<tr><td><code>REQ-DATA-01</code></td><td>تقني</td><td>ربط المسوّدة بـ<b>معرّف العقد</b> لا بمعرّف الإيداع، أو توثيق علاقة معالجة صريحة عند إعادة الفهرسة، لمنع «مسوّدة معلّقة».</td><td>E06</td><td><span class="sev sev-m">P2</span></td><td>2</td></tr>
+<tr><td><code>REQ-OPS-01</code></td><td>تقني</td><td><b>ذرّية التوليد (Idempotency):</b> مفتاح طلب لكل تصدير لمنع تكرار الملفات والسجلات عند إعادة المحاولة/انقطاع الشبكة.</td><td>E06</td><td><span class="sev sev-m">P2</span></td><td>2</td></tr>
+<tr><td><code>REQ-PERF-01</code></td><td>تقني</td><td>تقليل وزن صفحات المحرر (‏~493 KB HTML + 25 JS): تجزئة، تحميل عند الحاجة، وترقيم من جهة الخادم للجداول الكبيرة.</td><td>E06</td><td><span class="sev sev-l">P3</span></td><td>3</td></tr>
+<tr><td><code>REQ-AI-01</code></td><td>منهجي</td><td>ضوابط «المساعد الذكي»: وسم الناتج كمُقترَح، تسجيل الطلب والنموذج المستخدم، ومنع إدخال بيانات أطراف في موجّه غير معروف المعالجة.</td><td>E13</td><td><span class="sev sev-m">P2</span></td><td>3</td></tr>
+</tbody>
+</table>
+
+<h2 class="sec" id="sec-plan"><span class="num">7</span>خطة تنفيذ مرحلية</h2>
+
+<table>
+<thead><tr><th style="width:90px">المرحلة</th><th style="width:150px">الموضوع</th><th>المخرجات الملموسة</th><th style="width:100px">المدة</th><th style="width:190px">مؤشر النجاح (KPI)</th></tr></thead>
+<tbody>
+<tr>
+  <td><b>0 — تحصين فوري</b></td>
+  <td>إيقاف النزيف الأمني</td>
+  <td>إخراج <span class="mono">/blackbox</span> من جذر الويب + إلغاء فهرسة المجلدات + واجهة تنزيل مصادَقة + أسماء <span class="mono">UUID</span>؛ إلغاء كوكي كلمة المرور واستبدالها بتوكن؛ رؤوس أمان.</td>
+  <td>2–3 أسابيع</td>
+  <td>‏0 ملف عقد قابل للتنزيل بلا جلسة (اختبار آلي يومي)؛ انتهاء مفعول كل التوكنات القديمة.</td>
+</tr>
+<tr>
+  <td><b>1 — بوّابات وثبات</b></td>
+  <td>منع الوثيقة الناقصة وتثبيت النسخة</td>
+  <td><code>REQ-VAL-01</code>، <code>REQ-VAL-02</code>، <code>REQ-VER-01</code>، <code>REQ-TPL-02</code>، <code>REQ-SEC-05</code></td>
+  <td>6–8 أسابيع</td>
+  <td>‏0 ملف مولَّد يحتوي <code>[متغير]</code> أو رقم فهرس فارغ؛ كل ملف نهائي له بصمة ورقم اعتماد معروضان في السجل.</td>
+</tr>
+<tr>
+  <td><b>2 — تحكّم وأدوار</b></td>
+  <td>محرك تحكّم + حالة + أدوار</td>
+  <td><code>REQ-TPL-01</code> (‏if/each)، <code>REQ-VAR-01/02</code>، <code>REQ-STATE-01</code>، <code>REQ-ROLE-01</code>، <code>REQ-AUD-01</code>، <code>REQ-LEG-01</code>، <code>REQ-DATA-01</code>، <code>REQ-OPS-01</code></td>
+  <td>10–14 أسبوعًا</td>
+  <td>انخفاض عدد النماذج ≥ 30% بعد الاستعاضة بالشروط؛ كل تغيير له أثر باسم فاعله وإصداره؛ تقرير «عقود في خطر تجاوز الأجل» يعمل.</td>
+</tr>
+<tr>
+  <td><b>3 — مكتبة بنود وحزمة العقد</b></td>
+  <td>إزالة جذر التكرار + أرشفة تدقيقية</td>
+  <td><code>REQ-VAR-03</code>، <code>REQ-DOC-01</code>، <code>REQ-ARCH-01</code>، <code>REQ-NUM-01</code>، <code>REQ-AI-01</code>، <code>REQ-PERF-01</code></td>
+  <td>12 أسبوعًا</td>
+  <td>بند قانوني واحد = مصدر واحد معتمد؛ حزمة العقد تُصدَّر وتُتحقَّق ببصمة؛ زمن فتح المحرر على شبكة 3G &lt; 3 ثوانٍ.</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout c-info">
+<b>ملاحظة على التتابع:</b> المرحلة 0 ليست «تحسينًا» بل <b>شرط استمرار</b>: أي عمل تصميمي قبل إغلاق <code>SEC-01</code> يبني على أساس مسرَّب. والمرحلة 2 هي التي تُحوّل النظام من «محرّر جيد» إلى «محرك عقود قابل للتدقيق». أما المرحلة 3 فهي التي تُعيد كلفة الصيانة إلى مستوى مستدام.
+</div>
+
+<h2 class="sec" id="sec-questions"><span class="num">8</span>أسئلة مفتوحة</h2>
+
+<p>هذه الأسئلة لم أتمكّن من حسمها دون إجراء مؤثر على بيانات المكتب أو دون وصول داخلي. كل سؤال مرفق بما يلزم للإجابة عنه.</p>
+
+<table>
+<thead><tr><th style="width:40px">#</th><th>السؤال</th><th style="width:300px">كيف يُحسم</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>ماذا يفعل <span class="mono">DOCX v3</span> بالضبط مقابل <span class="mono">v4</span>؟ هل يختلف القالب أم المحرك أم كلاهما؟</td><td>توليد الوثيقة نفسها بالصيغتين في ملف اختبار ومقارنة XML وعدد الفقرات والأنماط.</td></tr>
+<tr><td>2</td><td>هل يعمل «التحقق من القالب» (<span class="mono">btnVerifyTemplate</span>) على تطبيع المقاطع فعلًا، أم يكتفي بالتحذير؟</td><td>رفع قالب يحتوي رمزًا مقسومًا ومقارنة الناتج قبل/بعد.</td></tr>
+<tr><td>3</td><td>ما دلالة الصفحة الفارغة في «مقارنة» الإصدارات (<span class="mono">?page=diff</span>)؟ هل تُخزَّن اللقطات؟</td><td>إجراء تعديلين متتاليين على ملف اختبار ثم فتح «مقارنة» وفحص الاستجابة.</td></tr>
+<tr><td>4</td><td>لماذا أعاد «ملف العقد المرجعي» (<span class="mono">/outputpdf/rendering/reference.docx</span>) خطأ 404؟ هل الخاصية معطّلة أم تغيّر المسار؟</td><td>فحص وجود الملف على الخادم ومسار توليده.</td></tr>
+<tr><td>5</td><td>هل يدعم المحرك تداخل <code>${block}</code> أو استخدامه أكثر من مرة في القالب نفسه؟</td><td>قالب اختبار بحلقتين ومقارنة الناتج؛ أو قراءة شيفرة الدمج.</td></tr>
+<tr><td>6</td><td>ما سلوك المحرك عند تعارض قيمة متغير العقد <span class="mono">[x]</span> مع رمز القالب <span class="mono">${x}</span> بالاسم نفسه؟ أيّهما يفوز؟</td><td>استمارة اختبار بنفس الاسم وفحص الناتج.</td></tr>
+<tr><td>7</td><td>هل تُقيَّد استعلامات المعرّفات بمكتب المستخدم (‏IDOR)؟</td><td>اختبار مؤتمت بمعرّف تابع لمكتب آخر مع جلسة معزولة، بموافقة المالك.</td></tr>
+<tr><td>8</td><td>أين تُخزَّن القيم البيومترية وكيف تُشفَّر؟ وما سياسة الاحتفاظ؟</td><td>مقابلة المزوّد + مراجعة تصميم قاعدة البيانات.</td></tr>
+<tr><td>9</td><td>ما مصدر بيانات «المساعد الذكي»؟ هل تُرسل نصوص العقود إلى خدمة خارجية؟</td><td>فحص نقاط نهاية المساعد وسياسة الخصوصية التقنية.</td></tr>
+<tr><td>10</td><td>هل «أرشفة» الوثيقة النهائية تُجمّد الملف أم تُعيد توليده عند كل طلب؟</td><td>تعديل بيانات المكتب (مثل عنوان) بعد الأرشفة وفحص هل يتغيّر ملف قديم.</td></tr>
+<tr><td>11</td><td>ما المسار الحقيقي لمفاتيح الجداول (‏<span class="mono">brouillon.bid</span> يشير إلى <span class="mono">depot</span>)؟ هل هناك مفتاح أجنبي فعلي؟</td><td>مخطط قاعدة البيانات.</td></tr>
+<tr><td>12</td><td>هل توجد نسخة احتياطية مشفّرة، وأين تُنقل، ومن يملك الوصول إليها؟</td><td>سياسة النسخ الاحتياطي + «نسخة إحتياطية مقروءة» (‏هل تُشفَّر؟).</td></tr>
+<tr><td>13</td><td>ما ترتيب أولوية الحلّ عند وجود رمز عربي ورمز لاتيني بالمعنى نفسه؟</td><td>قالب اختبار يجمع الصيغتين.</td></tr>
+<tr><td>14</td><td>كيف يُعامَل «الصنف الضريبي» (‏19+) عند تغييره بعد الفهرسة؟ هل تُعاد الحسبة؟</td><td>تجربة على ملف اختبار + مراجعة أثر على «حساب العقود».</td></tr>
+</tbody>
+</table>

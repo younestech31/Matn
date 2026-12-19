@@ -1,0 +1,10 @@
+# desktop shell
+PySide6>=6.6
+# at-rest encryption (إلزامي: لا تخفيض تلقائي إلى بديل)
+cryptography>=42
+# PDF derivative (optional but recommended)
+fpdf2>=2.7
+arabic-reshaper>=3.0
+python-bidi>=0.4
+# dev / tests
+pytest>=8

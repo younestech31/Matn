@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=محرّك العقود
+Name[fr]=Contract Engine
+Name[en]=Contract Engine
+Comment=محرّر عقود مكتبي: بوّابات، قفل إصدار، تدقيق
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Office;Legal;
+Keywords=notaire;contrat;عقود;توثيق;
+StartupWMClass=contract-engine
