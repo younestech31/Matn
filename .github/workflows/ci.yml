@@ -41,5 +41,16 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python3 web/build_web.py
-          python3 verify.py
-          python3 -m pytest contract-engine/tests
+          set +e
+          python3 verify.py 2>&1 | tee /tmp/matn-verify.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python3 -c 'import pathlib; text=pathlib.Path("/tmp/matn-verify.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-120:]); print("::error title=Verification failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
+          python3 -m pytest contract-engine/tests 2>&1 | tee /tmp/matn-engine.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python3 -c 'import pathlib; text=pathlib.Path("/tmp/matn-engine.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-120:]); print("::error title=Engine tests failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
