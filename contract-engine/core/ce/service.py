@@ -2287,6 +2287,7 @@ class Engine:
                 "ref_no": depot["ref_no"],
                 "party1": depot["party1"],
                 "party2": depot["party2"],
+                "type_label": self.depot_view(depot["id"])["type"].get("label_ar") or "—",
                 "received_at": depot["received_at"],
                 "revision": ctx["revision_no"],
                 "approvable": gate.ok,
