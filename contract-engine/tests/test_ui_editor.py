@@ -271,7 +271,7 @@ def test_timeline_tab_updates_after_approval(engine, app, demo):
         labels = [page.timeline_tbl.item(r, 2).text()
                   for r in range(page.timeline_tbl.rowCount())]
         assert any("اعتماد الإصدار" in label for label in labels), labels
-        assert "النسخة النهائية مقفولة" in page.timeline_state.text()
+        assert "النسخة الموقّعة مقفولة" in page.timeline_state.text()
         assert "الخطوة التالية" in page.timeline_state.text()
     finally:
         window.close()
