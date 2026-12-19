@@ -2085,10 +2085,10 @@
               </form>
             </div>
 
-            <div class="ce-card">
+            ${enc.configured ? `<div class="ce-card">
               <div class="ce-card-head">
-                <h2>${ic('scales', 18)}<span>أمان الحاسوب المحلي (مستخدم واحد)</span></h2>
-                <span class="ce-tag ${enc.configured ? (enc.locked ? 'warn' : 'ok') : ''}">${enc.configured ? (enc.locked ? 'مقفول بعبارة مرور' : 'مفتوح') : 'بلا عبارة مرور'}</span>
+                <h2>${ic('scales', 18)}<span>الوصول إلى البيانات المشفّرة سابقًا</span></h2>
+                <span class="ce-tag ${!enc.unlocked ? 'warn' : 'ok'}">${!enc.unlocked ? 'مقفول بعبارة مرور' : 'مفتوح'}</span>
               </div>
               <p class="muted" style="font-size:12.5px;margin-bottom:10px;">برنامج مخصّص لمستخدم واحد على حاسوب واحد — لا توجد حسابات متعددة أو أدوار.</p>
               <form id="idleLockForm" class="inline" style="gap:8px;margin-bottom:12px;">
@@ -2098,16 +2098,14 @@
                 <button class="btn outline small" type="submit" style="align-self:flex-end;">حفظ</button>
               </form>
               <div class="inline" style="gap:8px;flex-wrap:wrap;">
-                ${!enc.configured
-                  ? `<button class="btn primary small" type="button" id="secSetupEncBtn">تعيين عبارة مرور وتشفير الخزنة</button>`
-                  : enc.locked
+                ${!enc.unlocked
                     ? `<button class="btn primary small" type="button" id="secUnlockEncBtn">فتح الخزنة بعبارة المرور</button>`
                     : `<button class="btn outline small" type="button" id="secLockEncBtn">قفل الآن</button>
                        <button class="btn outline small" type="button" id="secRotateEncBtn">تغيير عبارة المرور</button>`
                 }
               </div>
-              <div class="notice" style="margin-top:12px;">تشفير الخزنة <code>AES-256-GCM</code> يتطلب حزمة <code>cryptography</code> المثبّتة محليًا على حاسوبك عند التشغيل المكتبي.</div>
-            </div>
+              <div class="notice" style="margin-top:12px;">هذه البيانات كانت مشفّرة مسبقًا؛ احتفظ بعبارة المرور لفتحها واستعادة نسخها الاحتياطية.</div>
+            </div>` : ''}
           </div>
 
           <div class="ce-grid-2" style="margin-top:14px;">
@@ -2270,31 +2268,6 @@
       };
     }
 
-    const setupBtn = root.querySelector('#secSetupEncBtn');
-    if (setupBtn) {
-      setupBtn.onclick = () => {
-        openModal({
-          title: 'تعيين عبارة مرور وتشفير خزنة الحاسوب',
-          icon: 'scales',
-          bodyHtml: `<form id="encSetupForm"><label class="formlabel">عبارة المرور (8 محارف على الأقل) *<input type="password" name="pass" minlength="8" required /></label></form>`,
-          footHtml: `<button class="btn primary" type="submit" form="encSetupForm">تفعيل التشفير</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
-          onMount(content, { setError, close }) {
-            content.querySelector('#encSetupForm').onsubmit = async (ev) => {
-              ev.preventDefault();
-              try {
-                await CE.call('setup_encryption', { passphrase: String(new FormData(ev.currentTarget).get('pass') || '') });
-                toast('تم تفعيل تشفير الخزنة المحلي');
-                close();
-                await renderSettings(root);
-              } catch (err) {
-                setError(err.message);
-              }
-            };
-          },
-        });
-      };
-    }
-
     const unlockBtn = root.querySelector('#secUnlockEncBtn');
     if (unlockBtn) {
       unlockBtn.onclick = () => {
@@ -2425,10 +2398,10 @@
   async function openNewDepotModal() {
     try {
       const security = await CE.call('security_status');
-      if (!security.encryption.configured || security.locked) {
+      if (security.locked) {
         openModal({
-          title: 'إعداد الخزنة قبل إنشاء ملف', icon: 'scales',
-          bodyHtml: `<p class="explain">${security.locked ? 'الخزنة مقفلة؛ افتحها بعبارة المرور أولًا.' : 'فعّل تشفير الخزنة من إعدادات الأمان قبل إنشاء ملف حقيقي. احتفظ بعبارة المرور: لا يمكن استعادة الملفات المشفّرة دونها.'}</p><p class="muted">التشفير يحمي الخزنة والأعمدة المصنّفة، لكنه لا يشفّر ملف SQLite كاملًا؛ فعّل تشفير القرص أيضًا.</p>`,
+          title: 'فتح البيانات المشفّرة سابقًا', icon: 'scales',
+          bodyHtml: `<p class="explain">البيانات مشفّرة من إعداد سابق والخزنة مقفلة؛ افتحها بعبارة المرور للمتابعة.</p><p class="muted">التشفير يحمي الخزنة والأعمدة المصنّفة، لكنه لا يشفّر ملف SQLite كاملًا؛ فعّل تشفير القرص أيضًا.</p>`,
           footHtml: `<button class="btn primary" type="button" id="goVaultSettings">إعدادات الأمان</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
           onMount(content, { close }) {
             content.querySelector('#goVaultSettings').onclick = () => { close(); navigate('settings'); };
@@ -3093,6 +3066,38 @@
   }
 
   async function startUnlockedApp() {
+    // Old installations may already contain encrypted data; preserve access
+    // without asking new offices to configure encryption.
+    const security = await CE.call('security_status');
+    if (security.locked) {
+      setChromeLocked(true);
+      const root = document.getElementById('screenRoot');
+      root.innerHTML = `
+        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
+          <h1>فتح البيانات المشفّرة سابقًا</h1>
+          <p class="explain">هذه البيانات محمية بعبارة مرور أُعدّت مسبقًا. أدخلها للوصول إلى ملفاتك.</p>
+          <form id="legacyVaultUnlock" style="display:flex;flex-direction:column;gap:12px;">
+            <label class="formlabel">عبارة المرور السابقة<input type="password" name="passphrase" required autocomplete="current-password" /></label>
+            <div class="dialogError" id="legacyVaultError" hidden></div>
+            <button class="btn primary" type="submit">فتح البيانات</button>
+          </form>
+        </div></div></div>`;
+      const form = root.querySelector('#legacyVaultUnlock');
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const error = root.querySelector('#legacyVaultError');
+        error.hidden = true;
+        try {
+          await CE.call('unlock_encryption', { passphrase: String(new FormData(form).get('passphrase') || '') });
+          await startUnlockedApp();
+        } catch (err) {
+          error.hidden = false;
+          error.textContent = err.message || String(err);
+        }
+      };
+      form.querySelector('input').focus();
+      return;
+    }
     setChromeLocked(false);
     state.meta = await CE.call('meta');
     renderNav();

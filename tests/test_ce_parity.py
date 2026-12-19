@@ -585,34 +585,35 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "keep")
         self.assertFalse(self.bridge.dispatch("set_docs_complete", {"depot_id": 1})["ok"])
 
-    def test_first_real_depot_requires_configured_unlocked_vault(self) -> None:
-        from ce import crypto
-        if not crypto.HAVE_AESGCM:
-            self.skipTest("cryptography is not installed")
+    def test_depot_creation_does_not_require_vault_setup(self) -> None:
         params = {"party1": "أحمد", "party2": "", "type_label": "بيع عقار"}
-        rejected = self.bridge.dispatch("create_depot", params)
-        self.assertFalse(rejected["ok"])
-        self.assertEqual(len(self.bridge.engine.depots.all()), 0)
-        self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
-        self.bridge.engine.lock_encryption()
-        self.assertFalse(self.bridge.dispatch("create_depot", params)["ok"])
-        self._call("unlock_encryption", passphrase="secure-test-vault-passphrase")
+        self.assertFalse(self.bridge.engine.keyring.configured)
         created = self._call("create_depot", **params)
         depot_id = created["depot_id"]
+        self.assertEqual(self.bridge.engine.depot(depot_id)["party1"], "أحمد")
+        self.assertFalse(self.bridge.engine.keyring.configured)
         forced = self.bridge.dispatch("advance", {"depot_id": depot_id, "target": "ARCHIVED", "force": True, "reason": "test"})
         self.assertFalse(forced["ok"])
         self.assertEqual(self.bridge.engine.depot(depot_id)["state"], "DEPOSIT")
+        backup = self._call("backup_create")
+        self.assertFalse(backup["info"]["encrypted"])
+        self.assertTrue(backup["filename"].endswith(".zip"))
+        self.assertTrue(self._call("backup_restore_check", content_b64=backup["content_b64"])["ok"])
 
-    def test_existing_plaintext_depot_survives_vault_setup(self) -> None:
+    def test_existing_encrypted_data_remains_locked_and_recoverable(self) -> None:
         from ce import crypto
         if not crypto.HAVE_AESGCM:
             self.skipTest("cryptography is not installed")
-        depot_id = self.bridge.engine.create_depot(party1="قديم", party2="", type_label="بيع عقار")
-        rejected = self.bridge.dispatch("create_depot", {"party1": "جديد", "party2": "", "type_label": "بيع عقار"})
-        self.assertFalse(rejected["ok"])
+        depot_id = self._call("create_depot", party1="قديم", party2="", type_label="بيع عقار")["depot_id"]
         self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
         self.assertEqual(self.bridge.engine.depot(depot_id)["party1"], "قديم")
-        self.assertEqual(len(self.bridge.engine.depots.all()), 1)
+        self.bridge.engine.lock_encryption()
+        self.assertTrue(self._call("security_status")["locked"])
+        self.assertFalse(self.bridge.dispatch("create_depot", {"party1": "جديد", "party2": "", "type_label": "بيع عقار"})["ok"])
+        self.assertFalse(self.bridge.dispatch("unlock_encryption", {"passphrase": "wrong"})["ok"])
+        self._call("unlock_encryption", passphrase="secure-test-vault-passphrase")
+        self.assertFalse(self._call("security_status")["locked"])
+        self.assertEqual(self.bridge.engine.depot(depot_id)["party1"], "قديم")
         self._call("create_depot", party1="جديد", party2="", type_label="بيع عقار")
         self.assertEqual(len(self.bridge.engine.depots.all()), 2)
 
