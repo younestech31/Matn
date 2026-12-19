@@ -183,14 +183,22 @@ class BridgeDispatcherParityTest(unittest.TestCase):
             },
         )
 
-    def _create_ready_draft(self) -> int:
+    def _create_draft(self) -> int:
         self._configure_office()
         meta = self._call("meta")
         type_label = meta["act_types"][0]
         created = self._call("create_depot", party1="أحمد", party2="سارة", type_label=type_label, declared_value=100000)
         depot_id = created["depot_id"]
         detail = created["view"]
-        # Attach a real PDF payload to every required document so strict DEPOSIT->READY gate passes
+        self.assertEqual(detail["depot"]["state"], "DEPOSIT")
+        started = self._call(
+            "start_draft",
+            depot_id=depot_id,
+            markdown="# البند الأول\nاتفق  [البائع]  في في العقد مع [المشتري] على [الثمن].\n\n# البند الثاني\nالتزام [البائع] بالتسليم.",
+        )
+        self.assertEqual(started["depot"]["state"], "DRAFTED")
+        self.assertFalse(started["depot"].get("is_indexed"))
+        # Retain attachment coverage, but do not make it a prerequisite for drafting.
         dummy_pdf = base64.b64encode(b"%PDF-1.4\n%matn-parity-test\n").decode("ascii")
         for doc in detail.get("documents", []):
             self._call(
@@ -201,18 +209,10 @@ class BridgeDispatcherParityTest(unittest.TestCase):
                 content_b64=dummy_pdf,
                 mime="application/pdf",
             )
-        cur = self._call("depot_detail", depot_id=depot_id)
-        if cur["depot"]["state"] == "DEPOSIT":
-            self._call("advance", depot_id=depot_id, target="READY")
-        self._call(
-            "start_draft",
-            depot_id=depot_id,
-            markdown="# البند الأول\nاتفق  [البائع]  في في العقد مع [المشتري] على [الثمن].\n\n# البند الثاني\nالتزام [البائع] بالتسليم.",
-        )
         return depot_id
 
     def test_full_parity_and_frozen_locks_and_audit(self) -> None:
-        depot_id = self._create_ready_draft()
+        depot_id = self._create_draft()
 
         # Batch 1: clause CRUD, reorder, align, rule, var ops, diff
         detail = self._call("clause_add", depot_id=depot_id, title="بند إضافي", body="نص [شرط خاص]")
@@ -436,7 +436,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertEqual(upd_sec["idle_lock_minutes"], 15)
 
         # 4. template_report_for_depot & backup_restore_check
-        depot_id = self._create_ready_draft()
+        depot_id = self._create_draft()
         tr = self._call("template_report_for_depot", depot_id=depot_id, template_key="acte")
         self.assertIn("missing_in_context", tr)
 
