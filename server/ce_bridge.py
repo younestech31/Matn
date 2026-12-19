@@ -220,9 +220,7 @@ class BridgeDispatcher:
     ) -> dict[str, Any]:
         if not (party1 or "").strip():
             raise EngineError("اسم الطرف الأول مطلوب")
-        if not self.engine.keyring.configured:
-            raise EngineError("قبل إنشاء ملف حقيقي، فعّل تشفير الخزنة من الإعدادات واحفظ عبارة المرور بأمان")
-        if not self.engine.keyring.unlocked:
+        if self.engine.locked:
             raise EngineError("الخزنة مقفلة — افتحها بعبارة المرور من الإعدادات قبل إنشاء الملف")
         depot_id = self.engine.create_depot(
             party1=party1.strip(), party2=(party2 or "").strip(), type_label=type_label.strip(),
