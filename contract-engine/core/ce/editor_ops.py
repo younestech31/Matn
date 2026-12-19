@@ -97,7 +97,7 @@ def rename_variable(markdown: str, old_name: str, new_name: str) -> tuple[str, i
     new_clean = new_name.strip()
     if not old_clean or not new_clean:
         raise ValueError("اسم المتغير لا يمكن أن يكون فارغًا")
-    if any(ch in new_clean for ch in "[]\n"):
+    if any(ch in new_clean for ch in "[]|\n"):
         raise ValueError("اسم المتغير لا يجب أن يحتوي أقواسًا مربعة أو أسطرًا جديدة")
     if old_clean == new_clean:
         return markdown, 0
@@ -106,9 +106,10 @@ def rename_variable(markdown: str, old_name: str, new_name: str) -> tuple[str, i
     def repl(match: re.Match[str]) -> str:
         nonlocal count
         inner = match.group(1).strip()
-        if inner == old_clean:
+        name, sep, filters = inner.partition("|")
+        if name.strip() == old_clean:
             count += 1
-            return f"[{new_clean}]"
+            return f"[{new_clean}{sep}{filters}]"
         return match.group(0)
 
     updated = VAR_RE.sub(repl, markdown or "")
@@ -124,7 +125,7 @@ def remove_variable(markdown: str, name: str, replace_with: str = "") -> tuple[s
 
     def repl(match: re.Match[str]) -> str:
         nonlocal count
-        if match.group(1).strip() == target:
+        if match.group(1).split("|", 1)[0].strip() == target:
             count += 1
             return replace_with
         return match.group(0)
@@ -140,7 +141,7 @@ def variable_occurrences(markdown: str, name: str) -> list[dict[str, Any]]:
     for clause in parse_clauses(markdown):
         body = clause["body"]
         for idx, m in enumerate(VAR_RE.finditer(body)):
-            if m.group(1).strip() == target:
+            if m.group(1).split("|", 1)[0].strip() == target:
                 start = max(0, m.start() - 28)
                 end = min(len(body), m.end() + 28)
                 snippet = body[start:end].replace("\n", " ")
@@ -155,15 +156,8 @@ def variable_occurrences(markdown: str, name: str) -> list[dict[str, Any]]:
     return out
 
 
-def _to_number(raw: Any) -> float | None:
-    text = str(raw or "").strip().replace(",", "").replace("٬", "").replace("٫", ".")
-    text = authoring.normalize_digits(text)
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        return None
+def _to_number(raw: Any):
+    return authoring.parse_number(raw)
 
 
 def evaluate_rule(rule: dict[str, Any] | None, values: dict[str, str]) -> bool:

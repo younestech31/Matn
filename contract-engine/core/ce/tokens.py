@@ -190,11 +190,13 @@ def apply_filter(value: Any, spec: str) -> str:
     kind, _, arg = spec.partition("=")
     kind = kind.strip()
     if kind == "money":
-        return f"{float(value):,.2f}"
+        return f"{letters.parse_amount(value):,.2f}"
     if kind == "int":
         return str(int(float(value)))
     if kind in {"letters", "amount_letters"}:
-        return letters.amount_to_words(float(value))
+        return letters.amount_to_words(value)
+    if kind == "amount_words_with_digits":
+        return letters.amount_to_words(value, with_numbers=True)
     if kind in {"date_ar", "date_letters"}:
         return letters.date_to_words(str(value))
     if kind == "year_letters":

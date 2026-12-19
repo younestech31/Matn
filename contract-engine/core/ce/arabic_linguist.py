@@ -132,12 +132,14 @@ def tafqeet(kind: str, raw_value: str) -> str:
     if not text:
         raise ValueError("أدخل قيمة للتحويل")
     if kind == "amount":
-        val = float(authoring.normalize_digits(text).replace(",", "").replace("٬", "").replace("٫", "."))
-        return letters.amount_to_words(val, with_numbers=True)
+        return letters.amount_to_words(text, with_numbers=True)
     if kind == "date":
         return letters.date_to_words(text)
     if kind == "number":
-        val = int(float(authoring.normalize_digits(text).replace(",", "").replace("٬", "")))
+        val = letters.parse_decimal(text)
+        if val != val.to_integral_value():
+            raise ValueError("أدخل عددًا صحيحًا")
+        val = int(val)
         return letters.number_to_words(val)
     raise ValueError(f"نوع تفقيط غير مدعوم: {kind}")
 
