@@ -11,7 +11,11 @@ def test_numbers():
 
 def test_amount_with_digits():
     out = letters.amount_to_words(2_000_000, with_numbers=True)
-    assert "مليون" in out and "2" in out
+    assert out == "مليونان دينار جزائري (2,000,000 دج)"
+    expected = ("خمسة آلاف وثمانمائة وثمانية وثمانون دينار جزائري "
+                "وأربعة وستون سنتيم (5,888.64 دج)")
+    assert letters.amount_to_words("5888.64", with_numbers=True) == expected
+    assert letters.amount_to_words("1", currency="يورو", with_numbers=True) == "واحد يورو (1 يورو)"
 
 
 def test_date_parts():
@@ -74,6 +78,8 @@ def test_filter_and_authoring_share_one_variable():
     assert result.count("دينار جزائري واحد وخمسون سنتيم") == 2
     assert not authoring.unresolved_in(md, {"الثمن": "1.50"})
     assert tokens.apply_filter("1,5", "amount_letters") == letters.amount_to_words("1.5")
+    assert tokens.apply_filter("1,5", "amount_words_with_digits").endswith("(1.5 دج)")
+    assert arabic_linguist.tafqeet("amount", "1,5").endswith("(1.5 دج)")
 
     renamed, count = editor_ops.rename_variable(md, "الثمن", "المبلغ")
     assert count == 4 and "[المبلغ|amount_letters]" in renamed
