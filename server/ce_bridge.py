@@ -36,6 +36,9 @@ from ce import (  # noqa: E402
 )
 from ce.service import Engine, EngineError  # noqa: E402
 
+# One explicit allowlist shared by HTTP and the local QWebChannel dispatcher.
+ALLOWED_CE_METHODS = frozenset(json.loads((ROOT / "server" / "ce_methods.json").read_text("utf-8")))
+
 
 def _plain(obj: Any) -> Any:
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
@@ -112,8 +115,8 @@ class BridgeDispatcher:
         params = params or {}
         if not isinstance(params, dict):
             return {"ok": False, "error": "معاملات غير صالحة"}
-        handler = getattr(self, f"op_{method}", None)
-        if handler is None or method.startswith("_"):
+        handler = getattr(self, f"op_{method}", None) if method in ALLOWED_CE_METHODS else None
+        if handler is None:
             return {"ok": False, "error": f"عملية غير مدعومة: {method}"}
         try:
             result = handler(**params)
@@ -217,6 +220,10 @@ class BridgeDispatcher:
     ) -> dict[str, Any]:
         if not (party1 or "").strip():
             raise EngineError("اسم الطرف الأول مطلوب")
+        if not self.engine.keyring.configured:
+            raise EngineError("قبل إنشاء ملف حقيقي، فعّل تشفير الخزنة من الإعدادات واحفظ عبارة المرور بأمان")
+        if not self.engine.keyring.unlocked:
+            raise EngineError("الخزنة مقفلة — افتحها بعبارة المرور من الإعدادات قبل إنشاء الملف")
         depot_id = self.engine.create_depot(
             party1=party1.strip(), party2=(party2 or "").strip(), type_label=type_label.strip(),
             declared_value=float(declared_value or 0), received_at=received_at or None,
@@ -339,6 +346,30 @@ class BridgeDispatcher:
         self.engine.save_draft(int(depot_id), str(markdown), reason=str(reason or "حفظ"))
         return self.op_depot_detail(depot_id=int(depot_id))
 
+    def op_preview_draft_text(self, depot_id: int, markdown: str | None = None,
+                              values: dict[str, str] | None = None) -> dict[str, Any]:
+        """Render an unsaved editor preview without changing the draft or its values."""
+        _, draft = self._require_draft(depot_id)
+        stored_values = self.engine.variable_values(int(depot_id))
+        if draft.get("frozen"):
+            # Never preview client-supplied edits as if they belonged to an approved revision.
+            markdown = draft["markdown"]
+        else:
+            markdown = draft["markdown"] if markdown is None else str(markdown)
+            if values is not None:
+                if not isinstance(values, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                           for k, v in values.items()):
+                    raise ValueError("قيم المتغيرات غير صالحة")
+                stored_values.update(values)
+        clauses = authoring.to_clauses(markdown, stored_values,
+                                       excluded_positions=self.engine.exclusions(int(depot_id)))
+        lines = []
+        for clause in clauses:
+            if clause["title"]:
+                lines.append("# " + clause["title"])
+            lines.append(clause["body"])
+        return {"text": "\n".join(lines)}
+
     def op_set_variable(self, depot_id: int, name: str, value: str, vtype: str | None = None) -> dict[str, Any]:
         self._require_editable_draft(depot_id)
         self.engine.set_variable(int(depot_id), str(name), str(value), vtype=vtype or None)
@@ -459,12 +490,12 @@ class BridgeDispatcher:
             "phrase": arabic_linguist.agree_phrase(role_key, gender=gender, count=count, grammatical_case=grammatical_case, definite=bool(definite)),
         }
 
-    def op_tafqeet(self, kind: str, value: str) -> dict[str, Any]:
-        result = {"text": arabic_linguist.tafqeet(str(kind), str(value))}
+    def op_tafqeet(self, kind: str, value: str, grammatical_case: str = "nom") -> dict[str, Any]:
+        result = {"text": arabic_linguist.tafqeet(str(kind), str(value), grammatical_case)}
         if kind == "amount":
             from ce import letters
             result["normalized"] = f"{letters.parse_amount(value):,.2f}"
-            result["words"] = letters.amount_to_words(value)
+            result["words"] = letters.amount_to_words(value, grammatical_case=grammatical_case)
         return result
 
     def op_linguist_analyze(self, depot_id: int) -> dict[str, Any]:
@@ -568,37 +599,29 @@ class BridgeDispatcher:
 
     def op_backup_create(self) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as td:
-            dest = pathlib.Path(td) / "matn-backup.zip"
-            info = self.engine.backup(dest, dest_is_zip=True)
+            dest = pathlib.Path(td) / "matn-backup.ceb"
+            info = self.engine.backup(dest, dest_is_zip=False)
             data = dest.read_bytes()
-            sha = hashlib.sha256(data).hexdigest()
+            encrypted = bool(info["encrypted"])
             return {
-                "filename": "matn-contract-engine-backup.zip",
-                "mime": "application/zip",
+                "filename": "matn-contract-engine-backup.ceb" if encrypted else "matn-contract-engine-backup.zip",
+                "mime": "application/octet-stream" if encrypted else "application/zip",
                 "bytes": len(data),
-                "sha256": sha,
+                "sha256": hashlib.sha256(data).hexdigest(),
                 "info": info,
                 "content_b64": base64.b64encode(data).decode("ascii"),
             }
 
-    def op_backup_verify(self, content_b64: str) -> dict[str, Any]:
+    def op_backup_verify(self, content_b64: str, passphrase: str = "") -> dict[str, Any]:
+        """Verify hashes, membership and database integrity using the same safe restore path."""
         raw = base64.b64decode(content_b64.encode("ascii"), validate=True)
-        sha = hashlib.sha256(raw).hexdigest()
         with tempfile.TemporaryDirectory() as td:
-            src = pathlib.Path(td) / "upload.zip"
+            src = pathlib.Path(td) / "upload.ceb"
             src.write_bytes(raw)
-            try:
-                with zipfile.ZipFile(src) as zf:
-                    names = zf.namelist()
-            except zipfile.BadZipFile as exc:
-                raise EngineError("الملف المرفوع ليس أرشيف نسخة احتياطية صالحًا") from exc
-            return {
-                "ok": True,
-                "bytes": len(raw),
-                "sha256": sha,
-                "entries": len(names),
-                "sample": names[:10],
-            }
+            report = self.engine.restore_backup(src, pathlib.Path(td) / "restored",
+                                                passphrase=passphrase or None)
+            return {"ok": True, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                    "entries": report["files"] + 1, "report": report}
 
     def op_audit_export(self, depot_id: int | None = None) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as td:
@@ -615,7 +638,9 @@ class BridgeDispatcher:
 
     # ------------------------------------------------------------ lifecycle, working copy, signing dates & approval
     def op_advance(self, depot_id: int, target: str, force: bool = False, reason: str = "") -> dict[str, Any]:
-        self.engine.advance(int(depot_id), str(target), force=bool(force), reason=str(reason or ""))
+        if force:
+            raise EngineError("تجاوز بوابات سير العمل غير متاح عبر الجسر")
+        self.engine.advance(int(depot_id), str(target), force=False, reason=str(reason or ""))
         return self.op_depot_detail(depot_id=int(depot_id))
 
     def op_draft_readiness(self, depot_id: int) -> dict[str, Any]:
@@ -764,7 +789,7 @@ class BridgeDispatcher:
             "system": self.engine.system_info(),
             "encryption": self.engine.encryption_status(),
             "idle_lock_minutes": self.engine.idle_lock_minutes(),
-            "health": self.engine.health_check(allow_unencrypted=True),
+            "health": self.engine.health_check(),
             "pii_inventory": self.engine.pii_inventory(),
             "audit": {"ok": audit_ok, "message": audit_msg},
             "audit_entries": self.engine.audit_entries(limit=100),
@@ -784,9 +809,9 @@ class BridgeDispatcher:
         return {"followup_settings": updated, "settings": self.op_settings()}
 
     # ------------------------------------------------------------ Health, Compliance, Restore & Single-Machine Lock
-    def op_health_check(self, allow_unencrypted: bool = True) -> dict[str, Any]:
+    def op_health_check(self, allow_unencrypted: bool = False) -> dict[str, Any]:
         return {
-            "health": self.engine.health_check(allow_unencrypted=bool(allow_unencrypted)),
+            "health": self.engine.health_check(allow_unencrypted=bool(allow_unencrypted) and self.demo_mode),
             "pii_inventory": self.engine.pii_inventory(),
         }
 

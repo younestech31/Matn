@@ -101,8 +101,6 @@ def _approved(tmp_path) -> tuple[Engine, int]:
                                 type_label="بيع عقار", received_at="2026-03-01")
     for label in engine.missing_documents(depot):
         engine.attach_document(depot, label, "piece.pdf", b"%PDF-1.4 demo")
-    if engine.depot(depot)["state"] == lifecycle.DEPOSIT:
-        engine.advance(depot, lifecycle.READY)
     engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
     engine.start_draft(depot, markdown=DRAFT)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")

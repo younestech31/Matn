@@ -133,6 +133,9 @@ def test_restore_rejects_a_snapshot_whose_content_was_lost(tmp_path):
     eng = _engine(tmp_path)
     eng.seed_demo_full()
     empty = sqlite3.connect(":memory:")
+    # Allocate a SQLite database page while leaving no application tables.
+    empty.execute("CREATE TABLE temporary_marker (id INTEGER)")
+    empty.execute("DROP TABLE temporary_marker")
     payload = empty.serialize()
     empty.close()
     manifest = {"files": [{"path": "engine.db", "sha256": sha256_hex(payload),

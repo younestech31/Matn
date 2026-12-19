@@ -1872,10 +1872,12 @@ class Engine:
             manifest.append({"path": "engine.db", "sha256": sha256_hex(payload),
                              "bytes": len(payload)})
             for path in sorted(self.vault.root.rglob("*")):
+                if path.is_symlink():
+                    raise EngineError("لا يمكن نسخ الخزنة مع وجود رابط رمزي: " + str(path))
                 if not path.is_file():
                     continue
                 payload = path.read_bytes()
-                rel = str(path.relative_to(self.data_dir))
+                rel = path.relative_to(self.data_dir).as_posix()
                 zf.writestr(rel, payload)
                 manifest.append({"path": rel, "sha256": sha256_hex(payload),
                                  "bytes": len(payload)})
@@ -1916,10 +1918,20 @@ class Engine:
     @staticmethod
     def restore_backup(src: pathlib.Path | str, target_dir: pathlib.Path | str,
                        passphrase: str | None = None) -> dict:
-        """استعادة مع تحقّق كامل من البصمات قبل قبول أي ملف (OPS-01/SEC-06)."""
+        """Validate the complete archive in an isolated staging directory before publication."""
+        import io
+        import stat
+        import tempfile
         import zipfile
+
         src = pathlib.Path(src)
         target = pathlib.Path(target_dir)
+        if target.is_symlink() or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
+            raise EngineError("مجلد الاستعادة يجب أن يكون جديدًا أو فارغًا، ولا يجوز الكتابة فوق بيانات موجودة")
+        # Prevent unlimited memory or decompression use on imported backups.
+        max_archive, max_file, max_total, max_entries = 1024**3, 2 * 1024**3, 4 * 1024**3, 10000
+        if src.stat().st_size > max_archive:
+            raise EngineError("حجم النسخة يتجاوز الحد المسموح للاستعادة")
         blob = src.read_bytes()
         if crypto.is_sealed(blob) or blob.startswith(crypto.MAGIC_BACKUP):
             if not passphrase:
@@ -1927,32 +1939,92 @@ class Engine:
             inner, header = crypto.unpack_backup_container(blob, passphrase)
         else:
             inner, header = blob, {"format": "plain"}
-        target.mkdir(parents=True, exist_ok=True)
-        buffer = __import__("io").BytesIO(inner)
-        with zipfile.ZipFile(buffer) as zf:
-            names = zf.namelist()
-            raw_manifest = zf.read("manifest.json") if "manifest.json" in names else b"{}"
-            parsed = json.loads(raw_manifest)
-            if isinstance(parsed, dict):
-                manifest = parsed.get("files", [])
-                expected_counts = parsed.get("counts", {})
-                schema_version = parsed.get("schema_version", "")
-            else:                                # صيغة نسخة أقدم
-                manifest, expected_counts, schema_version = parsed, {}, ""
-            bad = []
-            for item in manifest:
-                if item["path"] not in names:
-                    bad.append({"path": item["path"], "reason": "missing"})
-                elif sha256_hex(zf.read(item["path"])) != item["sha256"]:
-                    bad.append({"path": item["path"], "reason": "hash-mismatch"})
-            if bad:
-                raise EngineError(f"نسخة تالفة: {len(bad)} ملفًا لا يطابق بصمته")
-            zf.extractall(target)
-        content = Engine._verify_restored_content(target, expected_counts)
-        if not content["ok"]:
-            raise EngineError(
-                "النسخة المستعادة لا تطابق محتوى النسخة عند أخذها: " +
-                " | ".join(content["problems"]))
+
+        def safe_name(name: str) -> bool:
+            if not isinstance(name, str) or not name or "\\" in name or "\x00" in name:
+                return False
+            parts = name.split("/")
+            return (all(part not in {"", ".", ".."} and ":" not in part for part in parts)
+                    and (name in {"engine.db", "manifest.json"} or
+                         (len(parts) >= 2 and parts[0] == "vault")))
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(inner)) as zf:
+                entries = zf.infolist()
+                names = [entry.filename for entry in entries]
+                if not entries or len(entries) > max_entries or len(set(names)) != len(names):
+                    raise EngineError("أعضاء النسخة مكررة أو تتجاوز الحد المسموح")
+                if "manifest.json" not in names or "engine.db" not in names:
+                    raise EngineError("النسخة لا تحتوي ملف البيانات أو بيان المحتويات")
+                total = 0
+                for entry in entries:
+                    mode = (entry.external_attr >> 16) & 0xFFFF
+                    file_type = stat.S_IFMT(mode)
+                    if (not safe_name(entry.filename) or entry.is_dir() or
+                            file_type not in (0, stat.S_IFREG) or entry.flag_bits & 1):
+                        raise EngineError("تحتوي النسخة مسارًا أو نوع ملف غير آمن")
+                    total += entry.file_size
+                    if entry.file_size > max_file or total > max_total:
+                        raise EngineError("حجم محتويات النسخة يتجاوز الحد المسموح للاستعادة")
+                info = zf.getinfo("manifest.json")
+                if info.file_size > 8 * 1024 * 1024:
+                    raise EngineError("بيان محتويات النسخة كبير جدًا")
+                parsed = json.loads(zf.read(info))
+                if isinstance(parsed, dict):
+                    manifest = parsed.get("files", [])
+                    expected_counts = parsed.get("counts", {})
+                    schema_version = parsed.get("schema_version", "")
+                else:
+                    manifest, expected_counts, schema_version = parsed, {}, ""
+                if not isinstance(manifest, list) or not isinstance(expected_counts, dict):
+                    raise EngineError("بيان محتويات النسخة غير صالح")
+                if any(k not in Engine.COUNTED_TABLES or (v is not None and type(v) is not int)
+                       for k, v in expected_counts.items()):
+                    raise EngineError("عدادات النسخة غير صالحة")
+                files = {}
+                for item in manifest:
+                    if not isinstance(item, dict):
+                        raise EngineError("بيان محتويات النسخة غير صالح")
+                    name, digest = item.get("path"), item.get("sha256")
+                    if (not safe_name(name) or name == "manifest.json" or name in files or
+                            not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+                        raise EngineError("بيان محتويات النسخة يتضمن ملفًا غير صالح أو مكررًا")
+                    files[name] = item
+                if "engine.db" not in files or set(names) != set(files) | {"manifest.json"}:
+                    raise EngineError("أعضاء النسخة لا تطابق بيان المحتويات")
+
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix=".matn-restore-", dir=target.parent) as tmp:
+                    stage = pathlib.Path(tmp) / "contents"
+                    stage.mkdir()
+                    (stage / "manifest.json").write_bytes(zf.read(info))
+                    import hashlib
+                    for name, item in files.items():
+                        dest = stage.joinpath(*name.split("/"))
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        digest = hashlib.sha256()
+                        with zf.open(name) as source, dest.open("xb") as output:
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                digest.update(chunk)
+                                output.write(chunk)
+                        if digest.hexdigest() != item["sha256"]:
+                            raise EngineError(f"نسخة تالفة: الملف {name} لا يطابق بصمته")
+                        if "bytes" in item and (type(item["bytes"]) is not int or item["bytes"] != dest.stat().st_size):
+                            raise EngineError(f"نسخة تالفة: حجم الملف {name} غير مطابق")
+                    content = Engine._verify_restored_content(stage, expected_counts)
+                    if not content["ok"]:
+                        raise EngineError("النسخة المستعادة لا تطابق محتوى النسخة عند أخذها: " +
+                                          " | ".join(content["problems"]))
+                    if target.is_symlink() or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
+                        raise EngineError("مجلد الاستعادة لم يعد فارغًا")
+                    if target.exists():
+                        target.rmdir()
+                    os.replace(stage, target)
+        except (zipfile.BadZipFile, UnicodeError, json.JSONDecodeError, KeyError, OSError) as exc:
+            raise EngineError("النسخة الاحتياطية غير صالحة أو تعذرت استعادتها") from exc
         return {"restored_to": str(target), "files": len(manifest),
                 "counts": content["counts"], "schema_version": schema_version,
                 "header": {k: v for k, v in header.items() if k != "wrapped_dek"}}

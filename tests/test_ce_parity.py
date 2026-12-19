@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 import io
+import hashlib
+import stat
 import json
 import pathlib
 import sys
@@ -118,7 +120,9 @@ class ArabicLinguistTest(unittest.TestCase):
 
         self.assertTrue(arabic_linguist.tafqeet("number", "125"))
         self.assertTrue(arabic_linguist.tafqeet("amount", "250000"))
-        self.assertTrue(arabic_linguist.tafqeet("date", "2025-05-12"))
+        self.assertEqual(arabic_linguist.tafqeet("date", "1998-12-12"), "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون")
+        self.assertEqual(arabic_linguist.tafqeet("area", "132.46", "gen"), "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع")
+        self.assertEqual(arabic_linguist.tafqeet("number", "30", "gen"), "ثلاثين")
 
     def test_analyze_and_sensitive_confirmation(self) -> None:
         md = "# الدفع\nدفع  [اسم المشتري]  في في  العقد ،وبمبلغ [الثمن]."
@@ -184,6 +188,8 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         )
 
     def _create_draft(self) -> int:
+        if not self.bridge.engine.keyring.configured:
+            self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
         self._configure_office()
         meta = self._call("meta")
         type_label = meta["act_types"][0]
@@ -210,6 +216,36 @@ class BridgeDispatcherParityTest(unittest.TestCase):
                 mime="application/pdf",
             )
         return depot_id
+
+    def test_live_text_preview_uses_current_values_without_mutating_draft(self) -> None:
+        depot_id = self._create_draft()
+        original = self._call("depot_detail", depot_id=depot_id)
+        markdown = "# الثمن\n[الثمن] — [الثمن|amount_letters] — [الثمن|amount_words_with_digits]"
+        preview = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown,
+                             values={"الثمن": "1000.75"})["text"]
+        self.assertIn("1000.75", preview)
+        self.assertEqual(preview.count("ألف دينار جزائري وخمسة وسبعون سنتيم"), 2)
+        changed = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown,
+                             values={"الثمن": "0.50"})["text"]
+        self.assertIn("خمسون سنتيم", changed)
+        self.assertNotIn("خمسة وسبعون سنتيم", changed)
+        invalid = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown,
+                             values={"الثمن": "0.001"})["text"]
+        self.assertIn("خطأ في قيمة الثمن", invalid)
+        after = self._call("depot_detail", depot_id=depot_id)
+        self.assertEqual(after["draft"]["markdown"], original["draft"]["markdown"])
+        self.assertEqual(self.bridge.engine.variable_values(depot_id).get("الثمن", ""), "")
+
+        self._call("save_draft", depot_id=depot_id, markdown=markdown)
+        self._call("set_variable", depot_id=depot_id, name="الثمن", value="1.50", vtype="amount")
+        self._call("set_signing_dates", depot_id=depot_id, items=[{"signed_at": "2026-12-10"}])
+        self._call("download_working_copy", depot_id=depot_id)
+        self._call("approve", depot_id=depot_id)
+        frozen = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown + " مزوّر",
+                            values={"الثمن": "0.50"})["text"]
+        self.assertIn("دينار جزائري واحد وخمسون سنتيم", frozen)
+        self.assertNotIn("مزوّر", frozen)
+        self.assertEqual(self.bridge.engine.variable_values(depot_id)["الثمن"], "1.50")
 
     def test_full_parity_and_frozen_locks_and_audit(self) -> None:
         depot_id = self._create_draft()
@@ -254,6 +290,8 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertEqual(g["word"], "البائعتان")
         t = self._call("tafqeet", kind="amount", value="15000")
         self.assertTrue(t["text"])
+        area = self._call("tafqeet", kind="area", value="132.46", grammatical_case="gen")
+        self.assertEqual(area["text"], "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع")
 
         analysis = self._call("linguist_analyze", depot_id=depot_id)
         applicable = [s["id"] for s in analysis["suggestions"] if s["applicable"]]
@@ -306,7 +344,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
 
         bk = self._call("backup_create")
         self.assertGreater(bk["bytes"], 100)
-        bv = self._call("backup_verify", content_b64=bk["content_b64"])
+        bv = self._call("backup_verify", content_b64=bk["content_b64"], passphrase="secure-test-vault-passphrase")
         self.assertTrue(bv["ok"])
 
         aud = self._call("audit_export", depot_id=depot_id)
@@ -367,6 +405,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertTrue(any(m["id"] == mid for m in listed))
 
         # Start a real draft BEFORE indexing from this model and fill a variable value
+        self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
         dep = self._call("create_depot", party1="خالد", party2="نورة", type_label=type_label)
         depot_id = dep["depot_id"]
         dummy_pdf = base64.b64encode(b"%PDF-1.4\n%test\n").decode("ascii")
@@ -441,7 +480,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertIn("missing_in_context", tr)
 
         bk = self._call("backup_create")
-        self._call("backup_restore_check", content_b64=bk["content_b64"])
+        self._call("backup_restore_check", content_b64=bk["content_b64"], passphrase="secure-test-vault-passphrase")
 
         # 5. Working copy -> Approve -> Index -> Official Export -> Deliver -> Receipt
         self._call("set_variable", depot_id=depot_id, name="البائع", value="سالم بن علي")
@@ -483,6 +522,115 @@ class BridgeDispatcherParityTest(unittest.TestCase):
 
         ok, msg = self.bridge.engine.verify_audit()
         self.assertTrue(ok, f"audit chain invalid: {msg}")
+
+    def test_backup_import_rejects_unsafe_or_unlisted_members_before_writing(self) -> None:
+        original_db = b"not a database"
+        digest = hashlib.sha256(original_db).hexdigest()
+        manifest = {"files": [{"path": "engine.db", "sha256": digest, "bytes": len(original_db)}]}
+        for name in ("../escaped", "/absolute", "vault/../escaped", "vault\\escaped", "outside.txt"):
+            with self.subTest(name=name):
+                stream = io.BytesIO()
+                with zipfile.ZipFile(stream, "w") as zf:
+                    zf.writestr("engine.db", original_db)
+                    zf.writestr("manifest.json", json.dumps(manifest))
+                    zf.writestr(name, b"malicious")
+                payload = base64.b64encode(stream.getvalue()).decode("ascii")
+                self.assertFalse(self.bridge.dispatch("backup_restore_check", {"content_b64": payload})["ok"])
+                self.assertFalse(self.bridge.dispatch("backup_verify", {"content_b64": payload})["ok"])
+                self.assertFalse((pathlib.Path(self._tmp.name) / "escaped").exists())
+        stream = io.BytesIO()
+        link = zipfile.ZipInfo("vault/link")
+        link.create_system = 3
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with zipfile.ZipFile(stream, "w") as zf:
+            zf.writestr("engine.db", original_db)
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr(link, "../../escaped")
+        self.assertFalse(self.bridge.dispatch("backup_restore_check", {
+            "content_b64": base64.b64encode(stream.getvalue()).decode("ascii")})["ok"])
+        # Restore must never overwrite a pre-existing nonempty directory.
+        target = pathlib.Path(self._tmp.name) / "occupied"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep", encoding="utf-8")
+        plain = self._call("backup_create")
+        src = pathlib.Path(self._tmp.name) / "backup.zip"
+        src.write_bytes(base64.b64decode(plain["content_b64"]))
+        with zipfile.ZipFile(src) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        for corruption in ("bad_hash", "duplicate_manifest_entry", "duplicate_zip_member", "unexpected_member"):
+            altered = dict(members)
+            data = json.loads(altered["manifest.json"])
+            if corruption == "bad_hash":
+                data["files"][0]["sha256"] = "0" * 64
+            elif corruption == "duplicate_manifest_entry":
+                data["files"].append(data["files"][0])
+            altered["manifest.json"] = json.dumps(data).encode()
+            malicious = pathlib.Path(self._tmp.name) / (corruption + ".zip")
+            with zipfile.ZipFile(malicious, "w") as archive:
+                for name, value in altered.items():
+                    archive.writestr(name, value)
+                if corruption == "duplicate_zip_member":
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", UserWarning)
+                        archive.writestr("engine.db", b"duplicate")
+                if corruption == "unexpected_member":
+                    archive.writestr("vault/unlisted", b"unexpected")
+            destination = pathlib.Path(self._tmp.name) / (corruption + "-restore")
+            with self.assertRaises(Exception, msg=corruption):
+                self.bridge.engine.restore_backup(malicious, destination)
+            self.assertFalse(destination.exists())
+        with self.assertRaises(Exception):
+            self.bridge.engine.restore_backup(src, target)
+        self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "keep")
+        self.assertFalse(self.bridge.dispatch("set_docs_complete", {"depot_id": 1})["ok"])
+
+    def test_first_real_depot_requires_configured_unlocked_vault(self) -> None:
+        from ce import crypto
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        params = {"party1": "أحمد", "party2": "", "type_label": "بيع عقار"}
+        rejected = self.bridge.dispatch("create_depot", params)
+        self.assertFalse(rejected["ok"])
+        self.assertEqual(len(self.bridge.engine.depots.all()), 0)
+        self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
+        self.bridge.engine.lock_encryption()
+        self.assertFalse(self.bridge.dispatch("create_depot", params)["ok"])
+        self._call("unlock_encryption", passphrase="secure-test-vault-passphrase")
+        created = self._call("create_depot", **params)
+        depot_id = created["depot_id"]
+        forced = self.bridge.dispatch("advance", {"depot_id": depot_id, "target": "ARCHIVED", "force": True, "reason": "test"})
+        self.assertFalse(forced["ok"])
+        self.assertEqual(self.bridge.engine.depot(depot_id)["state"], "DEPOSIT")
+
+    def test_existing_plaintext_depot_survives_vault_setup(self) -> None:
+        from ce import crypto
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        depot_id = self.bridge.engine.create_depot(party1="قديم", party2="", type_label="بيع عقار")
+        rejected = self.bridge.dispatch("create_depot", {"party1": "جديد", "party2": "", "type_label": "بيع عقار"})
+        self.assertFalse(rejected["ok"])
+        self._call("setup_encryption", passphrase="secure-test-vault-passphrase")
+        self.assertEqual(self.bridge.engine.depot(depot_id)["party1"], "قديم")
+        self.assertEqual(len(self.bridge.engine.depots.all()), 1)
+        self._call("create_depot", party1="جديد", party2="", type_label="بيع عقار")
+        self.assertEqual(len(self.bridge.engine.depots.all()), 2)
+
+    def test_encrypted_backup_from_bridge_round_trips(self) -> None:
+        from ce import crypto
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        self._call("setup_encryption", passphrase="strong-backup-password")
+        backup = self._call("backup_create")
+        self.assertTrue(backup["info"]["encrypted"])
+        self.assertTrue(backup["filename"].endswith(".ceb"))
+        self.assertTrue(base64.b64decode(backup["content_b64"]).startswith(crypto.MAGIC_BACKUP))
+        bad = self.bridge.dispatch("backup_restore_check", {"content_b64": backup["content_b64"], "passphrase": "wrong"})
+        self.assertFalse(bad["ok"])
+        report = self._call("backup_restore_check", content_b64=backup["content_b64"], passphrase="strong-backup-password")
+        self.assertTrue(report["ok"])
+        verified = self._call("backup_verify", content_b64=backup["content_b64"], passphrase="strong-backup-password")
+        self.assertTrue(verified["ok"])
 
     def test_explicit_demo_load_only_when_empty(self) -> None:
         res = self._call("load_demo_data")

@@ -21,7 +21,25 @@ def test_amount_with_digits():
 def test_date_parts():
     assert letters.year_to_words("2026-03-04").startswith("ألفان")
     assert "مارس" in letters.day_month_to_words("2026-03-04")
-    assert letters.date_to_words("2026-03-04").startswith("الرابع")
+    assert letters.date_to_words("2026-03-04") == "الرابع مارس عام ألفان وستة وعشرون"
+    assert letters.date_to_words("1998-12-12") == "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون"
+    assert letters.date_to_words("2026-12-22", grammatical_case="gen") == "الثاني والعشرين ديسمبر عام ألفين وستة وعشرين"
+    assert letters.day_month_to_words("2026-03-04") == "الرابع مارس"
+    assert letters.area_to_words("132.46", "gen") == "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع"
+    assert letters.area_to_words("132.46") == "مائة واثنان وثلاثون متر مربع وستة وأربعون ديسيمتر مربع"
+    assert letters.area_to_words("0.01") == "ديسيمتر مربع واحد"
+    assert letters.area_to_words("0.02", "gen") == "ديسيمترين مربعين"
+    assert letters.area_to_words("2", "gen") == "مترين مربعين"
+    assert letters.area_to_words("3") == "ثلاثة أمتار مربعة"
+    assert letters.area_to_words("٠٫٥٠") == "خمسون ديسيمتر مربع"
+    assert letters.number_to_words(30, "gen") == "ثلاثين"
+    assert letters.number_to_words(2212, "gen") == "ألفين ومائتين واثني عشر"
+    assert letters.amount_to_words("2.02", grammatical_case="gen") == "دينارين جزائريين وسنتيمين"
+    for invalid in ("-1", "1.001", "abc"):
+        with pytest.raises(ValueError):
+            letters.area_to_words(invalid)
+    with pytest.raises(ValueError):
+        letters.area_to_words("1", "invalid")
 
 import pytest
 from decimal import Decimal
