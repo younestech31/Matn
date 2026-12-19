@@ -322,6 +322,71 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         ok, msg = self.bridge.engine.verify_audit()
         self.assertTrue(ok, f"audit chain invalid: {msg}")
 
+    def test_contract_model_vs_template_separation(self) -> None:
+        parity_before = self._call("library")["parity"]
+        meta = self._call("meta")
+        type_label = meta["act_types"][0]
+
+        # Create a brand-new contract model (unrelated to .docx templates)
+        created = self._call(
+            "modele_create",
+            type_label=type_label,
+            label="نموذج بيع عقار — مكتب",
+            markdown="# التمهيد\nحضر [البائع] و[المشتري].\n\n# الثمن\nقدر الثمن بمبلغ [الثمن].",
+        )
+        mid = created["modele"]["id"]
+        self.assertEqual(created["modele"]["clause_count"], 2)
+        self.assertEqual(created["modele"]["variable_count"], 3)
+
+        # List with search & type filter
+        listed = self._call("modeles_list", query="مكتب", type_label=type_label)["rows"]
+        self.assertTrue(any(m["id"] == mid for m in listed))
+
+        # Start a real draft from this model and fill a variable value
+        dep = self._call("create_depot", party1="خالد", party2="نورة", type_label=type_label)
+        depot_id = dep["depot_id"]
+        dummy_pdf = base64.b64encode(b"%PDF-1.4\n%test\n").decode("ascii")
+        for doc in dep["view"].get("documents", []):
+            self._call("attach_document", depot_id=depot_id, label=doc["label"], filename="d.pdf", content_b64=dummy_pdf, mime="application/pdf")
+        self._call("index_acte", depot_id=depot_id, pages=1, copies=1)
+        self._call("start_draft", depot_id=depot_id, modele_id=mid)
+        self._call("set_variable", depot_id=depot_id, name="الثمن", value="999000")
+
+        # Update the model: MUST sync clause rows, MUST NOT change existing draft
+        updated = self._call(
+            "modele_update",
+            modele_id=mid,
+            label="نموذج بيع عقار — محدّث",
+            markdown="# تمهيد جديد\nنص محدّث فقط.",
+        )
+        self.assertEqual(updated["modele"]["clause_count"], 1)
+        draft_after = self._call("depot_detail", depot_id=depot_id)["draft"]
+        self.assertIn("# التمهيد", draft_after["markdown"])
+        self.assertNotIn("# تمهيد جديد", draft_after["markdown"])
+
+        # Deleting a model referenced by an existing draft must fail cleanly
+        del_blocked = self.bridge.dispatch("modele_delete", {"modele_id": mid})
+        self.assertFalse(del_blocked["ok"])
+
+        # Save draft structure back as a new model -> MUST contain NO variable value (999000)
+        saved = self._call("modele_save", depot_id=depot_id, label="نموذج محفوظ من مسودة", type_label=type_label)
+        saved_md = saved["modele"]["markdown"]
+        self.assertNotIn("999000", saved_md)
+        self.assertIn("[الثمن]", saved_md)
+
+        # Duplicate & delete unreferenced models cleanly
+        dup = self._call("modele_duplicate", modele_id=saved["id"])
+        self._call("modele_delete", modele_id=dup["modele"]["id"])
+        self._call("modele_delete", modele_id=saved["id"])
+
+        # Official .docx templates parity MUST remain 100% untouched
+        parity_after = self._call("library")["parity"]
+        self.assertEqual(parity_before["installed"], parity_after["installed"])
+        self.assertEqual(parity_before["all_identical"], parity_after["all_identical"])
+
+        ok, msg = self.bridge.engine.verify_audit()
+        self.assertTrue(ok, f"audit chain invalid: {msg}")
+
 
 if __name__ == "__main__":
     unittest.main()

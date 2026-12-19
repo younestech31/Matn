@@ -681,25 +681,126 @@
       }
     }
 
-    // ------------------------------------------------------------ Templates & Clause Library
-    async function openSaveTemplateModal() {
+    // ------------------------------------------------------------ Contract Models (act_modele, distinct from fixed .docx templates)
+    async function openSaveModelModal(onSaved) {
+      const detail = getState().depotDetail || {};
+      const actTypes = (getState().meta && getState().meta.act_types) || [];
+      const currentType = (detail.type && detail.type.label_ar) || actTypes[0] || 'عام';
       openModal({
-        title: 'حفظ العقد الحالي كقالب قابل لإعادة الاستخدام',
-        icon: 'grid',
+        title: 'حفظ صياغة العقد الحالي كنموذج عقد',
+        icon: 'list',
         bodyHtml: `
-          <p class="explain">تُحفظ بنية البنود والمتغيرات فقط (دون قيم الأطراف أو المبالغ الخاصة بهذا الملف).</p>
-          <form id="tplSaveForm"><label class="formlabel">اسم القالب *<input name="label" required placeholder="مثال: بيع عقار سكني — نموذج المكتب" /></label></form>
+          <p class="explain">تُحفظ بنية البنود وصياغتها والمتغيرات فقط في قسم <strong>نماذج العقود</strong> (دون قيم الأطراف أو المبالغ الخاصة بهذا الملف، ودون أي مساس بقالب Word الرسمي الثابت).</p>
+          <form id="modelSaveForm" class="stack" style="gap:10px;">
+            <label class="formlabel">اسم نموذج العقد *<input name="label" required placeholder="مثال: بيع عقار سكني — صياغة المكتب المعتادة" /></label>
+            <label class="formlabel">نوع العقد
+              <select name="type_label">
+                ${actTypes.map((t) => `<option value="${esc(t)}" ${t === currentType ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+              </select>
+            </label>
+          </form>
         `,
-        footHtml: `<button class="btn primary" type="submit" form="tplSaveForm">حفظ القالب</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+        footHtml: `<button class="btn primary" type="submit" form="modelSaveForm">حفظ النموذج</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
         onMount(content, { setError, close }) {
-          content.querySelector('#tplSaveForm').onsubmit = async (ev) => {
+          content.querySelector('#modelSaveForm').onsubmit = async (ev) => {
             ev.preventDefault();
             try {
-              const label = String(new FormData(ev.currentTarget).get('label') || '');
-              const res = await CE.call('modele_save', { depot_id: getState().depotId, label });
+              const fd = new FormData(ev.currentTarget);
+              const label = String(fd.get('label') || '').trim();
+              const type_label = String(fd.get('type_label') || '').trim();
+              const res = await CE.call('modele_save', { depot_id: getState().depotId, label, type_label });
               getState().meta.modeles = res.modeles;
-              toast('تم حفظ القالب في مكتبة النماذج');
+              toast('تم حفظ النموذج في «نماذج العقود»');
               close();
+              if (onSaved) await onSaved(res.modele);
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+        },
+      });
+    }
+
+    async function openModelEditorModal(modele, onSaved) {
+      const isEdit = !!(modele && modele.id);
+      const actTypes = (getState().meta && getState().meta.act_types) || ['عام'];
+      const defaultType = isEdit ? modele.type_label : actTypes[0] || 'عام';
+      const defaultMd = isEdit
+        ? modele.markdown || ''
+        : '# تمهيد\nحُرر هذا العقد بين [الطرف الأول] و[الطرف الثاني].\n\n# محل العقد\nاتفق الطرفان على [موضوع العقد].\n';
+      openModal({
+        title: isEdit ? `تحرير نموذج العقد: ${modele.label}` : 'إنشاء نموذج عقد جديد',
+        icon: 'list',
+        wide: true,
+        bodyHtml: `
+          <p class="explain">هذا <strong>نموذج عقد</strong> يحدّد البنود والصياغة والمتغيرات بصيغة <code># عنوان البند</code> و<code>[اسم المتغير]</code>. تعديله لا يغيّر المسوّدات السابقة ولا يمسّ قالب Word المرجعي الموحّد.</p>
+          <form id="modelEditorForm" class="stack" style="gap:10px;">
+            <div class="ce-form-grid">
+              <label class="formlabel">اسم النموذج *<input name="label" required value="${esc(isEdit ? modele.label : '')}" placeholder="مثال: عقد إيجار تجاري — بنود المكتب" /></label>
+              <label class="formlabel">نوع العقد
+                <select name="type_label">
+                  ${actTypes.map((t) => `<option value="${esc(t)}" ${t === defaultType ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+                  ${!actTypes.includes(defaultType) ? `<option value="${esc(defaultType)}" selected>${esc(defaultType)}</option>` : ''}
+                </select>
+              </label>
+            </div>
+            <div class="inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div class="inline" style="gap:6px;">
+                <button class="btn outline small" type="button" id="mdlInsClause">+ بند</button>
+                <button class="btn outline small" type="button" id="mdlInsVar">+ [متغير]</button>
+              </div>
+              <span class="muted" id="mdlStats" style="font-size:12.5px;"></span>
+            </div>
+            <textarea name="markdown" id="mdlMarkdown" class="ce-md-area" style="min-height:280px;" required>${esc(defaultMd)}</textarea>
+          </form>
+        `,
+        footHtml: `<button class="btn primary" type="submit" form="modelEditorForm">${isEdit ? 'حفظ التعديلات على النموذج' : 'حفظ النموذج الجديد'}</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+        onMount(content, { setError, close }) {
+          const area = content.querySelector('#mdlMarkdown');
+          const stats = content.querySelector('#mdlStats');
+          const updateStats = () => {
+            const text = area.value || '';
+            const clausesCount = (text.match(/^#\s+.+$/gm) || []).length;
+            const varsSet = new Set();
+            const re = /\[([^\[\]\n]{1,60})\]/g;
+            let m;
+            while ((m = re.exec(text)) !== null) varsSet.add(m[1].trim());
+            stats.textContent = `${clausesCount} بند · ${varsSet.size} متغير فريد`;
+          };
+          updateStats();
+          area.oninput = updateStats;
+
+          content.querySelector('#mdlInsClause').onclick = () => {
+            area.value += (area.value.endsWith('\n') ? '\n' : '\n\n') + '# عنوان البند الجديد\nنص البند مع [اسم المتغير].\n';
+            updateStats();
+            area.focus();
+          };
+          content.querySelector('#mdlInsVar').onclick = () => {
+            const start = area.selectionStart || area.value.length;
+            const end = area.selectionEnd || start;
+            const tok = '[اسم المتغير]';
+            area.value = area.value.slice(0, start) + tok + area.value.slice(end);
+            updateStats();
+            area.focus();
+            area.setSelectionRange(start + 1, start + tok.length - 1);
+          };
+
+          content.querySelector('#modelEditorForm').onsubmit = async (ev) => {
+            ev.preventDefault();
+            try {
+              const fd = new FormData(ev.currentTarget);
+              const payload = {
+                label: String(fd.get('label') || '').trim(),
+                type_label: String(fd.get('type_label') || '').trim(),
+                markdown: area.value,
+              };
+              const res = isEdit
+                ? await CE.call('modele_update', { modele_id: modele.id, ...payload })
+                : await CE.call('modele_create', payload);
+              getState().meta.modeles = res.modeles;
+              toast(isEdit ? 'تم تحديث نموذج العقد' : 'تم إنشاء نموذج العقد وحفظه');
+              close();
+              if (onSaved) await onSaved(res.modele);
             } catch (err) {
               setError(err.message);
             }
@@ -828,7 +929,8 @@
       openPartiesModal,
       triggerDocxImport,
       handleDocxImportFile,
-      openSaveTemplateModal,
+      openSaveModelModal,
+      openModelEditorModal,
       openClauseLibraryModal,
       openBackupModal,
       handleBackupVerifyFile,

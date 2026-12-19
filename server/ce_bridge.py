@@ -30,6 +30,7 @@ from ce import (  # noqa: E402
     editor_ops,
     lifecycle,
     library,
+    modele_manager,
     party_registry,
 )
 from ce.service import Engine, EngineError  # noqa: E402
@@ -132,10 +133,7 @@ class BridgeDispatcher:
             "grammar_roles": [{"key": k, "label": v} for k, v in arabic_linguist.ROLE_LABELS_AR.items()],
             "party_kinds": [{"key": k, "label": v} for k, v in party_registry.KIND_LABELS_AR.items()],
             "act_types": self.engine.type_labels(),
-            "modeles": [
-                {"id": m["id"], "label": m["label"], "type_acte_id": m["type_acte_id"]}
-                for m in self.engine.modeles.all()
-            ],
+            "modeles": modele_manager.list_modeles(self.engine),
             "office": {
                 k: office.get(k, "")
                 for k in (
@@ -169,6 +167,7 @@ class BridgeDispatcher:
             "review_queue": self.engine.review_queue(),
             "reception": self.engine.reception_overview(),
             "parity": self.engine.parity(),
+            "modeles_count": len(self.engine.modeles.all()),
             "audit": {"ok": audit_ok, "message": audit_msg},
             "numbering": self.engine.verify_numbering_chain(),
             "monthly": self.engine.monthly_report(),
@@ -306,10 +305,7 @@ class BridgeDispatcher:
             {"key": d.key, "label": d.label, "group": d.group, "doc_type": d.doc_type}
             for d in library.DOC_TYPES if d.key in installed
         ]
-        view["modeles"] = [
-            {"id": m["id"], "label": m["label"], "type_acte_id": m["type_acte_id"], "markdown": m["markdown"]}
-            for m in self.engine.modeles.all()
-        ]
+        view["modeles"] = modele_manager.list_modeles(self.engine)
         view["office"] = self.engine.office.get_office()
         return view
 
@@ -504,23 +500,43 @@ class BridgeDispatcher:
         self.engine.save_draft(int(depot_id), str(markdown), reason=f"استيراد Word: {filename}")
         return self.op_depot_detail(depot_id=int(depot_id))
 
-    def op_modele_save(self, depot_id: int, label: str) -> dict[str, Any]:
-        """Save current draft structure as a reusable template (values stripped)."""
-        acte, draft = self._require_draft(depot_id)
-        clean_label = str(label or "").strip()
-        if not clean_label:
-            raise EngineError("أدخل اسم القالب")
-        depot = self.engine.depot(int(depot_id))
-        type_row = self.engine.types.get(depot["type_acte_id"]) or {"label_ar": "عام"}
-        mid = self.engine.create_modele(type_row["label_ar"], clean_label, draft["markdown"])
-        self.engine.audit.append("local", "modele.create", "act_modele", mid, clean_label, "REQ-DATA-01")
-        return {"id": mid, "modeles": self.op_meta()["modeles"]}
+    # ------------------------------------------------------------ Contract Models (act_modele, distinct from fixed .docx templates)
+    def op_modeles_list(self, query: str = "", type_label: str = "") -> dict[str, Any]:
+        return {"rows": modele_manager.list_modeles(self.engine, query=str(query), type_label=str(type_label))}
+
+    def op_modele_get(self, modele_id: int) -> dict[str, Any]:
+        return modele_manager.get_modele(self.engine, int(modele_id))
+
+    def op_modele_create(
+        self, type_label: str, label: str, markdown: str, direction: str = "RTL"
+    ) -> dict[str, Any]:
+        rec = modele_manager.create_modele(
+            self.engine, str(type_label), str(label), str(markdown), direction=str(direction or "RTL")
+        )
+        return {"modele": rec, "modeles": modele_manager.list_modeles(self.engine)}
+
+    def op_modele_update(
+        self, modele_id: int, label: str | None = None, type_label: str | None = None, markdown: str | None = None
+    ) -> dict[str, Any]:
+        rec = modele_manager.update_modele(
+            self.engine, int(modele_id), label=label, type_label=type_label, markdown=markdown
+        )
+        return {"modele": rec, "modeles": modele_manager.list_modeles(self.engine)}
+
+    def op_modele_duplicate(self, modele_id: int, new_label: str = "") -> dict[str, Any]:
+        rec = modele_manager.duplicate_modele(self.engine, int(modele_id), new_label=str(new_label or ""))
+        return {"modele": rec, "modeles": modele_manager.list_modeles(self.engine)}
+
+    def op_modele_save(self, depot_id: int, label: str, type_label: str = "") -> dict[str, Any]:
+        """Save current draft structure as a reusable contract model (values stripped, unrelated to .docx template)."""
+        rec = modele_manager.save_from_draft(
+            self.engine, int(depot_id), str(label), type_label=str(type_label or "")
+        )
+        return {"id": rec["id"], "modele": rec, "modeles": modele_manager.list_modeles(self.engine)}
 
     def op_modele_delete(self, modele_id: int) -> dict[str, Any]:
-        mid = int(modele_id)
-        self.engine.modeles.delete(mid)
-        self.engine.audit.append("local", "modele.delete", "act_modele", mid, "deleted", "REQ-AUD-01")
-        return {"modeles": self.op_meta()["modeles"]}
+        modele_manager.delete_modele(self.engine, int(modele_id))
+        return {"modeles": modele_manager.list_modeles(self.engine)}
 
     def op_search_clauses(self, query: str = "", limit: int = 40) -> dict[str, Any]:
         return {"rows": self.engine.search_clauses(str(query), limit=int(limit))}

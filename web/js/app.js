@@ -19,6 +19,7 @@
     zoom: 1,
     activeClausePos: 0,
     receptionFilter: { query: '', state: '', only_missing: false },
+    modelsFilter: { query: '', type_label: '' },
     attachTarget: null,
     alignOptions: ['right', 'justify', 'center', 'left'],
   };
@@ -68,6 +69,8 @@
         await renderReception(root);
       } else if (state.screen === 'editor') {
         await renderEditor(root);
+      } else if (state.screen === 'models') {
+        await renderModels(root);
       } else if (state.screen === 'library') {
         await renderLibrary(root);
       } else if (state.screen === 'settings') {
@@ -122,10 +125,15 @@
               <strong>${rec.total}</strong>
               <small>${rec.with_missing} بنواقص · ${rec.stale} متأخرة</small>
             </div>
+            <div class="ce-kpi">
+              <span>نماذج العقود</span>
+              <strong>${data.modeles_count != null ? data.modeles_count : (state.meta.modeles || []).length}</strong>
+              <small>بنود وصياغات قابلة للحفظ</small>
+            </div>
             <div class="ce-kpi ${parity.all_identical ? 'ok' : 'warn'}">
-              <span>مكتبة القوالب</span>
+              <span>قوالب Word الرسمية</span>
               <strong>${parity.installed || 0} / ${parity.extracted_files || 0}</strong>
-              <small>${parity.all_identical ? 'متطابقة بايت-ببايت (SHA-256)' : 'تحتاج تثبيت أو تحقق'}</small>
+              <small>${parity.all_identical ? 'ثابتة ومطابقة (SHA-256)' : 'تحتاج تثبيت أو تحقق'}</small>
             </div>
             <div class="ce-kpi ${auditOk && numOk ? 'ok' : 'warn'}">
               <span>سلامة السلاسل</span>
@@ -474,7 +482,8 @@
               ${draft ? `<button type="button" id="toolLinguist">${ic('checkCircle', 17)}<span>المساعد اللغوي المحلي</span></button>` : ''}
               ${draft && !isFrozen ? `<button type="button" id="toolImportDocx">${ic('upload', 17)}<span>استيراد Word</span></button>` : ''}
               ${draft && !isFrozen ? `<button type="button" id="toolClauseLib">${ic('list', 17)}<span>مكتبة البنود</span></button>` : ''}
-              ${draft ? `<button type="button" id="toolSaveTpl">${ic('grid', 17)}<span>حفظ كقالب</span></button>` : ''}
+              ${draft ? `<button type="button" id="toolSaveModel">${ic('list', 17)}<span>حفظ كنموذج عقد</span></button>` : ''}
+              <button type="button" id="toolGoModels">${ic('grid', 17)}<span>إدارة نماذج العقود</span></button>
               <button type="button" id="toolBackup">${ic('save', 17)}<span>النسخ الاحتياطي والتدقيق</span></button>
             </div>
             <div class="toolgroup">
@@ -674,18 +683,21 @@
         <div class="paper" style="min-height:auto;zoom:${state.zoom};">
           <div class="paperTitle">بدء صياغة المسوّدة</div>
           <div class="ornament">◆</div>
-          <p class="explain" style="text-align:center;">اختر نموذج عقد جاهز من المحرك أو ابدأ نصًا فارغًا بصيغة <code># بند</code> و<code>[اسم المتغير]</code>.</p>
+          <p class="explain" style="text-align:center;">اختر <strong>نموذج عقد</strong> جاهز (بنود وصياغة محفوظة في المحرك) أو ابدأ نصًا فارغًا بصيغة <code># بند</code> و<code>[اسم المتغير]</code>.</p>
           <div class="cardgrid" style="margin-top:18px;">
             ${(detail.modeles || []).map((m) => `
               <button class="tpl" type="button" data-start-modele="${m.id}">
                 <span class="badgeIcon">${ic('doc', 19)}</span>
-                <span><strong>${esc(m.label)}</strong><small>نموذج معتمد في قاعدة البيانات</small></span>
+                <span><strong>${esc(m.label)}</strong><small>${esc(m.type_label || 'نموذج عقد')} · ${m.clause_count || 0} بند · ${m.variable_count || 0} متغير</small></span>
               </button>
             `).join('')}
             <button class="tpl" type="button" data-start-blank="1">
               <span class="badgeIcon">${ic('plus', 19)}</span>
               <span><strong>مسوّدة جديدة فارغة</strong><small>ابدأ كتابة البنود والمتغيرات مباشرة</small></span>
             </button>
+          </div>
+          <div style="text-align:center;margin-top:14px;">
+            <button class="btn outline small" type="button" id="goModelsFromStart">${ic('list', 14)}<span>إدارة نماذج العقود</span></button>
           </div>
         </div>
       `;
@@ -899,6 +911,7 @@
   }
 
   function bindEditorEvents(root, detail, isFrozen) {
+    const bindClick = (selId, fn) => { const el = root.querySelector(selId); if (el) el.onclick = fn; };
     const sel = root.querySelector('#activeDepotSel');
     if (sel) sel.onchange = () => navigate('editor', sel.value);
 
@@ -1243,6 +1256,7 @@
     }
 
     // Start draft buttons
+    bindClick('#goModelsFromStart', () => navigate('models'));
     root.querySelectorAll('[data-start-modele]').forEach((btn) => {
       btn.onclick = async () => {
         try {
@@ -1413,14 +1427,14 @@
     };
 
     // Right rail tool buttons (full parity)
-    const bindClick = (selId, fn) => { const el = root.querySelector(selId); if (el) el.onclick = fn; };
     bindClick('#toolSource', () => { state.editorMode = 'markdown'; renderEditor(root); });
     bindClick('#toolParties', () => features.openPartiesModal());
     bindClick('#toolGrammar', () => features.openGrammarModal());
     bindClick('#toolLinguist', () => features.openLinguistModal());
     bindClick('#toolImportDocx', () => features.triggerDocxImport());
     bindClick('#toolClauseLib', () => features.openClauseLibraryModal());
-    bindClick('#toolSaveTpl', () => features.openSaveTemplateModal());
+    bindClick('#toolSaveModel', () => features.openSaveModelModal());
+    bindClick('#toolGoModels', () => navigate('models'));
     bindClick('#toolBackup', () => features.openBackupModal());
     bindClick('#toolLifecycle', () => { state.editorMode = 'lifecycle'; renderEditor(root); });
     bindClick('#toolSnapshots', () => openSnapshotsModal(detail));
@@ -1433,7 +1447,142 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* 4. LIBRARY (مكتبة القوالب الحقيقية 26 نوعًا)                         */
+  /* 4. MODELS (نماذج العقود — البنود والصياغة، مستقلة عن قالب Word)     */
+  /* ------------------------------------------------------------------ */
+  async function renderModels(root) {
+    const f = state.modelsFilter;
+    const data = await CE.call('modeles_list', { query: f.query, type_label: f.type_label });
+    const rows = data.rows || [];
+    const actTypes = (state.meta && state.meta.act_types) || [];
+
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner">
+          <div class="ce-head">
+            <div>
+              <h1>نماذج العقود</h1>
+              <p>مكتبة البنود والصياغات القانونية القابلة للإنشاء والتعديل والحفظ وإعادة الاستخدام في المسوّدات</p>
+            </div>
+            <div class="ce-actions">
+              <button class="btn outline" type="button" id="mdlGoLibrary">${ic('doc', 15)}<span>عرض القالب المرجعي (Word)</span></button>
+              <button class="btn primary" type="button" id="mdlNewBtn">${ic('plus', 15)}<span>نموذج عقد جديد</span></button>
+            </div>
+          </div>
+
+          <div class="notice" style="margin-bottom:14px;">
+            <strong>فصل واضح بين المفهومين:</strong>
+            «<strong>النموذج</strong>» هنا هو نصّ العقد وبنوده (<code># بند</code> و<code>[متغير]</code>) ويُدار بالكامل من هنا دون أي قيم شخصية.
+            أما «<strong>القالب المرجعي</strong>» فهو إطار Word الرسمي الموحّد في محرك Python (الترويسة والخاتمة والخطوط) ولا يتغيّر إلا برمجيًا أو خارج البرنامج.
+          </div>
+
+          <div class="ce-card">
+            <div class="ce-filters">
+              <input type="search" id="mdlSearch" placeholder="ابحث باسم النموذج أو بنوده أو متغيراته…" value="${esc(f.query)}" />
+              <select id="mdlTypeFilter">
+                <option value="">كل أنواع العقود</option>
+                ${actTypes.map((t) => `<option value="${esc(t)}" ${f.type_label === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+              </select>
+              <button class="btn outline small" type="button" id="mdlApplyFilter">${ic('search', 15)}<span>تصفية</span></button>
+            </div>
+
+            ${
+              rows.length
+                ? `<div class="ce-table-wrap">
+                    <table class="ce-table">
+                      <thead>
+                        <tr>
+                          <th>اسم النموذج</th>
+                          <th>نوع العقد</th>
+                          <th>البنود</th>
+                          <th>المتغيرات</th>
+                          <th>المصدر</th>
+                          <th>المسوّدات المرتبطة</th>
+                          <th>إجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${rows.map((m) => `
+                          <tr>
+                            <td>
+                              <strong>${esc(m.label)}</strong>
+                              <div class="muted" style="font-size:12px;">${esc((m.variables || []).slice(0, 4).join(' · ') || 'بلا متغيرات')}${(m.variables || []).length > 4 ? ' …' : ''}</div>
+                            </td>
+                            <td>${esc(m.type_label)}</td>
+                            <td>${m.clause_count || 0}</td>
+                            <td>${m.variable_count || 0}</td>
+                            <td><span class="ce-tag ${m.source === 'local' ? 'ok' : ''}">${m.source === 'local' ? 'محلي' : 'افتراضي'}</span></td>
+                            <td>${m.drafts_count ? `<span class="ce-tag warn">${m.drafts_count}</span>` : '<span class="muted">0</span>'}</td>
+                            <td>
+                              <div class="inline" style="gap:6px;">
+                                <button class="btn outline small" type="button" data-mdl-edit="${m.id}">تحرير</button>
+                                <button class="btn outline small" type="button" data-mdl-dup="${m.id}">نسخ</button>
+                                <button class="btn outline small redText" type="button" data-mdl-del="${m.id}" ${m.drafts_count ? 'title="مرتبط بمسوّدات قائمة — لا يمكن حذفه"' : ''}>حذف</button>
+                              </div>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>`
+                : `<div class="ce-empty">لا توجد نماذج عقود مطابقة. انقر «نموذج عقد جديد» أو احفظ صياغة من محرر الملف.</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    const applyFilter = () => {
+      state.modelsFilter.query = root.querySelector('#mdlSearch').value.trim();
+      state.modelsFilter.type_label = root.querySelector('#mdlTypeFilter').value;
+      renderModels(root);
+    };
+    root.querySelector('#mdlApplyFilter').onclick = applyFilter;
+    root.querySelector('#mdlTypeFilter').onchange = applyFilter;
+    root.querySelector('#mdlSearch').onkeydown = (ev) => { if (ev.key === 'Enter') applyFilter(); };
+    root.querySelector('#mdlGoLibrary').onclick = () => navigate('library');
+    root.querySelector('#mdlNewBtn').onclick = () => features.openModelEditorModal(null, () => renderModels(root));
+
+    root.querySelectorAll('[data-mdl-edit]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const item = await CE.call('modele_get', { modele_id: Number(btn.dataset.mdlEdit) });
+          features.openModelEditorModal(item, () => renderModels(root));
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-mdl-dup]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await CE.call('modele_duplicate', { modele_id: Number(btn.dataset.mdlDup) });
+          state.meta.modeles = res.modeles;
+          toast('تم نسخ نموذج العقد');
+          await renderModels(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-mdl-del]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!window.confirm('هل تريد حذف هذا النموذج؟ لا تتأثر قوالب Word المرجعية أبدًا.')) return;
+        try {
+          const res = await CE.call('modele_delete', { modele_id: Number(btn.dataset.mdlDel) });
+          state.meta.modeles = res.modeles;
+          toast('تم حذف نموذج العقد');
+          await renderModels(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 5. LIBRARY (القوالب المرجعية الرسمية الثابتة — Word .docx)           */
   /* ------------------------------------------------------------------ */
   async function renderLibrary(root) {
     const data = await CE.call('library');
@@ -1445,12 +1594,19 @@
         <div class="ce-screen-inner">
           <div class="ce-head">
             <div>
-              <h1>مكتبة القوالب المرجعية</h1>
+              <h1>القوالب المرجعية الرسمية (ثابتة)</h1>
               <p>${esc(p.reconciliation || '')}</p>
             </div>
             <div class="ce-actions">
+              <button class="btn outline" type="button" id="libGoModels">${ic('list', 15)}<span>إدارة نماذج العقود</span></button>
               <button class="btn primary" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق SHA-256</span></button>
             </div>
+          </div>
+
+          <div class="notice warm" style="margin-bottom:14px;">
+            <strong>للقراءة والتحقق فقط:</strong>
+            القالب المرجعي موحّد وثابت في محرك Python (ملفات <code>.docx</code> الرسمية للترويسة والإطار والخاتمة)، ولا يتغيّر من داخل البرنامج — تعديله يتم برمجيًا أو خارج البرنامج فقط.
+            لإضافة أو تعديل <strong>صياغة العقود وبنودها</strong> استخدم شاشة <strong>نماذج العقود</strong>.
           </div>
 
           <div class="ce-kpis">
@@ -1486,6 +1642,7 @@
       </div>
     `;
 
+    root.querySelector('#libGoModels').onclick = () => navigate('models');
     root.querySelector('#libInstall').onclick = async () => {
       try {
         await CE.call('install_library');
