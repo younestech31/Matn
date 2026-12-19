@@ -205,7 +205,7 @@ class DashboardPage(QWidget):
         reception = eng.reception_overview()
         ready_drafts = len(eng.drafts_ready())
         tiles = [("عدد الملفات", str(len(depots)), "إيداع مسجّل"),
-                 ("مسوّدات جاهزة", str(ready_drafts), "للإحالة إلى المراجعة"),
+                 ("مسوّدات جاهزة", str(ready_drafts), "لتحميل نسخة العمل والاعتماد"),
                  ("ناقصة الوثائق", str(reception["with_missing"]), "تحتاج متابعة"),
                  ("متأخرة", str(reception["stale"]),
                   f"انتظار أطول من {reception['stale_days']} أيام"),
@@ -256,15 +256,12 @@ class DashboardPage(QWidget):
         bad: list[str] = []
         finals = 0
         for d in depots:
-            acte = eng.actes.by_depot(d["id"])
-            if not acte:
-                continue
-            for f in eng.files.for_acte(acte["id"]):
+            for f in eng.files.for_depot(d["id"], mode="official"):
                 if f["unresolved"]:
                     bad.append(f"{f['original_name']} → رموز غير محلولة")
                 if not f["sha256"]:
                     bad.append(f"{f['original_name']} → بلا بصمة")
-            if eng.attestations.by_acte(acte["id"]):
+            if eng.attestations.by_depot(d["id"]):
                 finals += 1
         lines = []
         if not (eng.office.get_office()["name_ar"] or "").strip():
@@ -1016,15 +1013,19 @@ class FilePage(QWidget):
 
     def _refresh_index(self, view: dict) -> None:
         acte = view["acte"]
-        self.index_button.setEnabled(acte is None)
+        is_approved = bool(view["depot"].get("is_approved"))
+        self.index_button.setEnabled(acte is None and is_approved)
         if acte:
             self.index_info.setText(
                 f"مفهرس: {acte['repertoire']} — تاريخ {acte['act_date']} — "
                 f"{acte['pages']} صفحة — {acte['copies']} نسخة")
+        elif not is_approved:
+            self.index_info.setText("قبل الفهرسة: اعتمد المسوّدة الموقّعة أولًا")
         else:
             missing = view["missing_documents"]
             self.index_info.setText(
-                "قبل الفهرسة: أكمل الوثائق" + (f" (ناقص {len(missing)})" if missing else ""))
+                "جاهز للفهرسة" if not missing
+                else f"قبل الفهرسة: أكمل الوثائق (ناقص {len(missing)})")
 
     def do_index(self) -> None:
         eng = self.win.engine
@@ -1075,7 +1076,7 @@ class FilePage(QWidget):
             return
         eng = self.win.engine
         try:
-            rows = eng.snapshot_history(self.depot_id) if eng.actes.by_depot(self.depot_id) else []
+            rows = eng.snapshot_history(self.depot_id) if eng.brouillons.by_depot(self.depot_id) else []
         except EngineError:
             rows = []
         self.snap_table.setRowCount(len(rows))
@@ -1179,8 +1180,7 @@ class FilePage(QWidget):
         eng = self.win.engine
         text = self.editor.toPlainText()
         try:
-            if eng.actes.by_depot(self.depot_id) and eng.brouillons.by_acte(
-                    eng.actes.by_depot(self.depot_id)["id"]):
+            if eng.brouillons.by_depot(self.depot_id):
                 eng.save_draft(self.depot_id, text)
             else:
                 eng.start_draft(self.depot_id, markdown=text)
@@ -1209,11 +1209,7 @@ class FilePage(QWidget):
 
     def validate(self) -> None:
         eng = self.win.engine
-        acte = eng.actes.by_depot(self.depot_id)
-        if not acte:
-            msg(self, "يجب الفهرسة أولًا", "warn")
-            return
-        draft = eng.brouillons.by_acte(acte["id"])
+        draft = eng.brouillons.by_depot(self.depot_id)
         if not draft:
             msg(self, "لا توجد مسوّدة", "warn")
             return
@@ -1312,10 +1308,6 @@ class FilePage(QWidget):
     def do_approve(self) -> None:
         eng = self.win.engine
         try:
-            eng.advance(self.depot_id, lifecycle.REVIEW)
-        except EngineError:
-            pass
-        try:
             result = eng.approve(self.depot_id)
             msg(self, f"تم الاعتماد — إشهاد {result['attestation']['number']}")
         except EngineError as exc:
@@ -1335,8 +1327,7 @@ class FilePage(QWidget):
 
     def do_export_pdf(self) -> None:
         eng = self.win.engine
-        acte = eng.actes.by_depot(self.depot_id)
-        files = eng.files.for_acte(acte["id"]) if acte else []
+        files = eng.files.for_depot(self.depot_id, mode="official")
         if not files:
             msg(self, "صدّر DOCX أولًا", "warn")
             return
@@ -1351,8 +1342,7 @@ class FilePage(QWidget):
     def save_copy(self) -> None:
         eng = self.win.engine
         r = self.files_table.currentRow()
-        acte = eng.actes.by_depot(self.depot_id)
-        files = eng.files.for_acte(acte["id"]) if acte else []
+        files = eng.files.for_depot(self.depot_id, mode="official")
         if r < 0 or r >= len(files):
             msg(self, "اختر ملفًا", "warn")
             return
@@ -1511,7 +1501,7 @@ class FilePage(QWidget):
 # 4. library
 # --------------------------------------------------------------------------- #
 class ReviewPage(QWidget):
-    """طابور المراجعة: من ينتظر، وهل يُعتمد الآن، ولماذا لا."""
+    """طابور الاعتماد: أي مسوّدة جاهزة بعد تحميل نسخة العمل وتوقيع الأطراف."""
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -1520,8 +1510,8 @@ class ReviewPage(QWidget):
         lay.setContentsMargins(22, 20, 22, 20)
         lay.setSpacing(14)
 
-        self.card = Card("طابور المراجعة",
-                         "الاعتماد لا يتم إلا من هنا أو من الملف — والرفض يحتاج سببًا مكتوبًا")
+        self.card = Card("طابور الاعتماد",
+                         "المسوّدات الجاهزة للاعتماد بعد تحميل نسخة العمل للمراجعة وتوقيعها")
         self.tbl = table(["المرجع", "الأطراف", "النوع", "الاستلام", "الإصدار", "الحكم"],
                          stretch_column=1)
         self.tbl.itemSelectionChanged.connect(self.on_select)
@@ -1531,7 +1521,7 @@ class ReviewPage(QWidget):
         row_btns = QHBoxLayout()
         row_btns.addWidget(button("تحديث", on_click=self.refresh))
         row_btns.addWidget(button("فتح الملف", on_click=self.open_file))
-        row_btns.addWidget(button("إعادة للمحرّر…", on_click=self.return_to_author))
+        row_btns.addWidget(button("تحميل نسخة العمل", on_click=self.download_working_copy))
         self.approve_button = button("اعتماد", primary=True, on_click=self.approve)
         row_btns.addWidget(self.approve_button)
         self.card.add_layout(row_btns)
@@ -1554,11 +1544,11 @@ class ReviewPage(QWidget):
 
     def refresh(self) -> None:
         eng = self.win.engine
-        queue = eng.review_queue()
+        queue = eng.approval_queue()
         self.tbl.blockSignals(True)
         self.tbl.setRowCount(queue["count"])
         for r, row in enumerate(queue["rows"]):
-            verdict = "جاهز للاعتماد" if row["approvable"] else "مرفوض: " + \
+            verdict = "جاهز للاعتماد" if row["approvable"] else "بانتظار: " + \
                 " | ".join(row["blocking"])[:120]
             cells = [str(row["ref_no"]), f"{row['party1']} / {row['party2']}",
                      row["type_label"], str(row["received_at"] or "—"),
@@ -1574,10 +1564,9 @@ class ReviewPage(QWidget):
                 self.tbl.setItem(r, c, item)
         self.tbl.blockSignals(False)
         self.state.setText(
-            f"{queue['count']} ملفًا في المراجعة — منها {queue['ready']} جاهز للاعتماد"
-            if queue["count"] else "لا ملفات في المراجعة")
+            f"{queue['count']} ملفًا قيد التحرير — منها {queue['ready']} جاهز للاعتماد"
+            if queue["count"] else "لا مسوّدات تنتظر الاعتماد")
         if queue["count"] and self.tbl.currentRow() < 0:
-            # أول صف محدَّد ابتداءً: المراجع يرى فحوصه بلا نقرة إضافية
             self.tbl.setCurrentCell(0, 0)
         self.on_select()
 
@@ -1589,14 +1578,14 @@ class ReviewPage(QWidget):
             self.approve_button.setEnabled(False)
             return
         depot = int(item.data(Qt.UserRole))
-        row = next((x for x in self.win.engine.review_queue()["rows"]
+        row = next((x for x in self.win.engine.approval_queue()["rows"]
                     if x["depot_id"] == depot), None)
         if row is None:
             self.checks.setRowCount(0)
             return
         labels = {"ok": "سليم", "warning": "تنبيه", "error": "مانع"}
         names = {"variables": "المتغيرات", "render": "تصيير القالب",
-                 "documents": "وثائق الملف", "attestation": "الإصدار"}
+                 "documents": "وثائق الملف", "working_copy": "نسخة العمل", "attestation": "الإصدار"}
         rows = [[names.get(c["code"], c["code"]), labels.get(c["status"], c["status"]),
                  c["message"]] for c in row["checks"]]
         set_rows(self.checks, rows)
@@ -1609,34 +1598,30 @@ class ReviewPage(QWidget):
             return
         self.win.open_file(depot)
 
+    def download_working_copy(self) -> None:
+        depot = self.selected_depot()
+        if depot is None:
+            return
+        try:
+            wc = self.win.engine.download_working_copy(depot)
+        except EngineError as exc:
+            msg(self, str(exc), "warn")
+            return
+        msg(self, f"تم إعداد نسخة العمل للمراجعة: {wc['original_name']}")
+        self.refresh()
+
     def approve(self) -> None:
         depot = self.selected_depot()
         if depot is None:
             return
-        if not ask(self, "اعتماد هذا الملف؟ سيُقفل الإصدار وتُختم بصمته."):
+        if not ask(self, "اعتماد النسخة الموقّعة؟ سيُقفل الإصدار وتُختم بصمته وتُفتح الفهرسة."):
             return
         try:
-            result = self.win.engine.approve_from_queue(depot, signer="local")
+            result = self.win.engine.approve(depot, signer="local")
         except EngineError as exc:
             msg(self, str(exc), "warn")
             return
         msg(self, f"اعتُمد الملف — إشهاد {result['attestation']['number']}")
-        self.refresh()
-
-    def return_to_author(self) -> None:
-        depot = self.selected_depot()
-        if depot is None:
-            return
-        text, ok = QInputDialog.getMultiLineText(
-            self, "إعادة إلى المحرّر",
-            "ما الذي يجب تصحيحه؟ (السبب يُسجَّل في سجل التدقيق)", "")
-        if not ok:
-            return
-        try:
-            self.win.engine.return_to_author(depot, reason=text)
-        except EngineError as exc:
-            msg(self, str(exc), "warn")
-            return
         self.refresh()
 
 

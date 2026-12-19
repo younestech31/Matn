@@ -48,8 +48,9 @@ def test_depot_listing_budget(engine):
 # OPS-01 — backup ------------------------------------------------------------
 def test_backup_contains_db_vault_and_manifest(engine, tmp_path):
     depot = engine.seed_demo_full()
-    engine.advance(depot, "REVIEW")
+    engine.download_working_copy(depot)
     engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.export_document(depot, "acte")
     out = engine.backup(tmp_path / "backup.zip")
     import json, zipfile
@@ -99,6 +100,9 @@ GOLDEN_DIR = ROOT / "tests" / "golden"
 def test_golden_output_is_stable(engine, key):
     """Frozen text snapshot of each key template with a deterministic context."""
     depot = engine.seed_demo_full()
+    engine.download_working_copy(depot)
+    engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04", pages=7)
     payload, _ = engine.render_preview(depot, key)
     from ce.export import docx_text
     text = "\n".join(t for t in docx_text(payload) if t.strip())
@@ -114,7 +118,9 @@ def test_golden_output_is_stable(engine, key):
 
 # LEG-01 — deadlines as tracked obligations ----------------------------------
 def test_compliance_tracks_deadlines_and_flags_risk(engine):
-    depot = engine.seed_demo()
+    depot = engine.seed_demo_full()
+    engine.download_working_copy(depot)
+    engine.approve(depot)
     engine.index_acte(depot, act_date="2025-01-02", pages=3)
     status = engine.compliance_status(window_days=30)
     assert status["items"] and status["items"][0]["days_elapsed"] > 30
@@ -123,8 +129,9 @@ def test_compliance_tracks_deadlines_and_flags_risk(engine):
 
 def test_registration_clears_the_risk_and_report_aggregates(engine):
     depot = engine.seed_demo_full()
-    engine.advance(depot, "REVIEW")
+    engine.download_working_copy(depot)
     engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.export_document(depot, "acte")
     engine.record_registration(depot, "REG-1", "2026-03-10", "محافظة وهران", 100)
     status = engine.compliance_status(window_days=30)
@@ -136,12 +143,12 @@ def test_registration_clears_the_risk_and_report_aggregates(engine):
 # OPS-01 — idempotent export -------------------------------------------------
 def test_export_is_idempotent_for_identical_inputs(engine):
     depot = engine.seed_demo_full()
-    engine.advance(depot, "REVIEW")
+    engine.download_working_copy(depot)
     engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     first = engine.export_document(depot, "extrait")
     second = engine.export_document(depot, "extrait")
     assert second.get("idempotent") is True
     assert first["sha256"] == second["sha256"]
-    acte = engine.actes.by_depot(depot)
-    same = [f for f in engine.files.for_acte(acte["id"]) if f["doc_type"] == "extrait"]
+    same = [f for f in engine.files.for_depot(depot, mode="official") if f["doc_type"] == "extrait"]
     assert len(same) == 1, "no duplicate artefact on retry"

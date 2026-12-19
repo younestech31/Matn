@@ -24,6 +24,9 @@
   function toast(msg, kind) {
     const host = document.getElementById('toaster');
     if (!host) return;
+    while (host.children.length >= 2) {
+      host.firstElementChild.remove();
+    }
     const el = document.createElement('div');
     el.className = 'toast' + (kind === 'error' ? ' error' : '');
     el.innerHTML = `${g.ic(kind === 'error' ? 'warn' : 'checkCircle', 17)}<span>${esc(msg)}</span>`;
@@ -32,7 +35,7 @@
       el.style.opacity = '0';
       el.style.transition = 'opacity .2s';
       setTimeout(() => el.remove(), 220);
-    }, kind === 'error' ? 4600 : 2800);
+    }, kind === 'error' ? 4200 : 2500);
   }
 
   function hydrateIcons(root) {

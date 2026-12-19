@@ -1,11 +1,12 @@
 """Lifecycle state machine, gates and role permissions.
 
-As-Is finding: the reference system has **no single state field** — the state is
-inferred from the presence of artefacts (index number, draft, generated file).
-To-Be (REQ-STATE-01) introduces one reference state with gated transitions, so
-that "ناقص" stops being a decorative label and becomes a blocker.
+New single-user workflow order:
+  DEPOSIT -> (READY) -> DRAFTED -> APPROVED -> INDEXED -> EXPORTED -> REGISTERED -> PUBLISHED -> DELIVERED -> ARCHIVED
 
-Every transition is (a) permission-checked, (b) gate-checked, (c) audited.
+* Authoring starts right after DEPOSIT/READY without pre-indexing.
+* Mandatory REVIEW hop is removed; live readiness checks replace it continuously.
+* Approval (is_approved) can happen before indexing; indexing (is_indexed) is strictly
+  forbidden until approved (one-way invariant: is_indexed => is_approved).
 """
 from __future__ import annotations
 
@@ -15,26 +16,24 @@ from typing import Callable
 # ---------------------------------------------------------------- states
 DEPOSIT = "DEPOSIT"
 READY = "READY"
-INDEXED = "INDEXED"
 DRAFTED = "DRAFTED"
-REVIEW = "REVIEW"
 APPROVED = "APPROVED"
+INDEXED = "INDEXED"
 EXPORTED = "EXPORTED"
 REGISTERED = "REGISTERED"
 PUBLISHED = "PUBLISHED"
 DELIVERED = "DELIVERED"
 ARCHIVED = "ARCHIVED"
 
-ORDER = [DEPOSIT, READY, INDEXED, DRAFTED, REVIEW, APPROVED, EXPORTED,
+ORDER = [DEPOSIT, READY, DRAFTED, APPROVED, INDEXED, EXPORTED,
          REGISTERED, PUBLISHED, DELIVERED, ARCHIVED]
 
 LABELS_AR = {
     DEPOSIT: "إيداع / استقبال",
-    READY: "ملف مكتمل — جاهز للفهرسة",
-    INDEXED: "مفهرس",
-    DRAFTED: "مسوّدة محرَّرة",
-    REVIEW: "قيد المراجعة",
-    APPROVED: "معتمَد (النسخة النهائية مقفولة)",
+    READY: "ملف مكتمل — جاهز للتحرير أو الاعتماد",
+    DRAFTED: "مسوّدة قيد التحرير والمراجعة",
+    APPROVED: "معتمَد (النسخة الموقّعة مقفولة)",
+    INDEXED: "مفهرس في السجل",
     EXPORTED: "مُصدَّر",
     REGISTERED: "مسجَّل",
     PUBLISHED: "مشهَر",
@@ -44,14 +43,14 @@ LABELS_AR = {
 
 # ---------------------------------------------------------------- permissions
 PERMISSIONS = [
-    "deposit.create", "deposit.edit", "draft.edit", "review.submit", "approve",
+    "deposit.create", "deposit.edit", "draft.edit", "approve",
     "export", "integrate", "deliver", "archive", "admin",
 ]
 
 ROLE_PERMISSIONS = {
-    "editor": {"deposit.create", "deposit.edit", "draft.edit", "review.submit"},
-    "reviewer": {"review.submit", "draft.edit"},
-    "approver": {"approve", "export", "review.submit"},
+    "editor": {"deposit.create", "deposit.edit", "draft.edit"},
+    "reviewer": {"draft.edit"},
+    "approver": {"approve", "export"},
     "deliverer": {"integrate", "deliver", "archive"},
     "owner": set(PERMISSIONS),
 }
@@ -66,8 +65,6 @@ class Actor:
     @property
     def permissions(self) -> set[str]:
         if not self.users_enabled:
-            # single-user desktop mode: the local owner holds every right, and
-            # the separation of duties is *declared disabled* (REQ-ROLE-01).
             return set(PERMISSIONS)
         return ROLE_PERMISSIONS.get(self.role, set())
 
@@ -100,22 +97,23 @@ class Transition:
 
 TRANSITIONS: list[Transition] = [
     Transition(DEPOSIT, READY, "deposit.edit", "docs_complete", "تأكيد اكتمال الملف"),
-    Transition(READY, INDEXED, "deposit.edit", "index_ready", "فهرسة العقد"),
-    Transition(INDEXED, DRAFTED, "draft.edit", "draft_exists", "حفظ المسوّدة"),
-    Transition(DRAFTED, REVIEW, "review.submit", "draft_complete", "إحالة للمراجعة"),
-    Transition(REVIEW, DRAFTED, "draft.edit", "always", "إعادة للتعديل"),
-    Transition(REVIEW, APPROVED, "approve", "approvable", "اعتماد النسخة النهائية"),
-    Transition(APPROVED, EXPORTED, "export", "exported_ok", "تصدير الوثائق"),
+    Transition(DEPOSIT, DRAFTED, "draft.edit", "draft_exists", "بدء تحرير المسوّدة"),
+    Transition(READY, DRAFTED, "draft.edit", "draft_exists", "بدء تحرير المسوّدة"),
+    Transition(DRAFTED, APPROVED, "approve", "approvable", "اعتماد النسخة الموقّعة"),
+    Transition(APPROVED, INDEXED, "deposit.edit", "index_ready", "فهرسة العقد في السجل"),
+    Transition(INDEXED, EXPORTED, "export", "exported_ok", "تصدير الوثائق الرسمية"),
     Transition(EXPORTED, REGISTERED, "integrate", "registration_ref", "تسجيل مرجع التسجيل"),
     Transition(REGISTERED, PUBLISHED, "integrate", "publication_ref", "تسجيل مرجع الشهر"),
     Transition(PUBLISHED, DELIVERED, "deliver", "delivery_ref", "تسجيل التسليم"),
     Transition(DELIVERED, ARCHIVED, "archive", "archive_ref", "أرشفة حزمة العقد"),
 ]
 
-# transitions that are always allowed regardless of the linear order
+# transitions that are allowed outside linear order
 SIDE_TRANSITIONS = {
-    (APPROVED, DRAFTED): "open_new_revision",   # requires an explicit reason (AUD-01)
+    (APPROVED, DRAFTED): "open_new_revision",
+    (INDEXED, DRAFTED): "open_new_revision",
 }
+
 
 # ---------------------------------------------------------------- gates
 class Gates:
@@ -124,7 +122,6 @@ class Gates:
     def __init__(self, ctx: dict) -> None:
         self.ctx = ctx
 
-    # documents -----------------------------------------------------------
     def docs_complete(self) -> GateResult:
         missing = self.ctx.get("missing_documents", [])
         reasons = []
@@ -137,6 +134,11 @@ class Gates:
 
     def index_ready(self) -> GateResult:
         reasons = []
+        if not self.ctx.get("is_approved"):
+            reasons.append("يجب اعتماد المسوّدة وتوقيعها قبل الفهرسة")
+        docs_gate = self.docs_complete()
+        if not docs_gate.ok:
+            reasons.extend(docs_gate.reasons)
         if not self.ctx.get("type_acte_id"):
             reasons.append("نوع العقد غير محدد")
         if self.ctx.get("declared_value") in (None, ""):
@@ -155,11 +157,21 @@ class Gates:
     def draft_complete(self) -> GateResult:
         missing = self.ctx.get("unfilled_variables", [])
         reasons = []
+        if not (self.ctx.get("draft_markdown") or "").strip():
+            reasons.append("لا توجد مسوّدة محفوظة")
+        elif not self.ctx.get("clause_count"):
+            reasons.append("المسوّدة لا تحتوي أي بند (#)")
         if missing:
             reasons.append("متغيرات غير معبّأة: " + "، ".join(missing))
         typed = self.ctx.get("typed_errors", [])
         if typed:
             reasons.append("قيم لا تطابق نوعها: " + "، ".join(typed))
+        if self.ctx.get("preamble_present"):
+            reasons.append("نص قبل أول بند (#) — يُضاف في القالب")
+        if self.ctx.get("render_unresolved"):
+            reasons.append("رموز قالب غير محلولة: " + "، ".join(self.ctx["render_unresolved"]))
+        if self.ctx.get("render_empty"):
+            reasons.append("قيم فارغة في رموز إلزامية: " + "، ".join(self.ctx["render_empty"]))
         return GateResult(not reasons, reasons,
                           [w for w in self.ctx.get("draft_warnings", [])])
 
@@ -169,6 +181,10 @@ class Gates:
             return GateResult(
                 False, [f"الإصدار {self.ctx.get('revision_no', 1)} معتمَد مسبقًا — "
                         "افتح إصدارًا جديدًا للتعديل"])
+        if not (self.ctx.get("draft_markdown") or "").strip():
+            reasons.append("لا توجد مسوّدة محفوظة للاعتماد")
+        elif not self.ctx.get("clause_count"):
+            reasons.append("المسوّدة لا تحتوي أي بند (#)")
         if self.ctx.get("render_unresolved"):
             reasons.append("رموز قالب غير محلولة: " + "، ".join(self.ctx["render_unresolved"]))
         if self.ctx.get("render_empty"):
@@ -179,15 +195,22 @@ class Gates:
             reasons.append("نص قبل أول بند (#) — يُضاف في القالب")
         if self.ctx.get("typed_errors"):
             reasons.append("قيم لا تطابق نوعها: " + "، ".join(self.ctx["typed_errors"]))
+        if not self.ctx.get("working_copy_verified"):
+            reasons.append(
+                self.ctx.get("working_copy_reason")
+                or "يجب تحميل نسخة العمل للمراجعة والمطابقة قبل الاعتماد"
+            )
         return GateResult(not reasons, reasons)
 
     def exported_ok(self) -> GateResult:
-        if not self.ctx.get("revision_attested"):
+        if not self.ctx.get("is_approved") or not self.ctx.get("revision_attested"):
             return GateResult(False, [
                 f"الإصدار {self.ctx.get('revision_no', 1)} غير معتمد — "
-                "لا يمكن التصدير قبل اعتماد الإصدار الحالي (REQ-VER-01)"])
+                "لا يمكن التصدير الرسمي قبل اعتماد الإصدار الحالي (REQ-VER-01)"])
+        if not self.ctx.get("is_indexed"):
+            return GateResult(False, ["يجب فهرسة العقد المعتمد قبل تصدير الوثائق الرسمية"])
         if not self.ctx.get("generated_ok"):
-            return GateResult(False, ["لم تُولَّد أي وثيقة سليمة بعد"])
+            return GateResult(False, ["لم تُولَّد أي وثيقة رسمية سليمة بعد"])
         return GateResult(True)
 
     def registration_ref(self) -> GateResult:
@@ -218,7 +241,6 @@ class Lifecycle:
     def __init__(self, context_provider: Callable[[], dict]) -> None:
         self._ctx = context_provider
 
-    # -- queries -----------------------------------------------------------
     @staticmethod
     def transitions_from(state: str) -> list[Transition]:
         return [t for t in TRANSITIONS if t.source == state]

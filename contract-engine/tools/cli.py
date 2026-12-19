@@ -131,14 +131,11 @@ def main(argv=None) -> int:
     restore.add_argument("--to", dest="target", required=True)
     restore.add_argument("--passphrase", default=None)
 
-    review = sub.add_parser("review", help="طابور المراجعة: الاعتماد أو الإعادة بسبب")
+    review = sub.add_parser("review", help="طابور الاعتماد: الجاهزية للاعتماد")
     review.add_argument("--queue", action="store_true")
-    review.add_argument("--submit", type=int, default=None, metavar="DEPOT",
-                        help="إحالة المسوّدة إلى المراجعة")
+    review.add_argument("--working-copy", dest="working_copy_depot", type=int, default=None,
+                        metavar="DEPOT", help="تحميل نسخة العمل للمراجعة")
     review.add_argument("--approve", type=int, default=None, metavar="DEPOT")
-    review.add_argument("--return", dest="return_depot", type=int, default=None,
-                        metavar="DEPOT")
-    review.add_argument("--reason", default="")
     review.add_argument("--signer", default="local")
 
     draft = sub.add_parser("draft", help="المسوّدة: الجاهزية، اللقطات، الاستعادة")
@@ -266,18 +263,16 @@ def _dispatch(parser, args) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0
     elif args.cmd == "review":
-        if args.submit is not None:
-            engine.advance(args.submit, lifecycle.REVIEW)
-            print(f"أُحيل الملف {args.submit} إلى المراجعة", file=sys.stderr)
-        if args.return_depot is not None:
-            engine.return_to_author(args.return_depot, reason=args.reason)
-            print(f"أُعيد الملف {args.return_depot} إلى المحرّر", file=sys.stderr)
+        if args.working_copy_depot is not None:
+            wc = engine.download_working_copy(args.working_copy_depot)
+            print(f"تم توليد نسخة العمل للملف {args.working_copy_depot}: {wc['original_name']}",
+                  file=sys.stderr)
         if args.approve is not None:
-            result = engine.approve_from_queue(args.approve, signer=args.signer)
+            result = engine.approve(args.approve, signer=args.signer)
             print(json.dumps({"attestation": result["attestation"]},
                              ensure_ascii=False, indent=2))
             return 0
-        print(json.dumps(engine.review_queue(), ensure_ascii=False, indent=2))
+        print(json.dumps(engine.approval_queue(), ensure_ascii=False, indent=2))
         return 0
     elif args.cmd == "draft":
         # الرسائل على stderr، وثمرة واحدة JSON على stdout — كي يقرأها البرنامج
@@ -313,9 +308,13 @@ def _dispatch(parser, args) -> int:
         return 0
     elif args.cmd == "flow":
         depot = args.depot_id
-        engine.advance(depot, lifecycle.REVIEW)
+        wc = engine.download_working_copy(depot)
+        print("working copy:", wc["original_name"])
         result = engine.approve(depot, signer="cli")
         print("attestation:", result["attestation"]["number"])
+        if not engine.depot(depot).get("is_indexed"):
+            acte = engine.index_acte(depot)
+            print("indexed:", acte["repertoire"])
         for key in ("acte", "extrait", "publication"):
             row = engine.export_document(depot, key)
             print(f"exported {key}: {row['bytes']:,} bytes sha256={row['sha256'][:16]}…")
@@ -327,8 +326,7 @@ def _dispatch(parser, args) -> int:
         if args.out_dir:
             out = pathlib.Path(args.out_dir)
             out.mkdir(parents=True, exist_ok=True)
-            acte = engine.actes.by_depot(depot)
-            for row in engine.files.for_acte(acte["id"]):
+            for row in engine.files.for_depot(depot, mode="official"):
                 (out / f"{row['doc_type']}_{row['uuid'][:8]}.docx").write_bytes(
                     engine.open_file_bytes(row["id"]))
             print("copies in:", out)

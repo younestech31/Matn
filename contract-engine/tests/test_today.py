@@ -35,7 +35,7 @@ def _ready(engine, depot) -> None:
         engine.attach_document(depot, label, "piece.pdf", b"%PDF-1.4 demo")
     if engine.depot(depot)["state"] == lifecycle.DEPOSIT:
         engine.advance(depot, lifecycle.READY)
-    engine.index_acte(depot, act_date="2026-03-04")
+    engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
     engine.start_draft(depot, markdown=DRAFT)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")
     engine.set_variable(depot, "الثمن", "1200", vtype="amount")
@@ -43,8 +43,10 @@ def _ready(engine, depot) -> None:
 
 def _approved(engine, depot) -> None:
     _ready(engine, depot)
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
+    engine.export_document(depot, "acte")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
 
@@ -65,32 +67,41 @@ def test_missing_documents_are_named_with_a_count(tmp_path):
     assert row["state_label"] == lifecycle.LABELS_AR[lifecycle.DEPOSIT]
 
 
-def test_a_ready_draft_asks_for_review(tmp_path):
+def test_a_ready_draft_asks_for_working_copy_then_approval(tmp_path):
     engine = _engine(tmp_path)
     depot = _depot(engine)
     _ready(engine, depot)
     row = [i for i in engine.work_queue()["items"] if i["kind"] == "draft"][0]
     assert row["depot_id"] == depot
-    assert "إحالة" in row["action"]
+    assert "نسخة العمل" in row["action"]
 
 
-def test_the_review_queue_comes_first_and_says_why(tmp_path):
+def test_the_approve_queue_comes_first_and_says_why(tmp_path):
     engine = _engine(tmp_path)
     ready = _depot(engine)
     _ready(engine, ready)
     awaiting = _depot(engine, party1="طرف ثالث")
     _ready(engine, awaiting)
-    engine.advance(awaiting, lifecycle.REVIEW)
+    engine.download_working_copy(awaiting)
     items = engine.work_queue()["items"]
-    assert items[0]["kind"] == "review"
+    assert items[0]["kind"] == "approve"
     assert items[0]["depot_id"] == awaiting
-    assert "جاهز للاعتماد" in items[0]["reason"]
+    assert "جاهزة للاعتماد" in items[0]["reason"]
 
 
-def test_an_approved_file_asks_for_delivery_then_archive(tmp_path):
+def test_an_approved_file_asks_for_index_then_delivery_then_archive(tmp_path):
     engine = _engine(tmp_path)
     depot = _depot(engine)
-    _approved(engine, depot)          # الاعتماد نفسه يُنتج أصل العقد النهائي
+    _ready(engine, depot)
+    engine.download_working_copy(depot)
+    engine.approve(depot, signer="local")
+    kinds = [i["kind"] for i in engine.work_queue()["items"] if i["depot_id"] == depot]
+    assert kinds == ["index"]
+
+    engine.index_acte(depot, act_date="2026-03-04")
+    engine.export_document(depot, "acte")
+    engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
+    engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     kinds = [i["kind"] for i in engine.work_queue()["items"] if i["depot_id"] == depot]
     assert kinds == ["deliver"]
 

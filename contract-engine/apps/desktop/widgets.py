@@ -11,7 +11,6 @@ STATE_COLORS = {
     "READY": "#1f6f8b",
     "INDEXED": "#2c6e49",
     "DRAFTED": "#2c6e49",
-    "REVIEW": "#a1561b",
     "APPROVED": "#14532d",
     "EXPORTED": "#14532d",
     "REGISTERED": "#334155",

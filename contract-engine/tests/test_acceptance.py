@@ -32,8 +32,9 @@ def _approved(engine: Engine, *, encrypt_first: bool = False) -> int:
     if encrypt_first:
         engine.setup_encryption("passphrase-acceptance")
     depot = engine.seed_demo_full()
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04", pages=7)
     engine.export_document(depot, "acte")
     return depot
 
@@ -328,7 +329,7 @@ def test_permissions_are_enforced_on_operations(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_deleting_the_last_act_is_detected(tmp_path):
     eng = _engine(tmp_path)
-    depot = eng.seed_demo_full()
+    depot = _approved(eng)
     assert depot
     report = eng.verify_numbering_chain()
     assert report["ok"] is True

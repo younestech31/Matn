@@ -33,8 +33,13 @@ PNG_BYTES = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
 def prepared(engine):
     """ملف تجريبي كامل ببيانات وهمية جاهز للاعتماد."""
     depot = engine.seed_demo_full()
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     return depot
+
+
+def _approve_and_index(engine, depot):
+    engine.approve(depot)
+    return engine.index_acte(depot, act_date="2026-03-04", pages=7)
 
 
 # ---------------------------------------------------------------- encryption
@@ -43,7 +48,7 @@ def test_vault_and_pii_are_encrypted_at_rest(engine):
     depot = prepared(engine)
     assert result["scheme"] in {"AES-256-GCM",
                                 "HMAC-SHA256-CTR+EtM (fallback)"}
-    engine.approve(depot)
+    _approve_and_index(engine, depot)
     row = engine.export_document(depot, "acte")
 
     # 1) الملف على القرص مشفّر ولا يبدأ بترويسة DOCX
@@ -93,7 +98,7 @@ def test_pii_written_before_encryption_can_be_migrated(tmp_path):
 def test_locked_vault_cannot_be_read(engine):
     depot = prepared(engine)
     engine.setup_encryption("passphrase-hazır-1".replace("ı", "i"))
-    engine.approve(depot)
+    _approve_and_index(engine, depot)
     row = engine.export_document(depot, "acte")
     engine.lock_encryption()
     with pytest.raises(crypto.LockedError):
@@ -112,7 +117,7 @@ def test_wrong_passphrase_is_rejected(engine):
 def test_encrypted_backup_restores_byte_for_byte(engine, tmp_path):
     engine.setup_encryption("backup-passphrase")
     depot = prepared(engine)
-    engine.approve(depot)
+    _approve_and_index(engine, depot)
     exported = engine.export_document(depot, "acte")
     payload = engine.open_file_bytes(exported["id"])
     out = engine.backup(tmp_path / "snapshot.ceb")
@@ -181,8 +186,18 @@ def test_attachment_tampering_is_detected(engine):
                                                                "missing-or-locked"}
 
 
+def _quick_approve(engine, depot):
+    engine.seed_demo_office()
+    engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
+    engine.start_draft(depot, markdown="# حضر\nحضر السيد [الطرف الأول].\n")
+    engine.set_variable(depot, "الطرف الأول", "أحمد الاختبار", vtype="text")
+    engine.download_working_copy(depot)
+    engine.approve(depot, signer="local")
+
+
 def test_index_gate_blocks_until_all_documents_attached(engine):
     depot = engine.create_depot("أحمد الاختبار", "سعاد النموذج", "بيع عقار", 1000.0)
+    _quick_approve(engine, depot)
     with pytest.raises(EngineError):
         engine.index_acte(depot, act_date="2026-03-04")
     for label in list(engine.missing_documents(depot)):
@@ -198,6 +213,7 @@ def test_numbering_chain_is_sealed_and_verified(engine):
         depot = engine.create_depot(f"طرف أ{i}", f"طرف ب{i}", "بيع عقار", 1000.0 + i)
         for label in list(engine.missing_documents(depot)):
             engine.attach_document(depot, label, "d.pdf", PDF_BYTES)
+        _quick_approve(engine, depot)
         engine.index_acte(depot, act_date="2026-03-04")
     report = engine.verify_numbering_chain()
     assert report["ok"] and report["chained"] == 3
@@ -209,6 +225,7 @@ def test_deleted_act_breaks_the_chain(engine):
         depot = engine.create_depot(f"طرف أ{i}", f"طرف ب{i}", "بيع عقار", 1000.0)
         for label in list(engine.missing_documents(depot)):
             engine.attach_document(depot, label, "d.pdf", PDF_BYTES)
+        _quick_approve(engine, depot)
         depots.append(engine.index_acte(depot, act_date="2026-03-04")["id"])
     engine.db.execute("DELETE FROM acte WHERE id=?", (depots[1],))
     report = engine.verify_numbering_chain()
@@ -222,6 +239,7 @@ def test_modified_repertoire_breaks_the_chain(engine):
     depot = engine.seed_demo()
     for label in list(engine.missing_documents(depot)):
         engine.attach_document(depot, label, "d.pdf", PDF_BYTES)
+    _quick_approve(engine, depot)
     acte = engine.index_acte(depot, act_date="2026-03-04")
     assert engine.verify_numbering_chain()["ok"]
     engine.db.execute("UPDATE acte SET repertoire='999/2026' WHERE id=?", (acte["id"],))
@@ -234,8 +252,7 @@ def test_modified_repertoire_breaks_the_chain(engine):
 def test_new_revision_after_approval_keeps_the_sealed_version(engine):
     depot = prepared(engine)
     first = engine.approve(depot, signer="local")
-    acte = engine.actes.by_depot(depot)
-    sealed_file = engine.files.for_acte(acte["id"])[0]
+    sealed_file = engine.files.for_depot(depot, mode="official")[0]
     sealed_bytes = engine.open_file_bytes(sealed_file["id"])
     sealed_sha = sealed_file["sha256"]
     first_number = first["attestation"]["number"]
@@ -251,7 +268,7 @@ def test_new_revision_after_approval_keeps_the_sealed_version(engine):
 
     engine.save_draft(depot, revision["draft"]["markdown"].replace(
         "سعاد النموذج", "سعاد النموذج المعدّل"))
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     second = engine.approve(depot, signer="local")
     assert second["attestation"]["number"].endswith("-R2")
 
@@ -328,7 +345,7 @@ def test_typed_values_are_enforced(engine):
     reasons = {e["name"]: e["reason"] for e in report["errors"]}
     assert reasons["الثمن"] == "not-a-number"
     assert reasons["تاريخ التسجيل"] == "not-a-date"
-    gate = engine.evaluate(depot, lifecycle.REVIEW)
+    gate = engine.evaluate(depot, lifecycle.APPROVED)
     assert not gate and any("نوعها" in r for r in gate.reasons)
 
     engine.set_variable(depot, "الثمن", "2000000", vtype="amount")
@@ -348,14 +365,13 @@ def test_person_typed_variable_must_exist_in_registry(engine):
 # ------------------------------------------------------------------ idempotency
 def test_idem_key_prevents_duplicate_artefacts(engine):
     depot = prepared(engine)
-    engine.approve(depot)
+    _approve_and_index(engine, depot)
     first = engine.export_document(depot, "extrait", idem_key="req-001")
     second = engine.export_document(depot, "extrait", idem_key="req-001")
     assert second["id"] == first["id"] and second["idempotent"] is True
     third = engine.export_document(depot, "extrait", idem_key="req-002")
     assert third["id"] != first["id"]
-    acte = engine.actes.by_depot(depot)
-    assert len([f for f in engine.files.for_acte(acte["id"])
+    assert len([f for f in engine.files.for_depot(depot, mode="official")
                 if f["doc_type"] == "extrait"]) == 2
 
 
@@ -390,11 +406,12 @@ def test_archive_contains_attachments_records_and_audit(engine, tmp_path):
     depot = engine.seed_demo()
     for label in list(engine.missing_documents(depot)):
         engine.attach_document(depot, label, "doc.pdf", PDF_BYTES)
-    engine.index_acte(depot, act_date="2026-03-04")
+    engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
     engine.start_draft(depot, markdown="# حضر\nحضر السيد [الطرف الأول].\n")
     engine.set_variable(depot, "الطرف الأول", "أحمد الاختبار")
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.export_document(depot, "acte")
     engine.record_registration(depot, "REG-9", "2026-03-10", "محافظة وهران", 100)
     package = engine.archive_package(depot)
@@ -411,7 +428,7 @@ def test_archive_contains_attachments_records_and_audit(engine, tmp_path):
 
 def test_archive_verification_detects_a_modified_file(engine):
     depot = prepared(engine)
-    engine.approve(depot)
+    _approve_and_index(engine, depot)
     engine.export_document(depot, "acte")
     package = engine.archive_package(depot)
     folder = engine.vault.root / "archive" / package["folder"]
@@ -427,8 +444,7 @@ def test_audit_export_includes_chain_revisions_and_reasons(engine, tmp_path):
     depot = prepared(engine)
     engine.approve(depot)
     engine.open_new_revision(depot, reason="تصحيح بسيط")
-    engine.save_draft(depot, engine.brouillons.by_acte(
-        engine.actes.by_depot(depot)["id"])["markdown"] + "\n# بند إضافي\nنص\n",
+    engine.save_draft(depot, engine.brouillons.by_depot(depot)["markdown"] + "\n# بند إضافي\nنص\n",
         reason="إضافة بند")
     out = engine.export_audit(tmp_path / "audit.json", depot_id=depot)
     payload = json.loads(pathlib.Path(out["path"]).read_text(encoding="utf-8"))
@@ -483,8 +499,9 @@ def test_encrypted_archive_still_verifies_after_reencryption(tmp_path):
     eng = Engine(tmp_path / "data")
     eng.install_library()
     depot = eng.seed_demo_full()
-    eng.advance(depot, lifecycle.REVIEW)
+    eng.download_working_copy(depot)
     eng.approve(depot)
+    eng.index_acte(depot, act_date="2026-03-04")
     eng.export_document(depot, "acte")
     eng.record_registration(depot, "REF-1", "2026-02-01", "مكتب التسجيل", tax=0)
     package = eng.archive_package(depot)

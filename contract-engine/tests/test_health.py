@@ -60,6 +60,9 @@ def test_unencrypted_database_is_not_declared_healthy(tmp_path):
 def test_health_check_names_the_broken_archive(tmp_path):
     engine = _healthy(tmp_path)
     depot = engine.seed_demo_full()
+    engine.download_working_copy(depot)
+    engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     package = engine.archive_package(depot)
     # العبث بملف داخل الحزمة بعد الختم — عبر مسار مسجَّل في الأرشيف نفسه
     acte = engine.actes.by_depot(depot)
@@ -78,6 +81,9 @@ def test_health_check_names_the_broken_archive(tmp_path):
 def test_health_check_counts_files_in_each_archive(tmp_path):
     engine = _healthy(tmp_path)
     depot = engine.seed_demo_full()
+    engine.download_working_copy(depot)
+    engine.approve(depot)
+    engine.index_acte(depot, act_date="2026-03-04")
     package = engine.archive_package(depot)
     report = engine.health_check()
     assert report["archives"][0]["folder"] == package["folder"]

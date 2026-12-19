@@ -36,11 +36,9 @@ def test_vault_names_are_opaque_and_inside_the_vault(engine):
 
 
 def test_document_never_carries_the_party_name_on_disk(engine):
-    from test_flow import MD, VALUES, prepare
+    from test_flow import approve_and_index, prepare
     depot, _ = prepare(engine)
-    from ce import lifecycle
-    engine.advance(depot, lifecycle.REVIEW)
-    engine.approve(depot)
+    approve_and_index(engine, depot)
     row = engine.export_document(depot, "acte")
     assert generated_name_is_opaque(row["rel_path"])
     real_name = engine.files.get(row["id"])["original_name"]

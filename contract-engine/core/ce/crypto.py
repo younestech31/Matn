@@ -313,6 +313,7 @@ PII_COLUMNS: dict[str, tuple[str, ...]] = {
     "depot_document": ("label", "original_name"),
     "generated_file": ("original_name",),
     "depot_followup": ("contact", "note", "channel"),
+    "signing_date": ("party_label", "note"),
     "brouillon": ("markdown", "reason"),
     "brouillon_variable": ("value",),
     "revision": ("snapshot_md", "diff", "reason"),

@@ -82,19 +82,17 @@ class BridgeDispatcher:
         self.engine.close()
 
     def _require_draft(self, depot_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
-        acte = self.engine.actes.by_depot(int(depot_id))
-        if not acte:
-            raise EngineError("يجب فهرسة العقد أولًا")
-        draft = self.engine.brouillons.by_acte(acte["id"])
+        depot = self.engine.depot(int(depot_id))
+        draft = self.engine.brouillons.by_depot(int(depot_id))
         if not draft:
-            raise EngineError("لا توجد مسوّدة محفوظة لهذا العقد")
-        return acte, draft
+            raise EngineError("لا توجد مسوّدة محفوظة لهذا الملف")
+        return depot, draft
 
     def _require_editable_draft(self, depot_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
-        acte, draft = self._require_draft(depot_id)
+        depot, draft = self._require_draft(depot_id)
         if draft.get("frozen"):
             raise EngineError("المسوّدة مجمّدة بعد الاعتماد — افتح مراجعة جديدة للتعديل")
-        return acte, draft
+        return depot, draft
 
     def _clause_meta_key(self, draft_id: int) -> str:
         return f"draft.clause_meta.{int(draft_id)}"
@@ -154,6 +152,12 @@ class BridgeDispatcher:
             },
             "identity": self.engine.identity_status(),
             "followup_settings": self.engine.followup_settings(),
+            "signing_date_rule": self.engine.signing_date_rule(),
+            "signing_rules": [
+                {"key": "last", "label": "آخر تاريخ إمضاء"},
+                {"key": "first", "label": "أول تاريخ إمضاء"},
+                {"key": "designated", "label": "التاريخ المعيّن (المحدَّد)"},
+            ],
             "limits": self.engine.limits(),
             "actor": {
                 "username": actor.username,
@@ -175,7 +179,7 @@ class BridgeDispatcher:
         audit_ok, audit_msg = self.engine.verify_audit()
         return {
             "work_queue": self.engine.work_queue(limit=int(limit)),
-            "review_queue": self.engine.review_queue(),
+            "approval_queue": self.engine.approval_queue(),
             "drafts_ready": self.engine.drafts_ready(),
             "compliance": self.engine.compliance_status(),
             "reception": self.engine.reception_overview(),
@@ -283,7 +287,7 @@ class BridgeDispatcher:
         view["next_step"] = next_step
         view["next_step_label"] = lifecycle.LABELS_AR.get(next_step, next_step) if next_step else ""
         view["transitions"] = transitions
-        view["revisions"] = self.engine.revision_history(did) if view.get("acte") else []
+        view["revisions"] = self.engine.revision_history(did) if has_draft else []
         view["snapshots"] = self.engine.snapshot_history(did, limit=50) if has_draft else []
         view["followups"] = self.engine.followup_history(did)
         view["timeline"] = self.engine.timeline(did, limit=80)
@@ -504,8 +508,7 @@ class BridgeDispatcher:
         payload = base64.b64decode(content_b64.encode("ascii"), validate=True)
         current_md = ""
         if depot_id is not None:
-            acte = self.engine.actes.by_depot(int(depot_id))
-            draft = self.engine.brouillons.by_acte(acte["id"]) if acte else None
+            draft = self.engine.brouillons.by_depot(int(depot_id))
             current_md = draft["markdown"] if draft else ""
         return docx_import.parse_docx(payload, filename=str(filename), current_markdown=current_md)
 
@@ -601,14 +604,44 @@ class BridgeDispatcher:
                 "content_b64": base64.b64encode(data).decode("ascii"),
             }
 
-    # ------------------------------------------------------------ lifecycle & approval
+    # ------------------------------------------------------------ lifecycle, working copy, signing dates & approval
     def op_advance(self, depot_id: int, target: str, force: bool = False, reason: str = "") -> dict[str, Any]:
         self.engine.advance(int(depot_id), str(target), force=bool(force), reason=str(reason or ""))
         return self.op_depot_detail(depot_id=int(depot_id))
 
-    def op_return_to_author(self, depot_id: int, reason: str) -> dict[str, Any]:
-        self.engine.return_to_author(int(depot_id), str(reason))
-        return self.op_depot_detail(depot_id=int(depot_id))
+    def op_draft_readiness(self, depot_id: int) -> dict[str, Any]:
+        return self.engine.draft_readiness(int(depot_id))
+
+    def op_approval_queue(self) -> dict[str, Any]:
+        return self.engine.approval_queue()
+
+    def op_working_copy_status(self, depot_id: int) -> dict[str, Any]:
+        return self.engine.working_copy_status(int(depot_id))
+
+    def op_download_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        res = self.engine.download_working_copy(int(depot_id), str(template_key or "acte"))
+        file_id = res.get("id")
+        dl = self.op_download_file(int(file_id)) if file_id else None
+        return {"file": res, "download": dl, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_signing_dates(self, depot_id: int) -> dict[str, Any]:
+        return self.engine.resolve_signing_date(int(depot_id))
+
+    def op_set_signing_dates(
+        self, depot_id: int, items: list[dict[str, Any]], rule: str | None = None
+    ) -> dict[str, Any]:
+        did = int(depot_id)
+        self.engine.set_signing_dates(did, list(items or []))
+        if rule is not None:
+            self.engine.set_signing_date_rule(str(rule), depot_id=did)
+        return {"signing": self.engine.resolve_signing_date(did), "view": self.op_depot_detail(depot_id=did)}
+
+    def op_set_signing_date_rule(self, rule: str, depot_id: int | None = None) -> dict[str, Any]:
+        did = int(depot_id) if depot_id not in (None, "", 0) else None
+        val = self.engine.set_signing_date_rule(str(rule), depot_id=did)
+        if did is not None:
+            return {"signing_date_rule": val, "view": self.op_depot_detail(depot_id=did)}
+        return {"signing_date_rule": val, "settings": self.op_settings()}
 
     def op_approve(self, depot_id: int, signer: str = "local", notes: str = "") -> dict[str, Any]:
         att = self.engine.approve(int(depot_id), signer=str(signer or "local"), notes=str(notes or ""))
@@ -718,6 +751,7 @@ class BridgeDispatcher:
             },
             "identity": self.engine.identity_status(),
             "followup_settings": self.engine.followup_settings(),
+            "signing_date_rule": self.engine.signing_date_rule(),
             "system": self.engine.system_info(),
             "encryption": self.engine.encryption_status(),
             "idle_lock_minutes": self.engine.idle_lock_minutes(),

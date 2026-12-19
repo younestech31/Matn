@@ -32,7 +32,7 @@ from .repos import (ArchiveSealRepo, NumberingHeadRepo, ActeRepo, ArchiveRepo, A
                     DepotRepo, DocRequiredRepo, FollowupRepo, GeneratedFileRepo,
                     IntegrationRepo,
                     ModeleRepo, OfficeRepo, RevisionRepo, RolePermissionRepo,
-                    SettingsRepo, TemplateRepo, TypeActeRepo, UserRepo)
+                    SettingsRepo, SigningDateRepo, TemplateRepo, TypeActeRepo, UserRepo)
 from .tokens import MergeContext as _Ctx  # noqa: F401  (re-export for typing users)
 from . import validation
 from .validation import ValidationResult, validate_draft, validate_render
@@ -47,6 +47,13 @@ FOLLOWUP_LABELS_AR = {"call": "مكالمة هاتفية", "sms": "رسالة ن
 FOLLOWUP_OUTCOME_LABELS_AR = {"answered": "تمّ الرد", "no_answer": "لا رد",
                               "promised": "وعد بإحضار الوثائق", "sent": "أُرسل الإشعار",
                               "other": "غير ذلك"}
+
+SIGNING_DATE_RULES = ("last", "first", "designated")
+SIGNING_DATE_RULE_LABELS_AR = {
+    "last": "آخر تاريخ إمضاء",
+    "first": "أول تاريخ إمضاء",
+    "designated": "التاريخ المعيّن (المحدَّد)",
+}
 
 
 #: الواجبات الثلاثة لهوية المكتب، بأسمائها العربية (لا رموز في وجه الموظّف).
@@ -92,6 +99,7 @@ class Engine:
         self.depots = DepotRepo(self.db)
         self.depot_docs = DepotDocumentRepo(self.db)
         self.followups = FollowupRepo(self.db)
+        self.signing_dates_repo = SigningDateRepo(self.db)
         self.actes = ActeRepo(self.db)
         self.modeles = ModeleRepo(self.db)
         self.clauses = ClauseRepo(self.db)
@@ -121,6 +129,8 @@ class Engine:
             self.settings.set("followup.reminder_days", str(DEFAULT_REMINDER_DAYS))
         if self.settings.get("followup.channel") is None:
             self.settings.set("followup.channel", "هاتف")
+        if self.settings.get("signing.date_rule") is None:
+            self.settings.set("signing.date_rule", "last")
         if not self.types.all():
             for label, group in (("بيع عقار", "8"), ("إتمام بيع", "8"),
                                  ("إيجار سكني", "10>1"), ("إقرار بدين", "11"),
@@ -238,16 +248,27 @@ class Engine:
         depot = self.depot(depot_id)
         type_row = self.types.get(depot["type_acte_id"]) or {}
         acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        draft = self.brouillons.by_depot(depot_id)
+        signing = self.resolve_signing_date(depot_id)
+        working_copy = self.working_copy_status(depot_id)
         view = {
             "depot": depot,
             "type": type_row,
             "acte": acte,
             "draft": draft,
+            "is_approved": bool(depot.get("is_approved")),
+            "approved_at": depot.get("approved_at") or "",
+            "is_indexed": bool(depot.get("is_indexed")),
+            "indexed_at": depot.get("indexed_at") or "",
+            "signing": signing,
+            "signing_dates": signing["dates"],
+            "signing_date_rule": signing["rule"],
+            "resolved_signing_date": signing["date"],
+            "working_copy": working_copy,
             "documents": self.depot_docs.for_depot(depot_id),
             "missing_documents": self.missing_documents(depot_id),
-            "attestation": self.attestations.by_acte(acte["id"]) if acte else None,
-            "files": self.files.for_acte(acte["id"]) if acte else [],
+            "attestation": self.attestations.by_depot(depot_id),
+            "files": self.files.for_depot(depot_id),
             "integrations": self.integrations.for_acte(acte["id"]) if acte else [],
             "deliveries": self.deliveries.for_acte(acte["id"]) if acte else [],
             "archives": self.archives.for_acte(acte["id"]) if acte else [],
@@ -263,6 +284,142 @@ class Engine:
             view.update(view_extra)
         return view
 
+    # ------------------------------------------------------- signing dates
+    def signing_date_rule(self, depot_id: int | None = None) -> str:
+        default_rule = (self.settings.get("signing.date_rule", "last") or "last").strip()
+        if default_rule not in SIGNING_DATE_RULES:
+            default_rule = "last"
+        if depot_id is None:
+            return default_rule
+        depot = self.depot(depot_id)
+        override = (depot.get("signing_date_rule") or "").strip()
+        return override if override in SIGNING_DATE_RULES else default_rule
+
+    def set_signing_date_rule(self, rule: str, depot_id: int | None = None,
+                              actor: str = "local") -> dict:
+        clean = (rule or "").strip()
+        if depot_id is None:
+            if clean not in SIGNING_DATE_RULES:
+                raise EngineError(f"قاعدة تاريخ الإمضاء غير معروفة: {rule}")
+            self.settings.set("signing.date_rule", clean)
+            self.audit.append(actor, "signing.rule_default", "system", 0, clean, "REQ-DATA-01")
+            return {"rule": clean, "label": SIGNING_DATE_RULE_LABELS_AR[clean]}
+        if clean not in ("", *SIGNING_DATE_RULES):
+            raise EngineError(f"قاعدة تاريخ الإمضاء غير معروفة: {rule}")
+        self._require("draft.edit")
+        draft = self.brouillons.by_depot(depot_id)
+        if draft and draft["frozen"]:
+            raise EngineError("المسوّدة مقفولة بعد الاعتماد — افتح إصدارًا جديدًا لتعديل قاعدة التاريخ")
+        self.depots.set_signing_date_rule(depot_id, clean)
+        resolved = self.resolve_signing_date(depot_id)
+        self.depots.update(depot_id, signature_at=resolved["date"] or "")
+        self.audit.append(actor, "signing.rule", "depot", depot_id,
+                          resolved["rule"], "REQ-DATA-01")
+        return resolved
+
+    def signing_dates(self, depot_id: int) -> list[dict]:
+        return self.signing_dates_repo.for_depot(depot_id)
+
+    def set_signing_dates(self, depot_id: int, dates: list[dict],
+                          rule: str | None = None, actor: str = "local") -> dict:
+        """يضبط سلسلة تواريخ الإمضاء المرتّبة (1، 2، 3…) لملف الإيداع."""
+        self._require("draft.edit")
+        self.depot(depot_id)
+        draft = self.brouillons.by_depot(depot_id)
+        if draft and draft["frozen"]:
+            raise EngineError("المسوّدة مقفولة بعد الاعتماد — افتح إصدارًا جديدًا لتعديل تواريخ الإمضاء")
+        cleaned: list[dict] = []
+        designated_seen = False
+        for idx, item in enumerate(dates or [], start=1):
+            raw_date = authoring.normalize_digits(str(item.get("signed_at") or "").strip())
+            if not raw_date:
+                raise EngineError(f"تاريخ الإمضاء #{idx} فارغ")
+            parsed: date | None = None
+            for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y"):
+                try:
+                    parsed = datetime.strptime(raw_date[:10], fmt).date()
+                    break
+                except ValueError:
+                    continue
+            if parsed is None:
+                raise EngineError(f"تاريخ الإمضاء #{idx} غير صالح: {raw_date}")
+            is_des = bool(item.get("is_designated")) and not designated_seen
+            if is_des:
+                designated_seen = True
+            cleaned.append({
+                "seq": idx,
+                "signed_at": parsed.isoformat(),
+                "party_label": str(item.get("party_label") or "").strip()[:120],
+                "note": str(item.get("note") or "").strip()[:300],
+                "is_designated": 1 if is_des else 0,
+            })
+        if rule is not None:
+            clean_rule = (rule or "").strip()
+            if clean_rule not in ("", *SIGNING_DATE_RULES):
+                raise EngineError(f"قاعدة تاريخ الإمضاء غير معروفة: {rule}")
+            self.depots.set_signing_date_rule(depot_id, clean_rule)
+        self.signing_dates_repo.replace_for_depot(depot_id, cleaned)
+        resolved = self.resolve_signing_date(depot_id)
+        self.depots.update(depot_id, signature_at=resolved["date"] or "")
+        self.audit.append(actor, "signing.dates_set", "depot", depot_id,
+                          f"count={len(cleaned)} rule={resolved['rule']} effective={resolved['date'] or '-'}",
+                          "REQ-DATA-01")
+        return resolved
+
+    def resolve_signing_date(self, depot_id: int) -> dict:
+        depot = self.depot(depot_id)
+        dates = self.signing_dates_repo.for_depot(depot_id)
+        default_rule = self.signing_date_rule(None)
+        override_rule = (depot.get("signing_date_rule") or "").strip()
+        rule = override_rule if override_rule in SIGNING_DATE_RULES else default_rule
+        selected: dict | None = None
+        missing_designated = False
+        if dates:
+            if rule == "first":
+                selected = dates[0]
+            elif rule == "designated":
+                selected = next((d for d in dates if int(d.get("is_designated") or 0) == 1), None)
+                if selected is None:
+                    missing_designated = True
+            else:
+                selected = dates[-1]
+        if selected is not None:
+            return {
+                "date": selected["signed_at"],
+                "rule": rule,
+                "rule_label": SIGNING_DATE_RULE_LABELS_AR.get(rule, rule),
+                "office_default_rule": default_rule,
+                "override_rule": override_rule,
+                "source": "signing_date",
+                "selected": selected,
+                "dates": dates,
+                "missing_designated": False,
+            }
+        acte = self.actes.by_depot(depot_id)
+        if not missing_designated and acte and (acte.get("act_date") or "").strip():
+            return {
+                "date": str(acte["act_date"]),
+                "rule": rule,
+                "rule_label": SIGNING_DATE_RULE_LABELS_AR.get(rule, rule),
+                "office_default_rule": default_rule,
+                "override_rule": override_rule,
+                "source": "acte",
+                "selected": None,
+                "dates": dates,
+                "missing_designated": False,
+            }
+        return {
+            "date": "",
+            "rule": rule,
+            "rule_label": SIGNING_DATE_RULE_LABELS_AR.get(rule, rule),
+            "office_default_rule": default_rule,
+            "override_rule": override_rule,
+            "source": "",
+            "selected": None,
+            "dates": dates,
+            "missing_designated": missing_designated,
+        }
+
     # ------------------------------------------------------------- indexing
     def numbering_config(self) -> numbering.Numbering:
         office = self.office.get_office()
@@ -275,23 +432,32 @@ class Engine:
                    copies: int = 1, requested_num: int | None = None,
                    value2: float = 0.0, monthly: float = 0.0, months: int = 0,
                    actor: str = "local") -> dict:
+        """فهرسة العقد في السجل الرسمي: ممنوعة قبل اعتماد المسوّدة (is_indexed => is_approved)."""
         depot = self.depot(depot_id)
+        if not depot.get("is_approved"):
+            raise EngineError("لا يمكن الفهرسة قبل اعتماد المسوّدة وتوقيعها")
+        if depot.get("is_indexed") or self.actes.by_depot(depot_id):
+            raise EngineError("هذا الملف مفهرس مسبقًا")
         gate = self.evaluate(depot_id, lifecycle.INDEXED)
         if not gate:
             raise EngineError("لا يمكن الفهرسة: " + " | ".join(gate.reasons))
-        if self.actes.by_depot(depot_id):
-            raise EngineError("هذا الملف مفهرس مسبقًا")
+        effective_date = (act_date or self.resolve_signing_date(depot_id)["date"]
+                          or date.today().isoformat())
         cfg = self.numbering_config()
-        year = int((act_date or date.today().isoformat())[:4])
+        year = int(effective_date[:4])
         num, bis = numbering.assign(
             lambda y, n, b: self.actes.exists_repertoire(y, n, b), year, cfg, requested_num)
         acte_id = self.actes.create(
             depot_id=depot_id, num=num, year=year,
-            act_date=act_date or date.today().isoformat(), pages=pages, copies=copies,
+            act_date=effective_date, pages=pages, copies=copies,
             type_acte_id=depot["type_acte_id"], value2=value2, monthly=monthly,
             months=months, repertoire=cfg.format(num, year, bis), bis=bis,
             state=lifecycle.INDEXED, created_at=utcnow())
         self._seal_chain(acte_id)
+        self.depots.set_indexed(depot_id)
+        # ربط الصفوف الموجودة بالعقد الجديد دون لمس محتوى المسوّدة المعتمدة
+        self.brouillons.bind_acte(depot_id, acte_id)
+        self.files.bind_acte(depot_id, acte_id)
         self._set_state(depot_id, lifecycle.INDEXED, self.actor(actor), reason="فهرسة")
         self.audit.append(actor, "acte.index", "acte", acte_id,
                           f"repertoire={cfg.format(num, year, bis)}", "REQ-NUM-01")
@@ -315,32 +481,30 @@ class Engine:
 
     def start_draft(self, depot_id: int, modele_id: int | None = None,
                     markdown: str | None = None, actor: str = "local") -> dict:
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("يجب فهرسة العقد قبل التحرير")
+        self._require("draft.edit")
+        depot = self.depot(depot_id)
         if markdown is None:
             modele = self.modeles.get(modele_id) if modele_id else None
             if modele is None:
                 raise EngineError("اختر نموذجًا أو ألصق نصًا")
             markdown = modele["markdown"]
-        draft = self.brouillons.ensure(acte["id"], modele_id, markdown,
-                                      direction=(self.modeles.get(modele_id) or {}).get("direction", "RTL")
-                                      if modele_id else "RTL")
+        draft = self.brouillons.ensure_by_depot(
+            depot_id, modele_id, markdown,
+            direction=(self.modeles.get(modele_id) or {}).get("direction", "RTL")
+            if modele_id else "RTL")
         self._sync_variables(draft["id"], markdown)
         if not self.revisions.for_brouillon(draft["id"]):
-            # النصّ الابتدائي إصدارٌ أول: بدونه لا يمكن الرجوع إلى ما قبل أول حفظ
             self.revisions.append(draft["id"], actor, markdown, "", "بداية التحرير")
         self.audit.append(actor, "draft.start", "brouillon", draft["id"],
                           f"modele={modele_id}", "REQ-DATA-01")
-        if self.depot(depot_id)["state"] in (lifecycle.INDEXED, lifecycle.READY):
+        if depot["state"] in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.INDEXED):
             self._set_state(depot_id, lifecycle.DRAFTED, self.actor(actor), reason="تحرير")
         return self.brouillon_view(depot_id)
 
     def brouillon_view(self, depot_id: int) -> dict:
+        depot = self.depot(depot_id)
         acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("لا يوجد عقد مفهرس")
-        draft = self.brouillons.by_acte(acte["id"])
+        draft = self.brouillons.by_depot(depot_id)
         if not draft:
             raise EngineError("لا توجد مسوّدة")
         stored = {v["name"]: v for v in self.variables.for_brouillon(draft["id"])}
@@ -355,9 +519,17 @@ class Engine:
                 "occurrences": var.occurrences,
                 "clauses": var.clauses,
             })
-        return {"acte": acte, "draft": draft, "clauses": [c.as_dict() for c in doc.clauses],
-                "variables": variables, "warnings": doc.warnings,
-                "excluded": self.exclusions(depot_id)}
+        return {
+            "depot": depot,
+            "acte": acte,
+            "draft": draft,
+            "clauses": [c.as_dict() for c in doc.clauses],
+            "variables": variables,
+            "warnings": doc.warnings,
+            "excluded": self.exclusions(depot_id),
+            "working_copy": self.working_copy_status(depot_id),
+            "signing": self.resolve_signing_date(depot_id),
+        }
 
     def _sync_variables(self, brouillon_id: int, markdown: str) -> None:
         doc = authoring.parse(markdown)
@@ -371,8 +543,7 @@ class Engine:
     def save_draft(self, depot_id: int, markdown: str, actor: str = "local",
                    reason: str = "") -> dict:
         self._require("draft.edit")
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        draft = self.brouillons.by_depot(depot_id)
         if draft is None:
             raise EngineError("لا توجد مسوّدة")
         if draft["frozen"]:
@@ -385,16 +556,14 @@ class Engine:
         self.audit.append(actor, "draft.save", "brouillon", draft["id"],
                           f"chars={len(markdown)} diff_lines={len(diff.splitlines())}",
                           "REQ-AUD-01")
-        if self.depot(depot_id)["state"] in (lifecycle.INDEXED, lifecycle.READY):
+        if self.depot(depot_id)["state"] in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.INDEXED):
             self._set_state(depot_id, lifecycle.DRAFTED, self.actor(actor), reason="تحرير")
         return self.brouillon_view(depot_id)
 
     # ------------------------------------------------------------ إصدارات النص
     def _draft_row(self, depot_id: int) -> dict:
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("لا يوجد عقد مفهرس")
-        draft = self.brouillons.by_acte(acte["id"])
+        self.depot(depot_id)
+        draft = self.brouillons.by_depot(depot_id)
         if not draft:
             raise EngineError(VARIABLE_REASON_AR["no-draft"])
         return draft
@@ -454,8 +623,10 @@ class Engine:
     def set_variable(self, depot_id: int, name: str, value: str,
                      vtype: str | None = None, actor: str = "local") -> None:
         self._require("draft.edit")
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"])
+        draft = self._draft_row(depot_id)
+        if draft["frozen"]:
+            raise EngineError("المسوّدة مقفولة بعد الاعتماد (REQ-VER-01) — "
+                              "افتح إصدارًا جديدًا أولًا")
         existing = {v["name"]: v for v in self.variables.for_brouillon(draft["id"])}
         current = existing.get(name, {})
         if vtype is None:
@@ -465,21 +636,176 @@ class Engine:
                           f"{name}({vtype})", "REQ-VAR-01")
 
     def variable_values(self, depot_id: int) -> dict[str, str]:
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"])
+        draft = self.brouillons.by_depot(depot_id)
+        if not draft:
+            return {}
         return {v["name"]: v["value"] for v in self.variables.for_brouillon(draft["id"])}
 
     def set_exclusions(self, depot_id: int, positions: Iterable[int]) -> None:
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"])
+        self._require("draft.edit")
+        draft = self._draft_row(depot_id)
+        if draft["frozen"]:
+            raise EngineError("المسوّدة مقفولة بعد الاعتماد (REQ-VER-01) — "
+                              "افتح إصدارًا جديدًا أولًا")
         self.settings.set_json(f"draft.excluded.{draft['id']}", sorted(int(p) for p in positions))
 
     def exclusions(self, depot_id: int) -> list[int]:
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        draft = self.brouillons.by_depot(depot_id)
         if not draft:
             return []
         return self.settings.get_json(f"draft.excluded.{draft['id']}", [])
+
+    # --------------------------------------- working copy & fingerprint
+    def _compute_draft_fingerprint(self, depot_id: int, draft: dict | None = None) -> str:
+        """بصمة حتمية تجمع النص والمتغيرات والاستثناءات وتواريخ الإمضاء وبيانات الأطراف."""
+        depot = self.depot(depot_id)
+        draft = draft or self.brouillons.by_depot(depot_id)
+        if not draft:
+            return ""
+        vars_payload = sorted(
+            [
+                {"name": v["name"], "vtype": v["vtype"], "value": v["value"]}
+                for v in self.variables.for_brouillon(draft["id"])
+            ],
+            key=lambda x: x["name"],
+        )
+        signing = self.resolve_signing_date(depot_id)
+        dates_payload = [
+            {
+                "seq": int(d["seq"]),
+                "signed_at": d["signed_at"],
+                "party_label": d.get("party_label") or "",
+                "is_designated": int(d.get("is_designated") or 0),
+            }
+            for d in signing["dates"]
+        ]
+        canonical = {
+            "revision_no": int(draft.get("revision_no") or 1),
+            "markdown": draft.get("markdown") or "",
+            "variables": vars_payload,
+            "exclusions": sorted(int(p) for p in self.exclusions(depot_id)),
+            "signing_dates": dates_payload,
+            "signing_date_rule": signing["rule"],
+            "depot": {
+                "party1": depot.get("party1") or "",
+                "party2": depot.get("party2") or "",
+                "declared_value": float(depot.get("declared_value") or 0),
+                "type_acte_id": depot.get("type_acte_id"),
+            },
+        }
+        encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        return sha256_hex(encoded)
+
+    def draft_fingerprint(self, depot_id: int) -> str:
+        return self._compute_draft_fingerprint(depot_id)
+
+    def working_copy_status(self, depot_id: int) -> dict:
+        draft = self.brouillons.by_depot(depot_id)
+        if not draft:
+            return {
+                "downloaded": False,
+                "up_to_date": False,
+                "stale": False,
+                "fingerprint": "",
+                "working_copy_fingerprint": "",
+                "working_copy_docx_sha": "",
+                "working_copy_at": "",
+                "file": None,
+                "reason": "لا توجد مسوّدة بعد",
+            }
+        current_fp = self._compute_draft_fingerprint(depot_id, draft)
+        recorded_fp = draft.get("working_copy_fingerprint") or ""
+        downloaded = bool(recorded_fp)
+        up_to_date = bool(recorded_fp and recorded_fp == current_fp)
+        stale = bool(recorded_fp and recorded_fp != current_fp)
+        working_files = self.files.for_depot(depot_id, mode="working")
+        latest_file = working_files[-1] if working_files else None
+        if up_to_date:
+            reason = ""
+        elif stale:
+            reason = "تم تعديل المسوّدة أو المتغيرات أو تواريخ الإمضاء بعد تحميل نسخة العمل — أعد تحميل نسخة العمل للمطابقة قبل الاعتماد"
+        else:
+            reason = "لم تُحمَّل نسخة العمل للمراجعة بعد — حمّل أصل العقد للمراجعة أولًا"
+        return {
+            "downloaded": downloaded,
+            "up_to_date": up_to_date,
+            "stale": stale,
+            "fingerprint": current_fp,
+            "working_copy_fingerprint": recorded_fp,
+            "working_copy_docx_sha": draft.get("working_copy_docx_sha") or "",
+            "working_copy_at": draft.get("working_copy_at") or "",
+            "file": latest_file,
+            "reason": reason,
+        }
+
+    def download_working_copy(self, depot_id: int, template_key: str = "acte",
+                              actor: str = "local") -> dict:
+        """يولّد نسخة عمل للمراجعة (DOCX من قالب أصل العقد) قبل الاعتماد ودون تجميد المسوّدة."""
+        self._require("draft.edit")
+        depot = self.depot(depot_id)
+        draft = self.brouillons.by_depot(depot_id)
+        if not draft:
+            raise EngineError("لا توجد مسوّدة لتحميل نسخة العمل")
+        if draft["frozen"]:
+            raise EngineError("هذا الإصدار معتمَد ومقفل — استعمل التصدير الرسمي أو افتح إصدارًا جديدًا")
+        readiness = self.validate_variables(depot_id)
+        unfilled = authoring.unresolved_in(draft["markdown"], self.variable_values(depot_id))
+        typed_bad = [e for e in readiness["errors"] if e["reason"] != "empty"]
+        if unfilled or typed_bad:
+            msgs = []
+            if unfilled:
+                msgs.append("متغيرات غير معبّأة: " + "، ".join(unfilled))
+            if typed_bad:
+                msgs.append("قيم غير صالحة: " + "، ".join(f"{e['name']} ({e['message']})" for e in typed_bad))
+            raise EngineError("أكمل حقول المسوّدة قبل تحميل نسخة العمل: " + " | ".join(msgs))
+        payload, report = self.render_preview(depot_id, template_key, mode="working")
+        result = validate_render(report, payload, require_index=False, require_signing_date=False)
+        if not result.ok:
+            raise EngineError("نسخة العمل غير صالحة: " + " | ".join(i.message for i in result.errors))
+        stored = self.vault.store(payload, "docx")
+        fp = self._compute_draft_fingerprint(depot_id, draft)
+        downloaded_at = utcnow()
+        acte = self.actes.by_depot(depot_id)
+        human_name = safe_human_name(
+            depot["party1"], f"working_{template_key}",
+            int(acte["num"]) if acte else int(depot["ref_no"]),
+            int(acte["year"]) if acte else int(depot["year"]),
+        )
+        file_id = self.files.create(
+            depot_id=depot_id,
+            acte_id=acte["id"] if acte else None,
+            doc_type=f"working_{template_key}",
+            mode="working",
+            uuid=stored.uuid,
+            rel_path=stored.rel_path,
+            original_name=human_name,
+            bytes=stored.bytes,
+            sha256=stored.sha256,
+            template_key=template_key,
+            unresolved=len(report.unresolved),
+            attested=0,
+            created_at=downloaded_at,
+            created_by=actor,
+        )
+        self.brouillons.record_working_copy(draft["id"], fp, stored.sha256, downloaded_at)
+        self.audit.append(
+            actor, "draft.working_copy", "brouillon", draft["id"],
+            f"{template_key} rev={draft.get('revision_no', 1)} fp={fp[:16]} sha256={stored.sha256[:16]}",
+            "REQ-VER-01",
+        )
+        return {
+            "id": file_id,
+            **stored.as_dict(),
+            "doc_type": f"working_{template_key}",
+            "mode": "working",
+            "original_name": human_name,
+            "working_copy_fingerprint": fp,
+            "working_copy_at": downloaded_at,
+            "up_to_date": True,
+            "frozen": False,
+            "report": report.summary(),
+        }
 
     # ------------------------------------------------------------- rendering
     def _office_values(self) -> dict[str, str]:
@@ -510,21 +836,30 @@ class Engine:
                 pass
         return date.today()
 
-    def build_context(self, depot_id: int) -> MergeContext:
+    def build_context(self, depot_id: int, *, mode: str = "official") -> MergeContext:
         depot = self.depot(depot_id)
         acte = self.actes.by_depot(depot_id)
         type_row = self.types.get(depot["type_acte_id"]) or {}
-        cfg = self.numbering_config()
         today = self.today()
+        signing = self.resolve_signing_date(depot_id)
+        act_date = signing["date"] or (acte["act_date"] if acte else "")
         values = self._office_values()
+        declared_val = float(depot["declared_value"] or 0)
         values.update({
             "type_acte": type_row.get("label_ar", ""),
             "nom_acte": type_row.get("label_ar", ""),
             "c_1": depot["party1"], "c_2": depot["party2"],
             "party_1": depot["party1"], "party_2": depot["party2"],
             "parties": f"بين {depot['party1']} و {depot['party2']}".strip(),
-            "act_value": f"{float(depot['declared_value']):,.2f}",
-            "declared_value": f"{float(depot['declared_value']):,.2f}",
+            "act_value": f"{declared_val:,.2f}",
+            "declared_value": f"{declared_val:,.2f}",
+            "act_value_letters": letters.amount_to_words(declared_val),
+            "prix_vente": letters.amount_to_words(declared_val, with_numbers=True),
+            "khoms_value": letters.amount_to_words(declared_val / 5),
+            "valeur_khoms": letters.amount_to_words(declared_val / 5),
+            "total": f"{declared_val:,.2f} دج",
+            "total_chiffre": f"{declared_val:,.2f}",
+            "totalLettre": letters.amount_to_words(declared_val, with_numbers=True),
             "today_date": today.strftime("%Y/%m/%d"),
             "today_iso": today.isoformat(),
             "today_year": str(today.year),
@@ -533,9 +868,39 @@ class Engine:
             "client_n": "",
             "adresse": self.office.get_office()["addr_ar"],
             "boal_text_ar": "", "boal_text_fr": "",
+            "tasjil_acte": "", "tasjil_date": "", "tasjil_tax": "",
+            "pub_conserv": "", "pub_conserv_wilaya": "", "pub_tax": "",
         })
+        if act_date:
+            values.update({
+                "date_acte": _fmt_date(act_date),
+                "act_date": _fmt_date(act_date),
+                "date2lettre_acte": letters.day_month_year_with_digits(act_date),
+                "date2lettre_acte_only": letters.date_to_words(act_date),
+                "anne2lettre_acte": letters.year_to_words(act_date),
+                "jourmois2lettre_acte": f"{letters.day_month_to_words(act_date)} "
+                                        f"({_fmt_date(act_date)})",
+            })
+        elif mode == "working":
+            values.update({
+                "date_acte": "[تاريخ الإمضاء]",
+                "act_date": "[تاريخ الإمضاء]",
+                "date2lettre_acte": "[تاريخ الإمضاء]",
+                "date2lettre_acte_only": "[تاريخ الإمضاء]",
+                "anne2lettre_acte": "[السنة عند الإمضاء]",
+                "jourmois2lettre_acte": "[اليوم والشهر عند الإمضاء]",
+            })
+        else:
+            values.update({
+                "date_acte": "",
+                "act_date": "",
+                "date2lettre_acte": "",
+                "date2lettre_acte_only": "",
+                "anne2lettre_acte": "",
+                "jourmois2lettre_acte": "",
+            })
+
         if acte:
-            act_date = acte["act_date"]
             values.update({
                 "num_acte": acte["repertoire"],
                 "n_anne": str(acte["num"]),
@@ -543,24 +908,9 @@ class Engine:
                 "repertoire": f"{acte['year']}/{acte['num']}",
                 "repertoire_ar": f"{acte['num']}/{acte['year']}",
                 "repertoire_paren": f"({acte['year']}/{acte['num']})",
-                "date_acte": _fmt_date(act_date),
-                "act_date": _fmt_date(act_date),
                 "pages_acte": str(acte["pages"]),
                 "pages2lettre_acte": f"{letters.number_to_words(acte['pages'])} "
                                      f"({acte['pages']})",
-                "date2lettre_acte": letters.day_month_year_with_digits(act_date),
-                "date2lettre_acte_only": letters.date_to_words(act_date),
-                "anne2lettre_acte": letters.year_to_words(act_date),
-                "jourmois2lettre_acte": f"{letters.day_month_to_words(act_date)} "
-                                        f"({_fmt_date(act_date)})",
-                "act_value": f"{float(depot['declared_value']):,.2f}",
-                "act_value_letters": letters.amount_to_words(depot["declared_value"]),
-                "prix_vente": letters.amount_to_words(depot["declared_value"], with_numbers=True),
-                "khoms_value": letters.amount_to_words(float(depot["declared_value"]) / 5),
-                "valeur_khoms": letters.amount_to_words(float(depot["declared_value"]) / 5),
-                "total": f"{float(depot['declared_value']):,.2f} دج",
-                "total_chiffre": f"{float(depot['declared_value']):,.2f}",
-                "totalLettre": letters.amount_to_words(depot["declared_value"], with_numbers=True),
             })
             values.update(self._fiscal_paragraphs(depot, acte, type_row))
             registration = self.integrations.for_acte(acte["id"], "registration")
@@ -571,8 +921,6 @@ class Engine:
                     "tasjil_date": _fmt_date(reg["ref_date"]),
                     "tasjil_tax": f"{reg['tax']:,.2f}",
                 })
-            else:
-                values.update({"tasjil_acte": "", "tasjil_date": "", "tasjil_tax": ""})
             publication = self.integrations.for_acte(acte["id"], "publication")
             if publication:
                 pub = publication[-1]
@@ -580,10 +928,31 @@ class Engine:
                     "pub_conserv": pub["office_name"], "pub_conserv_wilaya": pub["office_name"],
                     "pub_tax": f"{pub['tax']:,.2f}",
                 })
+        else:
+            if mode == "working":
+                values.update({
+                    "num_acte": "[يُخصَّص عند الفهرسة]",
+                    "n_anne": "[قيد الفهرسة]",
+                    "n_anne_year": f"[ملف رقم {depot['ref_no']}/{depot['year']}]",
+                    "repertoire": "[غير مفهرس بعد]",
+                    "repertoire_ar": "[غير مفهرس بعد]",
+                    "repertoire_paren": "(غير مفهرس بعد)",
+                    "pages_acte": "—",
+                    "pages2lettre_acte": "—",
+                })
             else:
-                values.update({"pub_conserv": "", "pub_conserv_wilaya": "", "pub_tax": ""})
+                values.update({
+                    "num_acte": "",
+                    "n_anne": "",
+                    "n_anne_year": "",
+                    "repertoire": "",
+                    "repertoire_ar": "",
+                    "repertoire_paren": "",
+                    "pages_acte": "",
+                    "pages2lettre_acte": "",
+                })
+            values.update(self._fiscal_paragraphs(depot, None, type_row))
 
-        # entity tags from the registry for each party
         entity_tags_map: dict[str, str] = {}
         for index, name in enumerate((depot["party1"], depot["party2"]), start=1):
             person = self.find_person_by_full_name(name)
@@ -595,7 +964,8 @@ class Engine:
             "office_name": "اسم_المكتب", "office_addr": "عنوان_المكتب",
             "c_1": "الطرف_الأول", "c_2": "الطرف_الثاني", "act_value": "قيمة_العقد",
         }
-        variables = self.variable_values(depot_id) if acte and self.brouillons.by_acte(acte["id"]) else {}
+        draft = self.brouillons.by_depot(depot_id)
+        variables = self.variable_values(depot_id) if draft else {}
         return MergeContext(values=values, variables=variables,
                             entity_tags=entity_tags_map, aliases=aliases, lists=lists)
 
@@ -612,20 +982,16 @@ class Engine:
                         "paragraph": person.paragraph() if person else name})
         return out
 
-    def _fiscal_paragraphs(self, depot: dict, acte: dict, type_row: dict) -> dict:
-        """Derived composite paragraphs.
-
-        The reference exposes ``fiscal_par1..5`` as ready-made paragraphs whose
-        exact wording is undocumented (study: inferred). We derive them from the
-        captured data only — never from invented facts — and the attestation gate
-        refuses the export when a mandatory source field is empty.
-        """
+    def _fiscal_paragraphs(self, depot: dict, acte: dict | None, type_row: dict) -> dict:
+        """Derived composite paragraphs."""
         seller = self.find_person_by_full_name(depot["party1"])
         buyer = self.find_person_by_full_name(depot["party2"])
+        ref_line = (f"مرجع العقد {acte['repertoire']} بتاريخ {_fmt_date(acte['act_date'])}"
+                    if acte else f"إيداع رقم {depot['ref_no']}/{depot['year']}")
         return {
             "fiscal_par1": f"عقد {type_row.get('label_ar','')} — "
                            f"القيمة المصرحة {float(depot['declared_value']):,.2f} دج",
-            "fiscal_par2": f"مرجع العقد {acte['repertoire']} بتاريخ {_fmt_date(acte['act_date'])}",
+            "fiscal_par2": ref_line,
             "fiscal_par3": seller.paragraph() if seller else "",
             "fiscal_par4": buyer.paragraph() if buyer else "",
             "fiscal_par5": letters.amount_to_words(depot["declared_value"], with_numbers=True),
@@ -637,14 +1003,14 @@ class Engine:
             raise EngineError(f"القالب «{key}» غير مثبّت — راجع المكتبة")
         return path.read_bytes()
 
-    def render_preview(self, depot_id: int, template_key: str = "acte") -> tuple[bytes, RenderReport]:
-        context = self.build_context(depot_id)
+    def render_preview(self, depot_id: int, template_key: str = "acte",
+                       mode: str = "official") -> tuple[bytes, RenderReport]:
+        context = self.build_context(depot_id, mode=mode)
         clauses = self._clauses_for(depot_id)
         return render(self.template_bytes(template_key), context, clauses)
 
     def _clauses_for(self, depot_id: int) -> list[dict]:
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"])
+        draft = self.brouillons.by_depot(depot_id)
         markdown = draft["markdown"] if draft else ""
         return authoring.to_clauses(markdown, self.variable_values(depot_id),
                                     excluded_positions=self.exclusions(depot_id))
@@ -653,36 +1019,46 @@ class Engine:
     def lifecycle_context(self, depot_id: int) -> dict:
         depot = self.depot(depot_id)
         acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        draft = self.brouillons.by_depot(depot_id)
         variables = self.variable_values(depot_id) if draft else {}
         doc = authoring.parse(draft["markdown"]) if draft else None
         unfilled = authoring.unresolved_in(draft["markdown"], variables) if draft else []
-        attestation = self.attestations.by_acte(acte["id"]) if acte else None
-        files = self.files.for_acte(acte["id"]) if acte else []
+        attestation = self.attestations.by_depot(depot_id)
+        official_files = self.files.for_depot(depot_id, mode="official")
         regs = self.integrations.for_acte(acte["id"], "registration") if acte else []
         pubs = self.integrations.for_acte(acte["id"], "publication") if acte else []
         deliveries = self.deliveries.for_acte(acte["id"]) if acte else []
         archives = self.archives.for_acte(acte["id"]) if acte else []
+        signing = self.resolve_signing_date(depot_id)
+        wc_status = self.working_copy_status(depot_id)
         render_unresolved: list[str] = []
         render_empty: list[str] = []
         if draft:
-            _, report = self.render_preview(depot_id)
-            render_unresolved = sorted(set(report.unresolved))
-            # only critical tokens block approval: ${tasjil_acte} is legitimately
-            # empty *before* registration (the export precedes تسجيل/شهر)
-            render_empty = sorted(n for n in set(report.empty)
-                                  if n in validation.CRITICAL_TOKENS)
+            _, report = self.render_preview(depot_id, mode="official")
+            render_res = validate_render(
+                report,
+                require_index=bool(acte),
+                require_signing_date=bool(signing["date"]),
+            )
+            render_unresolved = render_res.items_of("UNRESOLVED_TOKEN")
+            render_empty = render_res.items_of("EMPTY_CRITICAL")
         typed = self.validate_variables(depot_id) if draft else {"errors": []}
         attachments = self.verify_attachments(depot_id)
+        rev_no = int(draft["revision_no"] or 1) if draft else 1
+        rev_attested = bool(
+            draft and any(int(a["revision_no"]) == rev_no
+                          for a in self.attestations.all_for_depot(depot_id))
+        )
         return {
             "missing_documents": self.missing_documents(depot_id),
-            # بوابة المراجعة تتكلّم عربية أيضًا: لا تُعرض رموز مثل not-a-number
             "typed_errors": [f"{e['name']}: {e['message']}"
                              for e in typed["errors"] if e["reason"] != "empty"],
             "attachments_bad": [b["label"] for b in attachments["bad"]],
             "type_acte_id": depot["type_acte_id"],
             "declared_value": depot["declared_value"],
             "party1": depot["party1"],
+            "is_approved": bool(depot.get("is_approved")),
+            "is_indexed": bool(depot.get("is_indexed")),
             "draft_markdown": draft["markdown"] if draft else "",
             "clause_count": len(doc.clauses) if doc else 0,
             "draft_warnings": doc.warnings if doc else [],
@@ -691,12 +1067,12 @@ class Engine:
                                                  for w in doc.warnings)),
             "render_unresolved": render_unresolved,
             "render_empty": render_empty,
+            "working_copy_verified": bool(wc_status["up_to_date"]),
+            "working_copy_reason": wc_status["reason"],
             "attestation_exists": attestation is not None,
-            "revision_no": int(draft["revision_no"] or 1) if draft else 1,
-            "revision_attested": bool(
-                draft and any(int(a["revision_no"]) == int(draft["revision_no"] or 1)
-                              for a in self.attestations.all_for_acte(acte["id"]))),
-            "generated_ok": any(f["unresolved"] == 0 for f in files),
+            "revision_no": rev_no,
+            "revision_attested": rev_attested,
+            "generated_ok": any(f["unresolved"] == 0 for f in official_files),
             "registration_ref": bool(regs),
             "publication_ref": bool(pubs),
             "delivery_ref": bool(deliveries),
@@ -716,9 +1092,9 @@ class Engine:
         actor = actor or self.actor()
         depot = self.depot(depot_id)
         if target == lifecycle.APPROVED:
-            # approval is not a plain state change: it renders, hashes and seals
-            # the version (VER-01). Callers must use Engine.approve().
             raise EngineError("الاعتماد يتم عبر approve() لأنه يولّد الإشهاد والبصمة")
+        if target == lifecycle.INDEXED and not depot.get("is_approved"):
+            raise EngineError("لا يمكن الفهرسة قبل اعتماد المسوّدة وتوقيعها")
         gate = self.evaluate(depot_id, target, actor)
         if not gate:
             if not force:
@@ -746,7 +1122,6 @@ class Engine:
 
     # ---------------------------------------------------------------- approval
     def _require(self, permission: str) -> Actor:
-        """صلاحية صريحة لكل عملية حسّاسة — لا يكفي منع انتقال الحالة (ROLE-01)."""
         actor = self.actor()
         if not actor.can(permission):
             self.audit.append("local", "permission.denied", "system", 0,
@@ -756,24 +1131,24 @@ class Engine:
                 f"صلاحية مرفوضة: الدور «{actor.role}» لا يملك «{permission}»")
         return actor
 
-    def _current_revision(self, acte_id: int) -> int:
-        draft = self.brouillons.by_acte(acte_id)
+    def _current_revision(self, depot_id: int) -> int:
+        draft = self.brouillons.by_depot(depot_id)
         return int(draft["revision_no"] or 1) if draft else 1
 
-    def _current_revision_attested(self, acte_id: int) -> bool:
-        revision = self._current_revision(acte_id)
+    def _current_revision_attested(self, depot_id: int) -> bool:
+        revision = self._current_revision(depot_id)
         return any(int(a["revision_no"]) == revision
-                   for a in self.attestations.all_for_acte(acte_id))
+                   for a in self.attestations.all_for_depot(depot_id))
 
     def approve(self, depot_id: int, signer: str = "local", notes: str = "") -> dict:
-        """VER-01/VER-02: render strictly, freeze the draft, seal the hash."""
+        """VER-01/VER-02: verify working copy fingerprint, freeze the draft, seal the hash."""
         self._require("approve")
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("لا يوجد عقد مفهرس")
-        current_draft = self.brouillons.by_acte(acte["id"])
-        current_revision = int(current_draft["revision_no"] or 1) if current_draft else 1
-        already = [a for a in self.attestations.all_for_acte(acte["id"])
+        depot = self.depot(depot_id)
+        current_draft = self.brouillons.by_depot(depot_id)
+        if not current_draft:
+            raise EngineError("لا توجد مسوّدة لهذا الملف")
+        current_revision = int(current_draft["revision_no"] or 1)
+        already = [a for a in self.attestations.all_for_depot(depot_id)
                    if int(a["revision_no"]) == current_revision]
         if already:
             raise EngineError(
@@ -782,55 +1157,74 @@ class Engine:
         gate = self.evaluate(depot_id, lifecycle.APPROVED)
         if not gate:
             raise EngineError("لا يمكن الاعتماد: " + " | ".join(gate.reasons))
-        draft_current = self.brouillons.by_acte(acte["id"])
-        revision_no = int(draft_current["revision_no"] or 1) if draft_current else 1
-        payload, report = self.render_preview(depot_id, "acte")
-        result = validate_render(report, payload)
+        acte = self.actes.by_depot(depot_id)
+        signing = self.resolve_signing_date(depot_id)
+        payload, report = self.render_preview(depot_id, "acte", mode="official")
+        result = validate_render(
+            report, payload,
+            require_index=bool(acte),
+            require_signing_date=bool(signing["date"]),
+        )
         if not result.ok:
             raise EngineError("الوثيقة غير صالحة: " +
                               " | ".join(i.message for i in result.errors))
         stored = self.vault.store(payload, "docx")
-        draft = self.brouillons.by_acte(acte["id"])
-        row = approval.build(acte, draft["markdown"], payload, stored.rel_path, signer,
-                             notes, revision=revision_no)
+        row = approval.build(
+            depot, acte, current_draft["markdown"], payload, stored.rel_path,
+            signer, notes, revision=current_revision, brouillon_id=current_draft["id"],
+        )
         self.attestations.create(**row)
-        self.files.create(acte_id=acte["id"], doc_type="acte", uuid=stored.uuid,
-                          rel_path=stored.rel_path,
-                          original_name=safe_human_name(self.depot(depot_id)["party1"],
-                                                        "acte", acte["num"], acte["year"]),
-                          bytes=stored.bytes, sha256=stored.sha256, template_key="acte",
-                          unresolved=len(report.unresolved), attested=1,
-                          created_at=utcnow(), created_by=signer)
-        self.brouillons.freeze(draft["id"])
+        num_for_name = int(acte["num"]) if acte else int(depot["ref_no"])
+        year_for_name = int(acte["year"]) if acte else int(depot["year"])
+        self.files.create(
+            depot_id=depot_id,
+            acte_id=acte["id"] if acte else None,
+            doc_type="acte",
+            mode="official",
+            uuid=stored.uuid,
+            rel_path=stored.rel_path,
+            original_name=safe_human_name(depot["party1"], "acte", num_for_name, year_for_name),
+            bytes=stored.bytes,
+            sha256=stored.sha256,
+            template_key="acte",
+            unresolved=len(report.unresolved),
+            attested=1,
+            created_at=utcnow(),
+            created_by=signer,
+        )
+        self.brouillons.freeze(current_draft["id"])
+        self.depots.set_approved(depot_id)
         self._set_state(depot_id, lifecycle.APPROVED, self.actor(signer), reason=row["number"])
-        self.audit.append(signer, "acte.attest", "acte", acte["id"],
-                          f"{row['number']} sha256={stored.sha256[:16]}…", "REQ-VER-01")
-        return {"attestation": self.attestations.by_acte(acte["id"]), "file": stored.as_dict()}
+        self.audit.append(
+            signer, "acte.attest", "depot", depot_id,
+            f"{row['number']} sha256={stored.sha256[:16]}…", "REQ-VER-01",
+        )
+        return {"attestation": self.attestations.by_depot(depot_id), "file": stored.as_dict()}
 
     # ----------------------------------------------------------------- export
     def export_document(self, depot_id: int, template_key: str,
                         doc_type: str | None = None,
                         idem_key: str = "") -> dict:
         self._require("export")
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("لا يوجد عقد مفهرس")
-        if not self._current_revision_attested(acte["id"]):
-            revision = self._current_revision(acte["id"])
+        depot = self.depot(depot_id)
+        if not depot.get("is_approved") or not self._current_revision_attested(depot_id):
+            revision = self._current_revision(depot_id)
             raise EngineError(
                 f"التصدير ممنوع: الإصدار {revision} غير معتمد "
                 "(اعتماد إصدار سابق لا يجيز تصدير إصدار أحدث) — REQ-VER-01")
-        payload, report = self.render_preview(depot_id, template_key)
-        result = validate_render(report, payload)
+        acte = self.actes.by_depot(depot_id)
+        if not depot.get("is_indexed") or not acte:
+            raise EngineError("يجب فهرسة العقد المعتمد في السجل قبل تصدير الوثائق الرسمية")
+        payload, report = self.render_preview(depot_id, template_key, mode="official")
+        result = validate_render(report, payload, require_index=True, require_signing_date=True)
         if not result.ok:
             raise EngineError("الوثيقة تحتوي مشاكل تمنع التصدير: " +
                               " | ".join(i.message for i in result.errors))
         key = doc_type or (library.BY_KEY.get(template_key).doc_type
                            if template_key in library.BY_KEY else template_key)
-        # OPS-01: مفتاح طلب صريح — إعادة المحاولة بنفس المفتاح لا تُنشئ نسخة ثانية
         if idem_key:
-            existing = self.files.find_one("acte_id=? AND idem_key=?",
-                                           (acte["id"], idem_key))
+            existing = self.files.find_one("depot_id=? AND idem_key=?",
+                                           (depot_id, idem_key))
             if existing is not None:
                 self.audit.append("local", "file.export.idem_key", "acte", acte["id"],
                                   f"key={idem_key} reuse uuid={existing['uuid']}",
@@ -841,16 +1235,13 @@ class Engine:
                         "report": report.summary(), "idempotent": True,
                         "idem_key": idem_key}
 
-        # OPS-01 idempotency: same act + same template + same data => same bytes.
-        # Re-exporting returns the already stored artefact instead of a duplicate.
-        # (يُعطَّل التشابه التلقائي عند تقديم مفتاح صريح: المفتاح هو المرجع الدلالي)
         digest = sha256_hex(payload)
-        for existing in ([] if idem_key else self.files.for_acte(acte["id"])):
+        for existing in ([] if idem_key else self.files.for_depot(depot_id, mode="official")):
             if existing["sha256"] == digest and existing["doc_type"] == key:
                 self.audit.append("local", "file.export.idempotent", "acte", acte["id"],
                                   f"{template_key} reuse uuid={existing['uuid']}",
                                   "REQ-OPS-01")
-                if self.depot(depot_id)["state"] == lifecycle.APPROVED:
+                if self.depot(depot_id)["state"] in (lifecycle.APPROVED, lifecycle.INDEXED):
                     self._set_state(depot_id, lifecycle.EXPORTED, reason="تصدير")
                 return {"id": existing["id"], "uuid": existing["uuid"],
                         "rel_path": existing["rel_path"], "bytes": existing["bytes"],
@@ -858,8 +1249,10 @@ class Engine:
                         "report": report.summary(), "idempotent": True}
         stored = self.vault.store(payload, "docx")
         file_id = self.files.create(
-            acte_id=acte["id"], doc_type=key, uuid=stored.uuid, rel_path=stored.rel_path,
-            original_name=safe_human_name(self.depot(depot_id)["party1"], key,
+            depot_id=depot_id,
+            acte_id=acte["id"], doc_type=key, mode="official",
+            uuid=stored.uuid, rel_path=stored.rel_path,
+            original_name=safe_human_name(depot["party1"], key,
                                           acte["num"], acte["year"]),
             bytes=stored.bytes, sha256=stored.sha256, template_key=template_key,
             unresolved=len(report.unresolved), attested=1 if template_key == "acte" else 0,
@@ -867,7 +1260,7 @@ class Engine:
         self.audit.append("local", "file.export", "acte", acte["id"],
                           f"{template_key} uuid={stored.uuid} sha256={stored.sha256[:16]}…",
                           "REQ-SEC-01")
-        if self.depot(depot_id)["state"] in (lifecycle.APPROVED,):
+        if self.depot(depot_id)["state"] in (lifecycle.APPROVED, lifecycle.INDEXED):
             self._set_state(depot_id, lifecycle.EXPORTED, reason="تصدير")
         return {"id": file_id, **stored.as_dict(), "doc_type": key,
                 "report": report.summary(), "idem_key": idem_key, "idempotent": False}
@@ -875,17 +1268,24 @@ class Engine:
     def export_pdf(self, depot_id: int, generated_id: int) -> dict:
         acte = self.actes.by_depot(depot_id)
         row = self.files.get(generated_id)
-        if not row or row["acte_id"] != acte["id"]:
+        if not row or int(row["depot_id"]) != int(depot_id):
             raise EngineError("ملف غير موجود لهذا العقد")
         pdf, renderer = to_pdf(self.vault.read(row["rel_path"]))
         stored = self.vault.store(pdf, "pdf")
         file_id = self.files.create(
-            acte_id=acte["id"], doc_type=row["doc_type"] + "_pdf", uuid=stored.uuid,
-            rel_path=stored.rel_path, original_name=row["original_name"].replace(".docx", ".pdf"),
+            depot_id=depot_id,
+            acte_id=acte["id"] if acte else None,
+            doc_type=row["doc_type"] + "_pdf",
+            mode=row.get("mode") or "official",
+            uuid=stored.uuid,
+            rel_path=stored.rel_path,
+            original_name=row["original_name"].replace(".docx", ".pdf"),
             bytes=stored.bytes, sha256=stored.sha256, template_key=row["template_key"],
             unresolved=0, attested=row["attested"], created_at=utcnow(), created_by="local")
         faithful = renderer == "libreoffice"
-        self.audit.append("local", "file.pdf", "acte", acte["id"],
+        entity = "acte" if acte else "depot"
+        entity_id = acte["id"] if acte else depot_id
+        self.audit.append("local", "file.pdf", entity, entity_id,
                           f"renderer={renderer} faithful={int(faithful)} uuid={stored.uuid}",
                           "REQ-SEC-01")
         return {"id": file_id, "renderer": renderer, "faithful": faithful,
@@ -989,7 +1389,8 @@ class Engine:
             footer="يُسلَّم هذا الوصل مع الوثيقة، ويُحفظ أصلُه في ملف العقد.")
         stored = self.vault.store(payload, "docx")
         file_id = self.files.create(
-            acte_id=acte["id"], doc_type="wasl_taslim", uuid=stored.uuid,
+            depot_id=depot_id,
+            acte_id=acte["id"], doc_type="wasl_taslim", mode="official", uuid=stored.uuid,
             rel_path=stored.rel_path, original_name=f"wasl_{acte['num']}.docx",
             bytes=stored.bytes, sha256=stored.sha256, template_key="",
             unresolved=0, attested=1, created_at=issued_at, created_by=actor)
@@ -1145,8 +1546,8 @@ class Engine:
                                  rel_path=f"archive/{folder}/{name}", sha256=digest,
                                  created_at=utcnow())
 
-        # 1) الوثائق المولَّدة
-        for row in self.files.for_acte(acte["id"]):
+        # 1) الوثائق المولَّدة (الرسمية)
+        for row in self.files.for_depot(depot_id, mode="official"):
             payload = self.vault.read(row["rel_path"])
             _write(f"doc_{row['doc_type']}_{row['uuid'][:8]}.docx", payload, "generated")
 
@@ -1314,17 +1715,17 @@ class Engine:
         }
         if depot_id is not None:
             acte = self.actes.by_depot(depot_id)
-            if acte:
-                draft_ids = [d["id"] for d in self.brouillons.versions(acte["id"])]
-                revisions = []
-                for draft_id in draft_ids:
-                    for row in self.db.query(
-                            "SELECT * FROM revision WHERE brouillon_id=? ORDER BY id",
-                            (draft_id,)):
-                        revisions.append(dict(row))
+            draft_ids = [d["id"] for d in self.brouillons.versions_by_depot(depot_id)]
+            revisions = []
+            for draft_id in draft_ids:
+                for row in self.db.query(
+                        "SELECT * FROM revision WHERE brouillon_id=? ORDER BY id",
+                        (draft_id,)):
+                    revisions.append(dict(row))
+            if draft_ids or acte:
                 payload["depot"] = {
-                    "acte": dict(acte),
-                    "attestations": self.attestations.all_for_acte(acte["id"]),
+                    "acte": dict(acte) if acte else None,
+                    "attestations": self.attestations.all_for_depot(depot_id),
                     "revisions": revisions,
                     "history": self.revision_history(depot_id),
                 }
@@ -1376,7 +1777,8 @@ class Engine:
     # ------------------------------------------------------------------ OPS-01
     COUNTED_TABLES = ("depot", "acte", "brouillon", "brouillon_variable",
                       "revision", "depot_document", "generated_file",
-                      "attestation", "delivery", "integration_ref", "audit_log")
+                      "attestation", "signing_date", "delivery", "integration_ref",
+                      "audit_log")
 
     def _db_snapshot(self) -> tuple[bytes, dict]:
         """لقطة **متسقة** من القاعدة عبر SQLite Online Backup API.
@@ -1701,10 +2103,10 @@ class Engine:
                 "never_contacted": sum(1 for row in rows if not row["last_followup"])}
 
     # ====================================================================== #
-    # طابور المراجعة (المرحلة الثالثة)
+    # فحص الجاهزية والاعتماد المباشر (بدون مرحلة REVIEW إلزامية)
     # ====================================================================== #
-    def _review_checks(self, depot_id: int) -> list[dict]:
-        """الفحوص التي تسبق الاعتماد، كل واحد بحالته ورسالته العربية."""
+    def _readiness_checks(self, depot_id: int) -> list[dict]:
+        """الفحوص الحيّة المستمرة التي تسبق الاعتماد، كل واحد بحالته ورسالته العربية."""
         ctx = self.lifecycle_context(depot_id)
         checked = []
 
@@ -1728,42 +2130,55 @@ class Engine:
         checked.append({"code": "render", "status": "error" if render_issue else "ok",
                         "message": render_issue or "القالب يُصيَّر بلا رموز معلّقة"})
 
+        if ctx["working_copy_verified"]:
+            checked.append({"code": "working_copy", "status": "ok",
+                            "message": "نسخة العمل محمَّلة ومطابقة لآخر تعديل"})
+        else:
+            checked.append({"code": "working_copy", "status": "error",
+                            "message": ctx["working_copy_reason"] or "نسخة العمل غير محمّلة"})
+
         attachments = self.verify_attachments(depot_id)
         documents = []
         if ctx["missing_documents"]:
-            documents.append("وثائق ناقصة: " + "، ".join(ctx["missing_documents"]))
+            documents.append("وثائق ناقصة (مطلوبة عند الفهرسة): " + "، ".join(ctx["missing_documents"]))
         if attachments["bad"]:
-            documents.append("مرفقات مطابقة بالاسم فقط: " +
+            documents.append("مرفقات غير سليمة: " +
                              "، ".join(b["label"] for b in attachments["bad"]))
         checked.append({"code": "documents", "status": "warning" if documents else "ok",
                         "message": "; ".join(documents) or "كل الوثائق المطلوبة مرفقة ببصمة"})
 
         if ctx["revision_attested"]:
-            checked.append({"code": "attestation", "status": "error",
-                            "message": f"الإصدار {ctx['revision_no']} معتمَد مسبقًا"})
-        else:
             checked.append({"code": "attestation", "status": "ok",
-                            "message": "الإصدار الحالي غير معتمَد بعد"})
+                            "message": f"الإصدار {ctx['revision_no']} معتمَد ومجمَّد"})
+        else:
+            checked.append({"code": "attestation", "status": "warning",
+                            "message": "الإصدار الحالي قيد التحرير ولم يُعتمَد بعد"})
         return checked
 
-    def review_queue(self) -> dict:
-        """ما ينتظر المراجع: موافقة أو رفض، مع سبب عربي لكل رفض."""
+    def approval_queue(self) -> dict:
+        """المسوّدات المحرَّرة وحالتها من حيث الجاهزية ونسخة العمل والاعتماد."""
         rows = []
         for depot in self.depots.all():
-            if depot["state"] != lifecycle.REVIEW:
+            if depot["state"] != lifecycle.DRAFTED or depot.get("is_approved"):
+                continue
+            draft = self.brouillons.by_depot(depot["id"])
+            if not draft:
                 continue
             gate = self.evaluate(depot["id"], lifecycle.APPROVED)
-            checks = self._review_checks(depot["id"])
+            checks = self._readiness_checks(depot["id"])
             ctx = self.lifecycle_context(depot["id"])
+            wc = self.working_copy_status(depot["id"])
+            draft_errors = [c for c in checks if c["code"] in {"variables", "render"} and c["status"] == "error"]
             rows.append({
                 "depot_id": depot["id"],
                 "ref_no": depot["ref_no"],
                 "party1": depot["party1"],
                 "party2": depot["party2"],
-                "type_label": depot.get("type_label") or "",
                 "received_at": depot["received_at"],
                 "revision": ctx["revision_no"],
                 "approvable": gate.ok,
+                "needs_working_copy": (not draft_errors) and (not wc["up_to_date"]),
+                "working_copy": wc,
                 "blocking": list(gate.reasons),
                 "checks": checks,
                 "warnings": len([c for c in checks if c["status"] == "warning"]),
@@ -1772,43 +2187,18 @@ class Engine:
         return {"rows": rows, "count": len(rows),
                 "ready": len([r for r in rows if r["approvable"]])}
 
-    def return_to_author(self, depot_id: int, reason: str,
-                         actor: str = "local") -> None:
-        """إعادة الملف للمحرّر بسبب مكتوب — لا رجوع صامت (REQ-AUD-01)."""
-        text = (reason or "").strip()
-        if not text:
-            raise EngineError("الإعادة تحتاج سببًا مكتوبًا — اكتب ما يجب تصحيحه")
-        state = self.depot(depot_id)["state"]
-        if state != lifecycle.REVIEW:
-            raise EngineError("الإعادة للمحرّر تخصّ ملفًا في المراجعة فقط "
-                              f"(الحالة الحالية: {state})")
-        self.advance(depot_id, lifecycle.DRAFTED, self.actor(actor), reason=text)
-        self.audit.append(actor, "review.return", "depot", depot_id, text, "REQ-AUD-01")
-
-    def approve_from_queue(self, depot_id: int, signer: str = "local",
-                           notes: str = "") -> dict:
-        """الاعتماد من الطابور: نفس بوابة `approve`، لكن برسالة تخصّ المراجع."""
-        state = self.depot(depot_id)["state"]
-        if state != lifecycle.REVIEW:
-            raise EngineError("الاعتماد من الطابور يخصّ ملفًا في المراجعة فقط "
-                              f"(الحالة الحالية: {state})")
-        gate = self.evaluate(depot_id, lifecycle.APPROVED)
-        if not gate:
-            raise EngineError("لا يمكن الاعتماد: " + " | ".join(gate.reasons))
-        return self.approve(depot_id, signer=signer, notes=notes)
-
     # ====================================================================== #
     # المسار الزمني للملف (المرحلتان الرابعة والخامسة)
     # ====================================================================== #
     def _timeline_entities(self, depot_id: int) -> list[tuple[str, str]]:
-        """كيانات هذا الملف في سلسلة التدقيق: الإيداع، العقد، المسوّدة."""
+        """كيانات هذا الملف في سلسلة التدقيق: الإيداع، المسوّدة، العقد."""
         pairs = [("depot", str(depot_id))]
+        draft = self.brouillons.by_depot(depot_id)
+        if draft:
+            pairs.append(("brouillon", str(draft["id"])))
         acte = self.actes.by_depot(depot_id)
         if acte:
             pairs.append(("acte", str(acte["id"])))
-            draft = self.brouillons.by_acte(acte["id"])
-            if draft:
-                pairs.append(("brouillon", str(draft["id"])))
         return pairs
 
     def timeline(self, depot_id: int, limit: int = 200) -> list[dict]:
@@ -1837,17 +2227,16 @@ class Engine:
         depot = self.depot(depot_id)
         state = depot["state"]
         remaining = []
-        if state in (lifecycle.DEPOSIT, lifecycle.READY):
+        if not depot.get("is_indexed"):
             missing = self.missing_documents(depot_id)
-            remaining.append({"code": "documents",
-                              "label": ("وثائق ناقصة: " + "، ".join(missing)) if missing
-                              else "الملف مكتمل الوثائق"})
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
-        if state in (lifecycle.INDEXED, lifecycle.DRAFTED):
+            if missing:
+                remaining.append({"code": "documents",
+                                  "label": "وثائق ناقصة (قبل الفهرسة): " + "، ".join(missing)})
+        draft = self.brouillons.by_depot(depot_id)
+        if state in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.DRAFTED) and draft:
             ready = self.draft_readiness(depot_id)
             remaining.append({"code": "draft", "label": ready["headline"]})
-        checks = self._review_checks(depot_id) if draft else []
+        checks = self._readiness_checks(depot_id) if draft else []
         for check in checks:
             if check["status"] == "error":
                 remaining.append({"code": check["code"], "label": check["message"]})
@@ -1855,22 +2244,20 @@ class Engine:
         chain_ok, _message = self.verify_audit()
         return {"depot_id": depot_id, "state": state,
                 "state_label": lifecycle.LABELS_AR.get(state, state),
+                "is_approved": bool(depot.get("is_approved")),
+                "is_indexed": bool(depot.get("is_indexed")),
                 "next_step": next_step,
                 "next_step_label": lifecycle.LABELS_AR.get(next_step, next_step) if next_step else "",
                 "remaining": remaining, "chain_ok": chain_ok,
                 "steps": len(self.timeline(depot_id))}
 
     def drafts_ready(self) -> list[dict]:
-        """مسوّدات اكتملت حقولها ولم تُحَل بعد للمراجعة — قائمة عمل المحرّر.
-
-        الحكم هو `draft_readiness` نفسه الذي تراه الشاشة، فلا يوجد رأيان.
-        """
+        """مسوّدات اكتملت حقولها — قائمة عمل المحرّر."""
         out = []
         for depot in self.depots.all():
-            if depot["state"] not in (lifecycle.DRAFTED,):
+            if depot["state"] != lifecycle.DRAFTED or depot.get("is_approved"):
                 continue
-            acte = self.actes.by_depot(depot["id"])
-            if not acte or not self.brouillons.by_acte(acte["id"]):
+            if not self.brouillons.by_depot(depot["id"]):
                 continue
             ready = self.draft_readiness(depot["id"])
             if ready["ok"]:
@@ -1880,10 +2267,7 @@ class Engine:
         return out
 
     def work_queue(self, limit: int = 8) -> dict:
-        """ما ينتظر عملًا الآن — الفعل بالعربية مع المرجع والسبب.
-
-        المصدر واحد (`ce.today`)، والشاشة وسطر الأوامر يقرآن منه.
-        """
+        """ما ينتظر عملًا الآن — الفعل بالعربية مع المرجع والسبب."""
         from . import today as today_module
         return today_module.summary(self, limit=limit)
 
@@ -1896,8 +2280,7 @@ class Engine:
         by_state: dict[str, int] = {}
         for depot in self.depots.all():
             by_state[depot["state"]] = by_state.get(depot["state"], 0) + 1
-            if depot["state"] not in (lifecycle.DEPOSIT, lifecycle.READY,
-                                       lifecycle.INDEXED, lifecycle.DRAFTED):
+            if depot["state"] not in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.DRAFTED):
                 continue
             missing = self.missing_documents(depot["id"])
             received = str(depot.get("received_at") or "")
@@ -2408,15 +2791,13 @@ class Engine:
     def open_new_revision(self, depot_id: int, reason: str,
                           signer: str = "local") -> dict:
         self._require("draft.edit")
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            raise EngineError("لا يوجد عقد مفهرس")
-        attestations = self.attestations.all_for_acte(acte["id"])
+        self.depot(depot_id)
+        attestations = self.attestations.all_for_depot(depot_id)
         if not attestations:
             raise EngineError("لا يمكن فتح إصدار قبل الاعتماد الأول")
         if not (reason or "").strip():
             raise EngineError("سبب فتح الإصدار الجديد مطلوب (REQ-AUD-01)")
-        draft = self.brouillons.open_new_revision(acte["id"], reason.strip())
+        draft = self.brouillons.open_new_revision_by_depot(depot_id, reason.strip())
         self._set_state(depot_id, lifecycle.DRAFTED, self.actor(signer),
                         reason=f"إصدار {draft['revision_no']}: {reason.strip()}")
         self.audit.append(signer, "draft.new_revision", "brouillon", draft["id"],
@@ -2426,12 +2807,9 @@ class Engine:
         return self.brouillon_view(depot_id)
 
     def revision_history(self, depot_id: int) -> list[dict]:
-        acte = self.actes.by_depot(depot_id)
-        if not acte:
-            return []
-        attestations = {a["revision_no"]: a for a in self.attestations.all_for_acte(acte["id"])}
+        attestations = {a["revision_no"]: a for a in self.attestations.all_for_depot(depot_id)}
         out = []
-        for draft in self.brouillons.versions(acte["id"]):
+        for draft in self.brouillons.versions_by_depot(depot_id):
             att = attestations.get(draft["revision_no"])
             out.append({
                 "revision_no": draft["revision_no"],
@@ -2439,6 +2817,7 @@ class Engine:
                 "current": draft["superseded_by"] is None,
                 "reason": draft["reason"],
                 "updated_at": draft["updated_at"],
+                "working_copy_at": draft.get("working_copy_at") or None,
                 "attestation": att["number"] if att else None,
                 "brouillon_sha": att["brouillon_sha"] if att else None,
                 "docx_sha": att["docx_sha"] if att else None,
@@ -2634,13 +3013,8 @@ class Engine:
     # التحقق الدلالي للمتغيرات (REQ-VAR-01)
     # ====================================================================== #
     def validate_variables(self, depot_id: int) -> dict:
-        """يفرض النوع: مبلغ رقمي، تاريخ مقروء، شخص من السجل، مساحة موجبة…
-
-        كل خطأ يحمل ``field`` و``message`` عربيين، لأن الشاشة تعرض السبب
-        للموظّف مباشرة (لا الرمز الإنجليزي).
-        """
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        """يفرض النوع: مبلغ رقمي، تاريخ مقروء، شخص من السجل، مساحة موجبة…"""
+        draft = self.brouillons.by_depot(depot_id)
         if not draft:
             return {"errors": [], "warnings": [], "ok": False,
                     "reason": VARIABLE_REASON_AR["no-draft"], "message": VARIABLE_REASON_AR["no-draft"]}
@@ -2655,17 +3029,16 @@ class Engine:
         return {"errors": errors, "warnings": warnings, "ok": not errors}
 
     def draft_readiness(self, depot_id: int) -> dict:
-        """ما ينقص المسوّدة قبل إرسالها للمراجعة — بنصّ عربي واحد واضح.
-
-        هذه جاهزية *التحرير* وحدها: لا تخلط نواقص وثائق الملف ولا التسجيل.
-        """
-        acte = self.actes.by_depot(depot_id)
-        draft = self.brouillons.by_acte(acte["id"]) if acte else None
+        """فحص الجاهزية المستمر للمسوّدة — نسخة العمل والاعتماد بدون مرحلة وسيطة."""
+        draft = self.brouillons.by_depot(depot_id)
+        working_copy = self.working_copy_status(depot_id)
+        signing = self.resolve_signing_date(depot_id)
         if not draft:
             message = VARIABLE_REASON_AR["no-draft"]
-            return {"ok": False, "blocking": [{"field": "", "name": "", "code": "no-draft",
-                                               "message": message}],
-                    "warnings": [], "headline": message}
+            return {"ok": False, "approvable": False,
+                    "blocking": [{"field": "", "name": "", "code": "no-draft", "message": message}],
+                    "warnings": [], "headline": message,
+                    "working_copy": working_copy, "signing": signing, "checks": []}
         blocking = []
         doc = authoring.parse(draft["markdown"])
         if not doc.clauses:
@@ -2676,14 +3049,21 @@ class Engine:
                              "code": error["reason"], "message": error["message"]})
         warnings = [{"field": "", "code": w.split(":", 1)[0], "message": w}
                     for w in doc.warnings]
+        approvable = bool(self.evaluate(depot_id, lifecycle.APPROVED))
         if blocking:
             count = len(blocking)
             headline = ("حقل واحد يحتاج إكمالًا" if count == 1
                         else f"{count} حقول تحتاج إكمالًا")
+        elif approvable:
+            headline = "المسوّدة ونسخة العمل جاهزتان للاعتماد"
+        elif working_copy["stale"]:
+            headline = "تغيّرت المسوّدة — أعد تحميل نسخة العمل للمراجعة قبل الاعتماد"
         else:
-            headline = "المسوّدة جاهزة للمراجعة"
-        return {"ok": not blocking, "blocking": blocking, "warnings": warnings,
-                "headline": headline}
+            headline = "المسوّدة مكتملة — حمّل نسخة العمل للمراجعة قبل الاعتماد"
+        return {"ok": not blocking, "approvable": approvable,
+                "blocking": blocking, "warnings": warnings, "headline": headline,
+                "working_copy": working_copy, "signing": signing,
+                "checks": self._readiness_checks(depot_id)}
 
     # -------------------------------------------------------------- utilities
     def audit_entries(self, limit: int = 100) -> list[dict]:
@@ -2796,9 +3176,8 @@ class Engine:
 """
 
     def seed_demo_full(self) -> int:
-        """Demo file taken all the way to a filled, renderable draft (fictional)."""
+        """Demo file taken cleanly to a filled DRAFTED contract ready for working-copy & approval."""
         depot_id = self.seed_demo()
-        self.index_acte(depot_id, act_date="2026-03-04", pages=7, copies=2)
         type_label = (self.types.get(self.depot(depot_id)["type_acte_id"]) or {}).get("label_ar", "")
         modele_id = self.create_modele(type_label, "نموذج تجريبي — بيع عقار",
                                        self.DEMO_MODELE)
@@ -2817,6 +3196,7 @@ class Engine:
         }.items():
             vtype = "text" if name in {"التزام الطرف الأول", "موضوع العقد"} else None
             self.set_variable(depot_id, name, value, vtype=vtype)
+        self.set_signing_dates(depot_id, [{"signed_at": "2026-03-04", "party_label": "الطرفان معًا", "is_designated": True}])
         self.save_draft(depot_id, self.DEMO_MODELE)
         return depot_id
 
@@ -2852,11 +3232,15 @@ TIMELINE_LABELS = {
     "state.override": "تجاوز بوابة (بسبب مكتوب)",
     "draft.start": "بداية التحرير",
     "draft.save": "حفظ المسوّدة",
+    "draft.working_copy": "تحميل نسخة العمل للمراجعة",
     "draft.restore": "استعادة لقطة نصّ",
     "draft.new_revision": "فتح إصدار جديد",
     "variable.set": "تعبئة متغيّر",
+    "signing.dates_set": "تحديث تواريخ الإمضاء",
+    "signing.rule": "تغيير قاعدة تاريخ الإمضاء",
+    "signing.rule_default": "ضبط القاعدة الافتراضية لتاريخ الإمضاء",
     "acte.index": "فهرسة العقد",
-    "acte.attest": "اعتماد الإصدار وختم بصمته",
+    "acte.attest": "اعتماد الإصدار الموقّع وختم بصمته",
     "file.export": "تصدير وثيقة",
     "file.export.idem_key": "تصدير بوثيقة إعادة",
     "file.export.idempotent": "تصدير مكرّر (منع التكرار)",
@@ -2867,7 +3251,6 @@ TIMELINE_LABELS = {
     "archive.package": "أرشفة حزمة العقد",
     "followup.log": "متابعة نواقص",
     "followup.settings": "تغيير سياسة المتابعة",
-    "review.return": "إعادة إلى المحرّر",
     "audit.export": "تصدير سلسلة التدقيق",
 }
 

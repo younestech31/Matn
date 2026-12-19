@@ -204,7 +204,6 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         cur = self._call("depot_detail", depot_id=depot_id)
         if cur["depot"]["state"] == "DEPOSIT":
             self._call("advance", depot_id=depot_id, target="READY")
-        self._call("index_acte", depot_id=depot_id, pages=2, copies=1)
         self._call(
             "start_draft",
             depot_id=depot_id,
@@ -314,10 +313,20 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         parsed_aud = json.loads(base64.b64decode(aud["content_b64"]).decode("utf-8"))
         self.assertTrue(parsed_aud)
 
-        # Verify frozen draft lock blocks ALL mutation endpoints after approval
+        # Verify working copy -> approve -> index -> frozen draft lock
         self._call("party_bind", depot_id=depot_id, party_id=p2["id"], var_name="اسم المشتري", role_label="المشتري")
-        self._call("advance", depot_id=depot_id, target="REVIEW")
+        self._call("set_signing_dates", depot_id=depot_id, items=[{"signed_at": "2026-12-10", "party_label": "الطرفان"}])
+        # Indexing BEFORE approval must be blocked
+        pre_index = self.bridge.dispatch("index_acte", {"depot_id": depot_id, "pages": 2, "copies": 1})
+        self.assertFalse(pre_index["ok"])
+        # Approval BEFORE working copy must be blocked
+        pre_app = self.bridge.dispatch("approve", {"depot_id": depot_id, "signer": "موثق الاختبار", "notes": "موافقة"})
+        self.assertFalse(pre_app["ok"])
+
+        wc = self._call("download_working_copy", depot_id=depot_id)
+        self.assertTrue(wc["file"]["up_to_date"])
         self._call("approve", depot_id=depot_id, signer="موثق الاختبار", notes="موافقة")
+        self._call("index_acte", depot_id=depot_id, pages=2, copies=1)
 
         frozen_view = self._call("depot_detail", depot_id=depot_id)
         self.assertTrue(frozen_view["draft"]["frozen"])
@@ -357,13 +366,12 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         listed = self._call("modeles_list", query="مكتب", type_label=type_label)["rows"]
         self.assertTrue(any(m["id"] == mid for m in listed))
 
-        # Start a real draft from this model and fill a variable value
+        # Start a real draft BEFORE indexing from this model and fill a variable value
         dep = self._call("create_depot", party1="خالد", party2="نورة", type_label=type_label)
         depot_id = dep["depot_id"]
         dummy_pdf = base64.b64encode(b"%PDF-1.4\n%test\n").decode("ascii")
         for doc in dep["view"].get("documents", []):
             self._call("attach_document", depot_id=depot_id, label=doc["label"], filename="d.pdf", content_b64=dummy_pdf, mime="application/pdf")
-        self._call("index_acte", depot_id=depot_id, pages=1, copies=1)
         self._call("start_draft", depot_id=depot_id, modele_id=mid)
         self._call("set_variable", depot_id=depot_id, name="الثمن", value="999000")
 
@@ -435,13 +443,34 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         bk = self._call("backup_create")
         self._call("backup_restore_check", content_b64=bk["content_b64"])
 
-        # 5. Approve -> deliver -> emit DOCX/PDF delivery receipt + verify reprint history
-        # Using exact registered name proves native `person` table integration with strict REVIEW validation!
+        # 5. Working copy -> Approve -> Index -> Official Export -> Deliver -> Receipt
         self._call("set_variable", depot_id=depot_id, name="البائع", value="سالم بن علي")
         self._call("set_variable", depot_id=depot_id, name="المشتري", value="سالم بن علي")
         self._call("set_variable", depot_id=depot_id, name="الثمن", value="10000")
-        self._call("advance", depot_id=depot_id, target="REVIEW")
+        self._call(
+            "set_signing_dates",
+            depot_id=depot_id,
+            items=[
+                {"signed_at": "2026-12-01", "party_label": "البائع", "note": "توقيع أول"},
+                {"signed_at": "2026-12-05", "party_label": "المشتري", "is_designated": 1},
+            ],
+            rule="first",
+        )
+        wc1 = self._call("download_working_copy", depot_id=depot_id)
+        self.assertTrue(wc1["file"]["up_to_date"])
+        # Modifying a variable after working-copy download MUST invalidate approval
+        self._call("set_variable", depot_id=depot_id, name="الثمن", value="12000")
+        st_stale = self._call("working_copy_status", depot_id=depot_id)
+        self.assertFalse(st_stale["up_to_date"])
+        self.assertFalse(self.bridge.dispatch("approve", {"depot_id": depot_id})["ok"])
+
+        self._call("download_working_copy", depot_id=depot_id)
         self._call("approve", depot_id=depot_id, signer="الموثق", notes="موافق")
+        # Official export MUST fail before indexing
+        self.assertFalse(self.bridge.dispatch("export_document", {"depot_id": depot_id, "template_key": "acte"})["ok"])
+        self._call("index_acte", depot_id=depot_id, pages=2, copies=1)
+        idx_detail = self._call("depot_detail", depot_id=depot_id)
+        self.assertEqual(idx_detail["acte"]["act_date"], "2026-12-01")
         self._call("export_document", depot_id=depot_id, template_key="acte")
         dview = self._call("deliver", depot_id=depot_id, doc_kind="نسخة أصلية", recipient="خالد")
         deliv_id = dview["deliveries"][0]["id"]

@@ -27,7 +27,7 @@ def engine(tmp_path):
 
 @pytest.fixture()
 def demo(engine):
-    """A fictional act ready to be drafted (never real names)."""
+    """A fictional depot ready to be drafted before approval and indexing (never real names)."""
     depot_id = engine.seed_demo()
-    acte = engine.index_acte(depot_id, act_date="2026-03-04", pages=7)
-    return engine, depot_id, acte
+    engine.set_signing_dates(depot_id, [{"signed_at": "2026-03-04", "is_designated": True}])
+    return engine, depot_id, None

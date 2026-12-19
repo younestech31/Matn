@@ -199,10 +199,7 @@ def save_from_draft(
     actor: str = "local",
 ) -> dict[str, Any]:
     """Save current draft structure (clauses + [var] placeholders only, NO values) as a contract model."""
-    acte = engine.actes.by_depot(int(depot_id))
-    if not acte:
-        raise ValueError("يجب فهرسة العقد أولًا")
-    draft = engine.brouillons.by_acte(acte["id"])
+    draft = engine.brouillons.by_depot(int(depot_id))
     if not draft:
         raise ValueError("لا توجد مسوّدة محفوظة لهذا العقد")
     depot = engine.depot(int(depot_id))

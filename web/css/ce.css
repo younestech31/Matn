@@ -537,6 +537,15 @@
   background: #f8fbfa;
 }
 
+#toaster {
+  bottom: 18px;
+  left: 18px;
+  right: auto;
+  transform: none;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 /* Print clean A4 contract paper */
 @media print {
   header.top,

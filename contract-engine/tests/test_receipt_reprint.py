@@ -33,12 +33,13 @@ def _approved(tmp_path) -> tuple[Engine, int]:
         engine.attach_document(depot, label, "piece.pdf", b"%PDF-1.4 demo")
     if engine.depot(depot)["state"] == lifecycle.DEPOSIT:
         engine.advance(depot, lifecycle.READY)
-    engine.index_acte(depot, act_date="2026-03-04")
+    engine.set_signing_dates(depot, [{"signed_at": "2026-03-04", "is_designated": True}])
     engine.start_draft(depot, markdown=DRAFT)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")
     engine.set_variable(depot, "الثمن", "1200", vtype="amount")
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     return engine, depot

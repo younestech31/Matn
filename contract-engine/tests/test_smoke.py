@@ -9,6 +9,12 @@ def test_library_install_parity(engine):
 def test_demo_flow_until_index(engine):
     depot = engine.seed_demo()
     assert engine.depot(depot)["state"] == "READY"
+    engine.start_draft(depot, markdown="# حضر\nحضر السيد [الطرف الأول].\n")
+    engine.set_variable(depot, "الطرف الأول", "أحمد الاختبار")
+    engine.download_working_copy(depot)
+    engine.approve(depot, signer="local")
+    assert engine.depot(depot)["is_approved"] == 1
     acte = engine.index_acte(depot, act_date="2026-03-04", pages=7)
     assert acte["repertoire"]
     assert engine.depot(depot)["state"] == "INDEXED"
+    assert engine.depot(depot)["is_indexed"] == 1

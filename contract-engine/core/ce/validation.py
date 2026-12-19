@@ -12,15 +12,18 @@ from dataclasses import dataclass, field
 from .authoring import parse, unresolved_in
 from .docx_engine import RenderReport
 
-#: tokens whose emptiness is a blocking defect (empty fascicle number,
-#: missing office identity, missing act date …). Others stay warnings because
-#: the reference legitimately leaves them blank before registration
-#: (``${tasjil_acte}`` only appears once the act is registered).
-CRITICAL_TOKENS = {
-    "num_acte", "date_acte", "type_acte", "office_name", "office_addr",
-    "act_value", "total", "totalLettre", "numtolettre", "repertoire",
-    "pages_acte", "anne2lettre_acte", "jourmois2lettre_acte",
-}
+INDEX_CRITICAL_TOKENS = frozenset({"num_acte", "repertoire", "pages_acte"})
+SIGNING_DATE_TOKENS = frozenset({
+    "date_acte", "anne2lettre_acte", "jourmois2lettre_acte",
+    "date2lettre_acte", "date2lettre_acte_only",
+})
+ALWAYS_CRITICAL_TOKENS = frozenset({
+    "type_acte", "office_name", "office_addr",
+    "act_value", "total", "totalLettre", "numtolettre",
+})
+
+#: tokens whose emptiness is a blocking defect in strict official documents.
+CRITICAL_TOKENS = set(ALWAYS_CRITICAL_TOKENS | INDEX_CRITICAL_TOKENS | SIGNING_DATE_TOKENS)
 
 
 @dataclass
@@ -64,7 +67,7 @@ class ValidationResult:
 
 
 def validate_draft(markdown: str, values: dict[str, str]) -> ValidationResult:
-    """Checks applied while authoring / before review."""
+    """Checks applied while authoring / before approval."""
     res = ValidationResult()
     doc = parse(markdown)
     if not doc.clauses:
@@ -79,22 +82,36 @@ def validate_draft(markdown: str, values: dict[str, str]) -> ValidationResult:
     return res
 
 
-def validate_render(report: RenderReport, generated_bytes: bytes | None = None) -> ValidationResult:
-    """Checks applied to a rendered document (the real VAL-01 gate)."""
+def validate_render(report: RenderReport, generated_bytes: bytes | None = None,
+                    *, require_index: bool = True,
+                    require_signing_date: bool = True) -> ValidationResult:
+    """Checks applied to a rendered document (the real VAL-01 gate).
+
+    When generating a pre-approval working copy (``require_index=False,
+    require_signing_date=False``), index-only tokens and unentered signing date
+    tokens remain non-blocking warnings while unresolved draft variables, broken
+    template structure, and missing office/act metadata still block cleanly.
+    """
     res = ValidationResult()
+    critical_set = set(ALWAYS_CRITICAL_TOKENS)
+    if require_index:
+        critical_set |= INDEX_CRITICAL_TOKENS
+    if require_signing_date:
+        critical_set |= SIGNING_DATE_TOKENS
+
     if report.unresolved:
         res.issues.append(Issue("UNRESOLVED_TOKEN",
                                 "رموز لم تُحلّ في الوثيقة",
                                 items=sorted(set(report.unresolved))))
     if report.empty:
-        critical = [n for n in sorted(set(report.empty)) if n in CRITICAL_TOKENS]
-        others = [n for n in sorted(set(report.empty)) if n not in CRITICAL_TOKENS]
+        critical = [n for n in sorted(set(report.empty)) if n in critical_set]
+        others = [n for n in sorted(set(report.empty)) if n not in critical_set]
         if critical:
             res.issues.append(Issue("EMPTY_CRITICAL",
                                     "قيم إلزامية فارغة في الوثيقة", items=critical))
         if others:
             res.issues.append(Issue("EMPTY_VALUE",
-                                    "رموز فارغة مسموح بها قبل التسجيل", items=others,
+                                    "رموز فارغة مسموح بها قبل التسجيل أو الفهرسة", items=others,
                                     severity="warning"))
     for d in report.errors:
         res.issues.append(Issue(d.code, d.message, severity="error"))
@@ -102,7 +119,6 @@ def validate_render(report: RenderReport, generated_bytes: bytes | None = None) 
         if d.code not in {"EMPTY_VALUE"}:
             res.issues.append(Issue(d.code, d.message, severity="warning"))
     if generated_bytes is not None and report.unresolved:
-        # belt and braces: a rendered doc must never keep a bracket variable
         from .docx_engine import template_tokens
         tokens = template_tokens(generated_bytes)["tokens"]
         leftover = [t for t in tokens if not t.startswith("${")]

@@ -28,7 +28,6 @@
 
   function stateTagClass(key) {
     if (['APPROVED', 'EXPORTED', 'REGISTERED', 'PUBLISHED', 'DELIVERED', 'ARCHIVED'].includes(key)) return 'ok';
-    if (key === 'REVIEW') return 'gold';
     if (key === 'DRAFTED' || key === 'INDEXED') return 'warn';
     return '';
   }
@@ -89,7 +88,7 @@
     const data = await CE.call('dashboard', { limit: 15 });
     state.depots = data.depots || [];
     const wq = data.work_queue || { items: [], total: 0, counts: {} };
-    const rq = data.review_queue || { rows: [], count: 0 };
+    const rq = data.approval_queue || { rows: [], count: 0 };
     const rec = data.reception || { total: 0, with_missing: 0, stale: 0 };
     const parity = data.parity || {};
     const auditOk = data.audit && data.audit.ok;
@@ -101,7 +100,7 @@
           <div class="ce-head">
             <div>
               <h1>لوحة القيادة</h1>
-              <p>${esc((data.identity && data.identity.name_ar) || 'مكتب التوثيق')} — مصدر الحقيقة: محرك Python (${esc((data.system && data.system.data_dir) || '')})</p>
+              <p>${esc((data.identity && data.identity.name_ar) || 'مكتب التوثيق')}${(data.identity && data.identity.wilaya) ? ` — ${esc(data.identity.wilaya)}` : ''} · متابعة الملفات والاعتمادات والسجل</p>
             </div>
             <div class="ce-actions">
               <button class="btn outline" type="button" id="dashRefresh">${ic('clock', 15)}<span>تحديث</span></button>
@@ -113,10 +112,10 @@
             <div class="ce-kpi ${wq.total ? 'warn' : 'ok'}">
               <span>مهام اليوم</span>
               <strong>${wq.total}</strong>
-              <small>${wq.counts.missing || 0} نواقص · ${wq.counts.review || 0} مراجعة</small>
+              <small>${wq.counts.missing || 0} نواقص · ${wq.counts.approve || 0} للاعتماد · ${wq.counts.index || 0} للفهرسة</small>
             </div>
             <div class="ce-kpi ${rq.count ? 'warn' : ''}">
-              <span>طابور المراجعة</span>
+              <span>طابور الاعتماد</span>
               <strong>${rq.count}</strong>
               <small>${rq.ready || 0} جاهز للاعتماد</small>
             </div>
@@ -188,7 +187,7 @@
             <div>
               <div class="ce-card">
                 <div class="ce-card-head">
-                  <h2>${ic('checkCircle', 18)}<span>طابور المراجعة والاعتماد</span></h2>
+                  <h2>${ic('checkCircle', 18)}<span>مسوّدات بانتظار الاعتماد</span></h2>
                 </div>
                 ${
                   rq.rows && rq.rows.length
@@ -196,21 +195,21 @@
                         <div class="ce-doc-row">
                           <div>
                             <strong>#${esc(r.ref_no)} — ${esc(r.party1)}</strong>
-                            <div class="muted">${esc(r.type_label)} · الإصدار ${r.revision}</div>
+                            <div class="muted">${esc(r.type_label)} · الإصدار ${r.revision}${r.working_copy_up_to_date ? ' · نسخة العمل مطابقة' : ''}</div>
                             ${r.blocking.length ? `<div class="inline-hint">${esc(r.blocking[0])}</div>` : ''}
                           </div>
                           <button class="btn ${r.approvable ? 'primary' : 'outline'} small" type="button" data-open-depot="${r.depot_id}">
-                            ${r.approvable ? 'مراجعة واعتماد' : 'فتح الملف'}
+                            ${r.approvable ? 'جاهز للاعتماد' : 'فتح المسوّدة'}
                           </button>
                         </div>
                       `).join('')
-                    : `<div class="muted">لا توجد ملفات في حالة «قيد المراجعة».</div>`
+                    : `<div class="muted">لا توجد مسوّدات غير معتمدة حاليًا.</div>`
                 }
               </div>
 
               <div class="ce-card">
                 <div class="ce-card-head">
-                  <h2>${ic('pen', 18)}<span>مسوّدات جاهزة للإحالة للمراجعة</span></h2>
+                  <h2>${ic('pen', 18)}<span>مسوّدات مكتملة وجاهزة لنسخة العمل / الاعتماد</span></h2>
                   <span class="ce-tag ${(data.drafts_ready || []).length ? 'ok' : ''}">${(data.drafts_ready || []).length}</span>
                 </div>
                 ${
@@ -221,10 +220,10 @@
                             <strong>#${esc(dr.ref_no || dr.depot_id)} — ${esc(dr.party1 || '')}</strong>
                             <div class="muted">${esc(dr.headline || 'جميع الحقول مكتملة')}</div>
                           </div>
-                          <button class="btn outline small" type="button" data-open-depot="${dr.depot_id}">فتح للإحالة</button>
+                          <button class="btn outline small" type="button" data-open-depot="${dr.depot_id}">فتح للعمل</button>
                         </div>
                       `).join('')
-                    : `<div class="muted">لا توجد مسوّدات مكتملة تنتظر الإحالة حاليًا.</div>`
+                    : `<div class="muted">لا توجد مسوّدات مكتملة جاهزة حاليًا.</div>`
                 }
               </div>
 
@@ -412,8 +411,7 @@
     const res = await CE.call('search_depots', { limit: 200 });
     state.depots = res.rows || [];
     if (!state.depotId && state.depots.length) {
-      // Prefer a depot that already has a draft so the user opens right into the beautiful paper editor
-      const withDraft = state.depots.find((d) => ['DRAFTED', 'REVIEW', 'APPROVED', 'EXPORTED'].includes(d.state));
+      const withDraft = state.depots.find((d) => ['DRAFTED', 'APPROVED', 'INDEXED', 'EXPORTED'].includes(d.state));
       state.depotId = (withDraft || state.depots[0]).id;
     }
   }
@@ -483,6 +481,11 @@
     const clauseRules = detail.clause_rules || {};
     const ruleHidden = new Set(detail.rule_hidden || []);
 
+    const wc = detail.working_copy || {};
+    const signing = detail.signing || {};
+    const signingCount = (signing.dates || []).length;
+    const approvable = !!(readiness && readiness.approvable);
+
     // Render beloved 3-column Matn desk with FULL feature parity!
     root.innerHTML = `
       <div class="ce-file-strip">
@@ -492,7 +495,16 @@
           </select>
           <span class="ce-tag ${stateTagClass(depot.state)}">${esc(detail.state_label)}</span>
           ${draft ? `<span class="ce-tag gold">الإصدار R${draft.revision_no || 1}${isFrozen ? ' · مقفول' : ''}</span>` : ''}
-          ${acte ? `<span class="muted">فهرس: <bdi dir="ltr">${esc(acte.repertoire)}</bdi></span>` : ''}
+          ${
+            draft && !isFrozen
+              ? wc.up_to_date
+                ? `<span class="ce-tag ok" title="بصمة نسخة العمل مطابقة للمسوّدة الحالية">نسخة العمل مطابقة</span>`
+                : wc.downloaded
+                  ? `<span class="ce-tag bad" title="${esc(wc.reason || '')}">نسخة العمل منتهية بعد التعديل</span>`
+                  : `<span class="ce-tag warn">نسخة العمل غير محمّلة</span>`
+              : ''
+          }
+          ${acte ? `<span class="muted">فهرس: <bdi dir="ltr">${esc(acte.repertoire)}</bdi></span>` : `<span class="muted">${depot.is_approved ? 'معتمد — بانتظار الفهرسة' : 'قبل الفهرسة'}</span>`}
         </div>
         <div class="inline" style="gap:8px;flex-wrap:wrap;">
           <div class="ce-seg" role="tablist">
@@ -503,7 +515,10 @@
           ${draft ? `<button class="btn outline small" type="button" id="btnPrintA4" title="معاينة وطباعة A4">${ic('print', 15)}<span>طباعة</span></button>` : ''}
           ${
             draft && !isFrozen
-              ? `<button class="btn outline small" type="button" id="btnSaveDraft">${ic('save', 15)}<span>${state.dirtyMd ? 'حفظ التعديلات *' : 'حفظ المسوّدة'}</span></button>`
+              ? `<button class="btn outline small" type="button" id="btnSaveDraft">${ic('save', 15)}<span>${state.dirtyMd ? 'حفظ التعديلات *' : 'حفظ المسوّدة'}</span></button>
+                 <button class="btn outline small" type="button" id="btnSigningDates" title="ترتيب تواريخ الإمضاء وتحديد تاريخ العقد">${ic('date', 15)}<span>الإمضاء (${signingCount})</span></button>
+                 <button class="btn outline small" type="button" id="btnDownloadWorkingCopy" title="توليد وتحميل نسخة عمل Word للمراجعة دون تجميد المسوّدة">${ic('download', 15)}<span>نسخة العمل</span></button>
+                 <button class="btn ${approvable ? 'primary' : 'outline'} small" type="button" id="btnApprove" title="${esc((readiness && readiness.blocking && readiness.blocking[0] && readiness.blocking[0].message) || 'اعتماد النسخة الموقّعة وتجميد المسوّدة')}">${ic('checkCircle', 15)}<span>اعتماد</span></button>`
               : ''
           }
           ${
@@ -512,19 +527,13 @@
               : ''
           }
           ${
-            draft && !isFrozen && depot.state === 'DRAFTED'
-              ? `<button class="btn primary small" type="button" id="btnSubmitReview">${ic('checkCircle', 15)}<span>إحالة للمراجعة</span></button>`
+            depot.is_approved && !depot.is_indexed
+              ? `<button class="btn primary small" type="button" id="btnIndexNow">${ic('listCheck', 15)}<span>فهرسة العقد</span></button>`
               : ''
           }
           ${
-            depot.state === 'REVIEW'
-              ? `<button class="btn outline small" type="button" id="btnReturnAuthor">${ic('undo', 15)}<span>إعادة للمحرّر</span></button>
-                 <button class="btn primary small" type="button" id="btnApprove">${ic('checkCircle', 15)}<span>اعتماد وتجميد</span></button>`
-              : ''
-          }
-          ${
-            ['APPROVED', 'EXPORTED', 'REGISTERED', 'PUBLISHED', 'DELIVERED', 'ARCHIVED'].includes(depot.state)
-              ? `<button class="btn primary small" type="button" id="btnExportDocx">${ic('download', 15)}<span>تصدير Word</span></button>`
+            depot.is_approved && depot.is_indexed
+              ? `<button class="btn primary small" type="button" id="btnExportDocx">${ic('download', 15)}<span>تصدير رسمي</span></button>`
               : ''
           }
         </div>
@@ -576,7 +585,8 @@
             </div>
             <div class="toolgroup">
               <div class="sectionlabel">سير العمل والاعتماد</div>
-              <button type="button" id="toolLifecycle">${ic('listCheck', 17)}<span>مراحل الملف (11 بوابة)</span></button>
+              <button type="button" id="toolSigningDates">${ic('date', 17)}<span>تواريخ الإمضاء المرتبة (${signingCount})</span></button>
+              <button type="button" id="toolLifecycle">${ic('listCheck', 17)}<span>مراحل الملف والبوابات</span></button>
               <button type="button" id="toolSnapshots">${ic('clock', 17)}<span>سجل اللقطات والمقارنة</span></button>
               <button type="button" id="toolRevisions">${ic('copy', 17)}<span>الإصدارات والاعتمادات</span></button>
               <button type="button" id="toolPreviewReport">${ic('eye', 17)}<span>فحص قالب Word الفعلي</span></button>
@@ -709,13 +719,29 @@
                       ? `
                         <div class="auditTop ${blockingCount ? 'alert' : ''}">
                           <h3>${ic(blockingCount ? 'warn' : 'checkCircle', 18)}<span>${esc(readiness.headline)}</span></h3>
-                          <p>${blockingCount ? 'يمنع المحرك الإحالة أو الاعتماد قبل معالجة الملاحظات التالية.' : 'المسوّدة مستوفية لشروط التحرير وجاهزة للإحالة للمراجعة.'}</p>
+                          <p>${depot.is_approved ? 'المسوّدة معتمدة ومختومة ببصمة الإشهاد.' : blockingCount ? 'أكمل النواقص التالية أو حمّل نسخة العمل للمراجعة قبل الاعتماد.' : 'المسوّدة ونسخة العمل مستوفيتان وجاهزتان للاعتماد والتوقيع.'}</p>
+                        </div>
+                        <div class="issue ${wc.up_to_date ? 'pass' : ''}">
+                          ${ic(wc.up_to_date ? 'checkCircle' : 'warn', 16)}
+                          <div>
+                            <strong>نسخة العمل للمراجعة</strong>
+                            <div class="muted">${wc.up_to_date ? `مطابقة للمسوّدة الحالية (${esc(String(wc.current_fingerprint || '').slice(0, 12))}…)` : esc(wc.reason || 'لم تُحمَّل نسخة العمل بعد')}</div>
+                            ${!isFrozen ? `<button class="btn outline small" type="button" id="railWorkingCopyBtn" style="margin-top:6px;">تحميل نسخة العمل (Word)</button>` : ''}
+                          </div>
+                        </div>
+                        <div class="issue ${signing.date ? 'pass' : ''}">
+                          ${ic('date', 16)}
+                          <div>
+                            <strong>تاريخ العقد (${esc(signing.rule_label || 'آخر تاريخ إمضاء')})</strong>
+                            <div class="muted">${signing.date ? `${esc(signing.date)} (${signingCount} تواريخ مسجّلة)` : 'لم تُسجَّل تواريخ إمضاء بعد'}</div>
+                            ${!isFrozen ? `<button class="btn ghost small" type="button" id="railSigningDatesBtn" style="margin-top:4px;">إدارة تواريخ الإمضاء</button>` : ''}
+                          </div>
                         </div>
                         ${readiness.blocking.map((b) => `<div class="issue">${ic('warn', 16)}<div><strong>${esc(b.field || 'المسوّدة')}</strong><div class="muted">${esc(b.message)}</div></div></div>`).join('')}
                         ${readiness.warnings.map((w) => `<div class="issue">${ic('warn', 16)}<div>${esc(w.message)}</div></div>`).join('')}
                         ${!blockingCount && !readiness.warnings.length ? `<div class="issue pass">${ic('checkCircle', 16)}<span>لا توجد أخطاء أو تحذيرات في الصياغة.</span></div>` : ''}
                       `
-                      : `<div class="muted" style="padding:18px 4px;font-size:13px;">لا توجد مسوّدة مفهرسة بعد لتقييم الجاهزية.</div>`
+                      : `<div class="muted" style="padding:18px 4px;font-size:13px;">اختر نموذجًا وابدأ المسوّدة لتقييم الجاهزية فورًا.</div>`
                   }
                   <div class="auditSub"><strong>بوابات المرحلة الحالية</strong></div>
                   ${(detail.transitions || []).map((t) => `
@@ -748,30 +774,20 @@
       return renderLifecycleWorkspace(detail);
     }
 
-    if (!acte) {
-      return `
-        <div class="paper" style="min-height:auto;zoom:${state.zoom};">
-          <div class="paperTitle">تهيئة الملف للفهرسة</div>
-          <div class="ornament">◆</div>
-          <p class="explain" style="text-align:center;">
-            الملف <strong>#${depot.ref_no}</strong> (${esc(depot.party1)}${depot.party2 ? ' × ' + esc(depot.party2) : ''}) لا يزال في مرحلة <strong>${esc(detail.state_label)}</strong>.<br/>
-            لا يمكن تحرير المسوّدة قبل استكمال الوثائق المطلوبة وفهرسة العقد عبر المحرك.
-          </p>
-          <div class="ce-actions" style="justify-content:center;margin-top:16px;">
-            <button class="btn outline" type="button" id="goLifecycleFromPaper">إدارة الوثائق والمراحل</button>
-            <button class="btn primary" type="button" id="btnIndexNow">فهرسة العقد الآن</button>
-          </div>
-          ${detail.missing_documents.length ? `<div class="notice warm" style="margin-top:18px;">وثائق إلزامية بلا مرفق فعلي: ${esc(detail.missing_documents.join('، '))}</div>` : ''}
-        </div>
-      `;
-    }
+    const refBadge = acte
+      ? `فهرس: ${esc(acte.repertoire)}`
+      : `إيداع #${esc(depot.ref_no)}/${esc(depot.year)} (قبل الفهرسة)`;
 
     if (!draft) {
       return `
         <div class="paper" style="min-height:auto;zoom:${state.zoom};">
           <div class="paperTitle">بدء صياغة المسوّدة</div>
           <div class="ornament">◆</div>
-          <p class="explain" style="text-align:center;">اختر <strong>نموذج عقد</strong> جاهز (بنود وصياغة محفوظة في المحرك) أو ابدأ نصًا فارغًا بصيغة <code># بند</code> و<code>[اسم المتغير]</code>.</p>
+          <p class="explain" style="text-align:center;">
+            الملف <strong>#${depot.ref_no}</strong> (${esc(depot.party1)}${depot.party2 ? ' × ' + esc(depot.party2) : ''}).
+            اختر <strong>نموذج عقد</strong> جاهز أو ابدأ مسوّدة فارغة مباشرة بصيغة <code># بند</code> و<code>[اسم المتغير]</code> — لا تُشترط الفهرسة المسبقة للتحرير.
+          </p>
+          ${detail.missing_documents.length ? `<div class="notice warm" style="margin-top:14px;">تنبيه نواقص الاستقبال (${detail.missing_documents.length}): ${esc(detail.missing_documents.join('، '))} — يمكنك التحرير الآن واستكمال المرفقات في «المراحل والوثائق» قبل الفهرسة.</div>` : ''}
           <div class="cardgrid" style="margin-top:18px;">
             ${(detail.modeles || []).map((m) => `
               <button class="tpl" type="button" data-start-modele="${m.id}">
@@ -784,8 +800,9 @@
               <span><strong>مسوّدة جديدة فارغة</strong><small>ابدأ كتابة البنود والمتغيرات مباشرة</small></span>
             </button>
           </div>
-          <div style="text-align:center;margin-top:14px;">
+          <div class="inline" style="gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap;">
             <button class="btn outline small" type="button" id="goModelsFromStart">${ic('list', 14)}<span>إدارة نماذج العقود</span></button>
+            <button class="btn outline small" type="button" id="goLifecycleFromPaper">${ic('folder', 14)}<span>إدارة الوثائق والمراحل</span></button>
           </div>
         </div>
       `;
@@ -801,7 +818,7 @@
           }
           <div class="paper-head">
             <span class="docmark">تحرير المصدر النصّي (Markdown × المحرك)</span>
-            <span class="ref">${esc(acte.repertoire)} · R${draft.revision_no || 1}</span>
+            <span class="ref">${refBadge} · R${draft.revision_no || 1}</span>
           </div>
           <p class="muted" style="margin:10px 0 12px;">استخدم <code># عنوان البند</code> لفتح بند جديد و<code>[اسم المتغير]</code> لإدراج حقل تفاعلي موحّد.</p>
           <textarea class="ce-md-area" id="mdEditor" ${isFrozen ? 'readonly' : ''}>${esc(state.draftMd)}</textarea>
@@ -815,12 +832,12 @@
       <article id="paper" class="paper" style="zoom:${state.zoom};" aria-label="ورقة العقد">
         ${
           isFrozen
-            ? `<div class="ce-frozen-banner"><span><strong>نسخة معتمدة ومجمّدة</strong> — رقم الإشهاد: <bdi dir="ltr">${esc((detail.attestation && detail.attestation.number) || '')}</bdi></span><button class="btn outline small" type="button" id="bannerNewRev">فتح مراجعة جديدة</button></div>`
+            ? `<div class="ce-frozen-banner"><span><strong>نسخة معتمدة ومجمّدة</strong> — رقم الإشهاد: <bdi dir="ltr">${esc((detail.attestation && detail.attestation.number) || '')}</bdi>${depot.is_indexed ? '' : ' · بانتظار الفهرسة'}</span><button class="btn outline small" type="button" id="bannerNewRev">فتح مراجعة جديدة</button></div>`
             : ''
         }
         <div class="paper-head">
           <span class="docmark">${esc((detail.type && detail.type.label_ar) || 'عقد موثق')}</span>
-          <span class="ref">فهرس: ${esc(acte.repertoire)} · R${draft.revision_no || 1}</span>
+          <span class="ref">${refBadge} · R${draft.revision_no || 1}</span>
         </div>
         <h1 class="paperTitle">${esc((detail.type && detail.type.label_ar) || 'مسودة عقد')}</h1>
         <div class="ornament">◆</div>
@@ -879,6 +896,7 @@
 
   function renderLifecycleWorkspace(detail) {
     const depot = detail.depot;
+    const draft = detail.draft;
     const states = state.meta.states;
     const currentIdx = states.findIndex((s) => s.key === depot.state);
     const docs = detail.documents || [];
@@ -887,13 +905,22 @@
     const pubs = (detail.integrations || []).filter((i) => i.kind === 'publication');
     const deliveries = detail.deliveries || [];
     const archives = detail.archives || [];
+    const wc = detail.working_copy || {};
+    const signing = detail.signing || {};
+    const signingDates = signing.dates || detail.signing_dates || [];
+    const isFrozen = !!(draft && draft.frozen);
+    const canExportOfficial = !!(detail.attestation && depot.is_approved && depot.is_indexed);
 
     return `
       <div style="max-width:960px;margin:0 auto;">
         <div class="ce-card">
           <div class="ce-card-head">
-            <h2>${ic('listCheck', 18)}<span>مسار دورة الحياة (11 مرحلة محروسة)</span></h2>
-            <span class="ce-tag ${stateTagClass(depot.state)}">${esc(detail.state_label)}</span>
+            <h2>${ic('listCheck', 18)}<span>مسار دورة الحياة (${states.length} مراحل محروسة)</span></h2>
+            <div class="inline" style="gap:6px;">
+              <span class="ce-tag ${depot.is_approved ? 'ok' : ''}">${depot.is_approved ? 'معتمد' : 'غير معتمد'}</span>
+              <span class="ce-tag ${depot.is_indexed ? 'ok' : 'gold'}">${depot.is_indexed ? 'مفهرس' : 'غير مفهرس'}</span>
+              <span class="ce-tag ${stateTagClass(depot.state)}">${esc(detail.state_label)}</span>
+            </div>
           </div>
           <div class="ce-steps">
             ${states.map((s, idx) => `
@@ -909,16 +936,67 @@
                 <strong>${esc(t.label)}</strong>
                 <div class="muted">${t.ok ? 'البوابة مستوفية وجاهزة للانتقال.' : t.reasons.map(esc).join(' · ')}</div>
               </div>
-              <button class="btn ${t.ok ? 'primary' : 'outline'} small" type="button" data-advance-target="${esc(t.target)}" ${t.target === 'APPROVED' ? 'data-is-approve="1"' : ''}>
-                ${t.target === 'APPROVED' ? 'اعتماد وتجميد' : 'تنفيذ الانتقال'}
+              <button class="btn ${t.ok ? 'primary' : 'outline'} small" type="button" data-advance-target="${esc(t.target)}" ${t.target === 'APPROVED' ? 'data-is-approve="1"' : ''} ${t.target === 'INDEXED' ? 'data-is-index="1"' : ''}>
+                ${t.target === 'APPROVED' ? 'اعتماد النسخة الموقّعة' : t.target === 'INDEXED' ? 'فهرسة العقد' : 'تنفيذ الانتقال'}
               </button>
             </div>
           `).join('')}
         </div>
 
+        <div class="ce-grid-2" style="margin-bottom:14px;">
+          <div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('download', 18)}<span>نسخة العمل للمراجعة (قبل الاعتماد)</span></h2>
+              <span class="ce-tag ${wc.up_to_date ? 'ok' : wc.downloaded ? 'bad' : 'warn'}">${wc.up_to_date ? 'مطابقة للمسوّدة' : wc.downloaded ? 'منتهية بعد التعديل' : 'غير محمّلة'}</span>
+            </div>
+            <p class="explain">تُستخرج من قالب أصل العقد بصيغة Word لتُراجع وتُوقَّع دون تجميد المسوّدة أو فهرستها مسبقًا. أي تعديل بعد التحميل يُلزم إعادة التحميل قبل الاعتماد.</p>
+            ${
+              wc.downloaded
+                ? `<div class="notice" style="margin-top:10px;">
+                    <div>بصمة نسخة العمل المحمّلة: <span class="mono">${esc(String(wc.downloaded_fingerprint || '').slice(0, 20))}…</span></div>
+                    <div>البصمة الحالية للمسوّدة: <span class="mono">${esc(String(wc.current_fingerprint || '').slice(0, 20))}…</span></div>
+                    ${wc.working_copy_at ? `<div class="muted">آخر تحميل: ${shortDate(wc.working_copy_at)}</div>` : ''}
+                  </div>`
+                : `<div class="notice warm" style="margin-top:10px;">لم تُحمَّل نسخة العمل للمراجعة بعد.</div>`
+            }
+            ${
+              draft && !isFrozen
+                ? `<div style="margin-top:12px;"><button class="btn primary small" type="button" id="lcWorkingCopyBtn">${ic('download', 15)}<span>تحميل أصل العقد (نسخة العمل DOCX)</span></button></div>`
+                : ''
+            }
+          </div>
+
+          <div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('date', 18)}<span>تواريخ الإمضاء المرتبة</span></h2>
+              <span class="ce-tag ${signing.date ? 'ok' : 'warn'}">${signing.date ? esc(signing.date) : 'غير محدد'}</span>
+            </div>
+            <p class="explain">القاعدة النشطة: <strong>${esc(signing.rule_label || 'آخر تاريخ إمضاء')}</strong>${signing.override_rule ? ' (مخصّص لهذا الملف)' : ' (افتراضي المكتب)'}.</p>
+            ${
+              signingDates.length
+                ? signingDates.map((sd) => `
+                    <div class="ce-doc-row">
+                      <div>
+                        <strong>${sd.seq}. ${esc(sd.signed_at)}</strong>
+                        ${sd.party_label ? ` — ${esc(sd.party_label)}` : ''}
+                        ${sd.note ? `<div class="muted">${esc(sd.note)}</div>` : ''}
+                      </div>
+                      ${sd.is_designated ? '<span class="ce-tag ok">معيّن</span>' : ''}
+                    </div>
+                  `).join('')
+                : `<div class="muted">لا توجد تواريخ إمضاء مسجّلة بعد.</div>`
+            }
+            ${
+              !isFrozen
+                ? `<div style="margin-top:12px;"><button class="btn outline small" type="button" id="lcSigningDatesBtn">${ic('date', 15)}<span>ترتيب وتعديل تواريخ الإمضاء</span></button></div>`
+                : ''
+            }
+          </div>
+        </div>
+
         <div class="ce-card">
           <div class="ce-card-head">
-            <h2>${ic('folder', 18)}<span>الوثائق المطلوبة والمرفقات (SHA-256)</span></h2>
+            <h2>${ic('folder', 18)}<span>الوثائق المطلوبة والمرفقات (SHA-256) والاعتماد والفهرسة</span></h2>
           </div>
           ${
             docs.length
@@ -926,7 +1004,7 @@
                   <div class="ce-doc-row">
                     <div>
                       <strong>${esc(d.label)}</strong>
-                      <div class="muted">${d.stored_uuid ? `مرفق: ${esc(d.original_name)} (${fmtBytes(d.bytes)})` : 'بلا مرفق فعلي (البوابة تتطلب ملف PDF/JPG/PNG)'}</div>
+                      <div class="muted">${d.stored_uuid ? `مرفق: ${esc(d.original_name)} (${fmtBytes(d.bytes)})` : 'بلا مرفق فعلي (مطلوب قبل الفهرسة الرسمية)'}</div>
                     </div>
                     <div class="inline" style="gap:6px;">
                       <span class="ce-tag ${d.stored_uuid ? 'ok' : 'warn'}">${d.stored_uuid ? 'مرفق ببصمة' : 'ناقص'}</span>
@@ -938,24 +1016,30 @@
               : `<div class="muted">لا توجد وثائق إلزامية مسجلة لهذا النوع.</div>`
           }
           ${
-            !detail.acte
-              ? `<div style="margin-top:14px;"><button class="btn primary small" type="button" id="lcIndexBtn">فهرسة العقد في السجل</button></div>`
-              : ''
+            !depot.is_indexed
+              ? `<div class="ce-doc-row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">
+                  <div>
+                    <strong>فهرسة العقد في السجل الرسمي</strong>
+                    <div class="muted">${depot.is_approved ? 'المسوّدة معتمدة وموقّعة — جاهز لتعيين رقم الفهرس وتاريخ العقد.' : 'مقفل حتى اعتماد المسوّدة وتوقيعها أولًا (قاعدة العمل: الاعتماد قبل الفهرسة).'}</div>
+                  </div>
+                  <button class="btn ${depot.is_approved ? 'primary' : 'outline'} small" type="button" id="lcIndexBtn" ${!depot.is_approved ? 'disabled title="اعتمد المسوّدة أولًا"' : ''}>فهرسة العقد في السجل</button>
+                </div>`
+              : `<div class="notice" style="margin-top:12px;">تمت فهرسة العقد برقم <bdi dir="ltr"><strong>${esc(detail.acte ? detail.acte.repertoire : '')}</strong></bdi> بتاريخ ${esc(detail.acte ? detail.acte.act_date : '')}.</div>`
           }
         </div>
 
         <div class="ce-card">
           <div class="ce-card-head">
-            <h2>${ic('download', 18)}<span>الملفات المُولَّدة والتصدير (Word / PDF)</span></h2>
+            <h2>${ic('download', 18)}<span>الملفات المُولَّدة والتصدير الرسمي (Word / PDF)</span></h2>
             ${
-              detail.export_templates && detail.export_templates.length && detail.attestation
+              detail.export_templates && detail.export_templates.length && canExportOfficial
                 ? `<div class="inline" style="gap:8px;">
                     <select id="lcExportTpl" style="height:34px;padding:0 10px;font-size:13px;">
                       ${detail.export_templates.map((t) => `<option value="${esc(t.key)}">${esc(t.label)}</option>`).join('')}
                     </select>
                     <button class="btn primary small" type="button" id="lcExportBtn">توليد وحفظ</button>
                   </div>`
-                : `<span class="muted">يتاح التصدير بعد اعتماد الإصدار الحالي.</span>`
+                : `<span class="muted">${depot.is_approved ? 'فهرس العقد في السجل أولًا لفتح التصدير الرسمي.' : 'يتاح التصدير الرسمي بعد الاعتماد والفهرسة.'}</span>`
             }
           </div>
           ${
@@ -963,11 +1047,14 @@
               ? files.map((f) => `
                   <div class="ce-doc-row">
                     <div>
-                      <strong>${esc(f.original_name || f.doc_type)}</strong>
+                      <div class="inline" style="gap:6px;">
+                        <strong>${esc(f.original_name || f.doc_type)}</strong>
+                        <span class="ce-tag ${f.mode === 'working' ? 'gold' : 'ok'}">${f.mode === 'working' ? 'نسخة عمل' : 'وثيقة رسمية'}</span>
+                      </div>
                       <div class="muted"><span class="mono">${esc(String(f.sha256 || '').slice(0, 18))}…</span> · ${fmtBytes(f.bytes)}</div>
                     </div>
                     <div class="inline" style="gap:6px;">
-                      ${!String(f.doc_type || '').endsWith('_pdf') ? `<button class="btn outline small" type="button" data-export-pdf="${f.id}">PDF</button>` : ''}
+                      ${!String(f.doc_type || '').endsWith('_pdf') && f.mode !== 'working' ? `<button class="btn outline small" type="button" data-export-pdf="${f.id}">PDF</button>` : ''}
                       <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>تنزيل</span></button>
                     </div>
                   </div>
@@ -1391,7 +1478,33 @@
       };
     }
 
-    // Index act
+    // Working copy / Signing dates / Approve / Index / New revision / Export
+    const downloadWorkingCopyHandler = async () => {
+      try {
+        if (state.dirtyMd) {
+          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحميل نسخة العمل' });
+          state.dirtyMd = false;
+        }
+        const res = await CE.call('download_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+        if (res.download) {
+          downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        }
+        toast('تم توليد وتحميل نسخة العمل للمراجعة (دون تجميد المسوّدة)');
+        await renderEditor(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+    bindClick('#btnDownloadWorkingCopy', downloadWorkingCopyHandler);
+    bindClick('#railWorkingCopyBtn', downloadWorkingCopyHandler);
+    bindClick('#lcWorkingCopyBtn', downloadWorkingCopyHandler);
+
+    const openSigningDatesHandler = () => openSigningDatesModal(detail);
+    bindClick('#btnSigningDates', openSigningDatesHandler);
+    bindClick('#toolSigningDates', openSigningDatesHandler);
+    bindClick('#railSigningDatesBtn', openSigningDatesHandler);
+    bindClick('#lcSigningDatesBtn', openSigningDatesHandler);
+
     const indexHandler = async () => {
       try {
         await CE.call('index_acte', { depot_id: state.depotId });
@@ -1409,32 +1522,7 @@
     const goLc = root.querySelector('#goLifecycleFromPaper');
     if (goLc) goLc.onclick = () => { state.editorMode = 'lifecycle'; renderEditor(root); };
 
-    // Review / Approve / New revision / Export
-    const submitBtn = root.querySelector('#btnSubmitReview');
-    if (submitBtn) {
-      submitBtn.onclick = async () => {
-        try {
-          if (state.dirtyMd) {
-            await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل الإحالة' });
-            state.dirtyMd = false;
-          }
-          await CE.call('advance', { depot_id: state.depotId, target: 'REVIEW' });
-          toast('تمت إحالة المسوّدة للمراجعة');
-          await renderEditor(root);
-        } catch (err) {
-          toast(err.message, 'error');
-        }
-      };
-    }
-
-    const retBtn = root.querySelector('#btnReturnAuthor');
-    if (retBtn) retBtn.onclick = () => openReasonModal('إعادة المسوّدة للمحرّر', 'سبب الإعادة والتعديل المطلوب', async (reason) => {
-      await CE.call('return_to_author', { depot_id: state.depotId, reason });
-      toast('أُعيدت المسوّدة للمحرّر');
-      await renderEditor(root);
-    });
-
-    const approveHandler = () => openApproveModal();
+    const approveHandler = () => openApproveModal(detail);
     const approveBtn = root.querySelector('#btnApprove');
     if (approveBtn) approveBtn.onclick = approveHandler;
 
@@ -1456,6 +1544,10 @@
       btn.onclick = async () => {
         if (btn.dataset.isApprove) {
           approveHandler();
+          return;
+        }
+        if (btn.dataset.isIndex) {
+          indexHandler();
           return;
         }
         try {
@@ -1870,13 +1962,26 @@
           <div class="ce-grid-2" style="margin-top:14px;">
             <div class="ce-card">
               <div class="ce-card-head">
-                <h2>${ic('clock', 18)}<span>سياسة متابعة النواقص</span></h2>
+                <h2>${ic('clock', 18)}<span>سياسة متابعة النواقص وتواريخ الإمضاء</span></h2>
               </div>
               <form id="followupSetForm">
                 <label class="formlabel">حدّ التأخر (أيام)<input type="number" min="1" max="365" name="stale_days" value="${esc(fs.stale_days)}" /></label>
                 <label class="formlabel">مهلة التذكير (أيام)<input type="number" min="1" max="365" name="reminder_days" value="${esc(fs.reminder_days)}" /></label>
                 <label class="formlabel">القناة الافتراضية<input name="channel" value="${esc(fs.channel)}" /></label>
-                <button class="btn outline" type="submit">حفظ السياسة</button>
+                <button class="btn outline" type="submit">حفظ سياسة المتابعة</button>
+              </form>
+              <hr />
+              <form id="signingRuleDefaultForm">
+                <label class="formlabel">قاعدة تاريخ الإمضاء الافتراضية للعقود متعددة التوقيع
+                  <select name="rule">
+                    ${((state.meta && state.meta.signing_rules) || [
+                      { key: 'last', label: 'آخر تاريخ إمضاء' },
+                      { key: 'first', label: 'أول تاريخ إمضاء' },
+                      { key: 'designated', label: 'التاريخ المعيّن (المحدَّد)' },
+                    ]).map((r) => `<option value="${esc(r.key)}" ${(data.signing_date_rule || 'last') === r.key ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}
+                  </select>
+                </label>
+                <button class="btn outline" type="submit">حفظ قاعدة الإمضاء</button>
               </form>
             </div>
 
@@ -1992,6 +2097,21 @@
         toast(err.message, 'error');
       }
     };
+
+    const signRuleForm = root.querySelector('#signingRuleDefaultForm');
+    if (signRuleForm) {
+      signRuleForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.currentTarget);
+        try {
+          await CE.call('set_signing_date_rule', { rule: String(fd.get('rule') || 'last') });
+          toast('تم حفظ قاعدة تاريخ الإمضاء الافتراضية');
+          await renderSettings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
 
     const idleForm = root.querySelector('#idleLockForm');
     if (idleForm) {
@@ -2186,19 +2306,50 @@
     });
   }
 
-  function openApproveModal() {
+  function openApproveModal(detail) {
+    const d = detail || state.depotDetail || {};
+    const readiness = d.readiness || {};
+    const wc = d.working_copy || {};
+    const blocking = readiness.blocking || [];
+    const wcWarning = !wc.up_to_date
+      ? `<div class="notice warm" style="margin-bottom:10px;"><strong>تنبيه نسخة العمل:</strong> ${esc(wc.reason || 'لم تُحمَّل نسخة العمل المطابقة بعد — حمّل نسخة العمل قبل الاعتماد.')}</div>`
+      : `<div class="notice" style="margin-bottom:10px;">بصمة نسخة العمل مطابقة للمسوّدة الحالية (<span class="mono">${esc(String(wc.downloaded_fingerprint || '').slice(0, 14))}…</span>).</div>`;
+    const blockingHtml = blocking.length
+      ? `<div class="notice warm" style="margin-bottom:10px;"><strong>عوائق الاعتماد الحالية:</strong><ul style="margin:6px 18px 0 0;">${blocking.map((b) => `<li>${esc(b.message)}</li>`).join('')}</ul></div>`
+      : '';
+
     openModal({
-      title: 'اعتماد وتجميد النسخة النهائية',
+      title: 'اعتماد النسخة الموقّعة وتجميد المسوّدة',
       icon: 'checkCircle',
       bodyHtml: `
-        <div class="notice">سيقوم المحرك بتوليد ملف Word الرسمي، حساب بصمة SHA-256، إنشاء سجل إشهاد غير قابل للتعديل، وتجميد المسوّدة الحالية.</div>
-        <form id="approveForm" style="margin-top:14px;">
-          <label class="formlabel">اسم الموقّع<input name="signer" value="local" required /></label>
+        <div class="notice" style="margin-bottom:10px;">سيقوم المحرك بتثبيت بصمة المستند وإنشاء إشهاد غير قابل للتعديل وتجميد المسوّدة، ثم تُفتح الفهرسة في السجل.</div>
+        ${wcWarning}
+        ${blockingHtml}
+        <form id="approveForm" style="margin-top:10px;">
+          <label class="formlabel">اسم الموقّع / المعتمد<input name="signer" value="local" required /></label>
           <label class="formlabel">ملاحظات الاعتماد<textarea name="notes" rows="2"></textarea></label>
         </form>
       `,
-      footHtml: `<button class="btn primary" type="submit" form="approveForm">اعتماد وتجميد الآن</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+      footHtml: `
+        ${!wc.up_to_date ? `<button class="btn outline" type="button" id="approveDownloadWcBtn">تحميل نسخة العمل الآن</button>` : ''}
+        <button class="btn primary" type="submit" form="approveForm">اعتماد وتجميد الآن</button>
+        <button class="btn outline" type="button" data-close-dlg>إلغاء</button>
+      `,
       onMount(content, { setError, close }) {
+        const dlBtn = document.querySelector('#approveDownloadWcBtn');
+        if (dlBtn) {
+          dlBtn.onclick = async () => {
+            try {
+              const res = await CE.call('download_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+              if (res.download) downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+              close();
+              toast('تم تحميل نسخة العمل المطابقة');
+              await renderEditor(document.getElementById('screenRoot'));
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+        }
         content.querySelector('#approveForm').onsubmit = async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.currentTarget);
@@ -2209,12 +2360,150 @@
               notes: String(fd.get('notes') || ''),
             });
             close();
-            toast('تم اعتماد العقد وتجميد المسوّدة ببصمة SHA-256');
+            toast('تم اعتماد النسخة الموقّعة وتجميد المسوّدة ببصمة SHA-256');
             await renderEditor(document.getElementById('screenRoot'));
           } catch (err) {
             setError(err.message);
           }
         };
+      },
+    });
+  }
+
+  function openSigningDatesModal(detail) {
+    const d = detail || state.depotDetail || {};
+    const signing = d.signing || {};
+    let items = (signing.dates || d.signing_dates || []).map((x) => ({
+      signed_at: x.signed_at || '',
+      party_label: x.party_label || '',
+      note: x.note || '',
+      is_designated: !!x.is_designated,
+    }));
+    let selectedRule = (d.depot && d.depot.signing_date_rule) || '';
+
+    openModal({
+      title: 'ترتيب تواريخ الإمضاء وتاريخ العقد',
+      icon: 'date',
+      wide: true,
+      bodyHtml: `<div id="signingModalBody"></div>`,
+      footHtml: `
+        <button class="btn primary" type="button" id="saveSigningDatesBtn">حفظ تواريخ الإمضاء</button>
+        <button class="btn outline" type="button" data-close-dlg>إغلاق</button>
+      `,
+      onMount(content, { setError, close }) {
+        const host = content.querySelector('#signingModalBody');
+        const rules = (state.meta && state.meta.signing_rules) || [
+          { key: 'last', label: 'آخر تاريخ إمضاء' },
+          { key: 'first', label: 'أول تاريخ إمضاء' },
+          { key: 'designated', label: 'التاريخ المعيّن (المحدَّد)' },
+        ];
+
+        const syncFromInputs = () => {
+          const ruleSel = host.querySelector('#sdRuleSelect');
+          if (ruleSel) selectedRule = ruleSel.value;
+          host.querySelectorAll('[data-sd-row]').forEach((rowEl, idx) => {
+            if (!items[idx]) return;
+            items[idx].signed_at = rowEl.querySelector('[data-sd-field="signed_at"]').value;
+            items[idx].party_label = rowEl.querySelector('[data-sd-field="party_label"]').value;
+            items[idx].note = rowEl.querySelector('[data-sd-field="note"]').value;
+            items[idx].is_designated = rowEl.querySelector('[data-sd-field="is_designated"]').checked;
+          });
+        };
+
+        const renderBody = () => {
+          host.innerHTML = `
+            <div class="notice" style="margin-bottom:12px;">
+              تُسجَّل تواريخ الإمضاء بالترتيب (1، 2، 3…) ويستخلص المحرك <strong>تاريخ العقد الرسمي</strong> تلقائيًا وفق القاعدة المحدّدة.
+            </div>
+            <label class="formlabel" style="margin-bottom:12px;">قاعدة اختيار التاريخ لهذا العقد
+              <select id="sdRuleSelect">
+                <option value="" ${selectedRule === '' ? 'selected' : ''}>الافتراضي للمكتب (${esc(signing.office_default_rule || 'last')})</option>
+                ${rules.map((r) => `<option value="${esc(r.key)}" ${selectedRule === r.key ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="stack" style="gap:8px;">
+              ${
+                items.length
+                  ? items.map((it, idx) => `
+                      <div class="ce-doc-row" data-sd-row="${idx}" style="align-items:flex-end;gap:8px;flex-wrap:wrap;">
+                        <strong style="min-width:24px;">${idx + 1}.</strong>
+                        <label class="formlabel" style="margin:0;flex:1;min-width:140px;">التاريخ *<input type="date" data-sd-field="signed_at" value="${esc(it.signed_at)}" required /></label>
+                        <label class="formlabel" style="margin:0;flex:1.2;min-width:150px;">الطرف الموقّع<input data-sd-field="party_label" value="${esc(it.party_label)}" placeholder="مثال: البائع" /></label>
+                        <label class="formlabel" style="margin:0;flex:1.4;min-width:150px;">ملاحظة<input data-sd-field="note" value="${esc(it.note)}" placeholder="مكان أو صفة التوقيع" /></label>
+                        <label class="checkbox" style="margin:0 4px;">
+                          <input type="radio" name="sdDesignated" data-sd-field="is_designated" ${it.is_designated ? 'checked' : ''} />
+                          <span>معيّن</span>
+                        </label>
+                        <div class="inline" style="gap:4px;">
+                          <button class="btn ghost small" type="button" data-sd-up="${idx}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                          <button class="btn ghost small" type="button" data-sd-down="${idx}" ${idx === items.length - 1 ? 'disabled' : ''}>↓</button>
+                          <button class="btn ghost small redText" type="button" data-sd-del="${idx}">حذف</button>
+                        </div>
+                      </div>
+                    `).join('')
+                  : `<div class="muted" style="padding:10px 0;">لا توجد تواريخ إمضاء بعد. أضف أول تاريخ أدناه.</div>`
+              }
+            </div>
+            <div style="margin-top:12px;">
+              <button class="btn outline small" type="button" id="addSdRowBtn">${ic('plus', 14)}<span>إضافة تاريخ إمضاء</span></button>
+            </div>
+          `;
+
+          host.querySelector('#addSdRowBtn').onclick = () => {
+            syncFromInputs();
+            items.push({ signed_at: new Date().toISOString().slice(0, 10), party_label: '', note: '', is_designated: items.length === 0 });
+            renderBody();
+          };
+          host.querySelectorAll('[data-sd-up]').forEach((b) => {
+            b.onclick = () => {
+              syncFromInputs();
+              const i = Number(b.dataset.sdUp);
+              if (i > 0) { const t = items[i - 1]; items[i - 1] = items[i]; items[i] = t; }
+              renderBody();
+            };
+          });
+          host.querySelectorAll('[data-sd-down]').forEach((b) => {
+            b.onclick = () => {
+              syncFromInputs();
+              const i = Number(b.dataset.sdDown);
+              if (i < items.length - 1) { const t = items[i + 1]; items[i + 1] = items[i]; items[i] = t; }
+              renderBody();
+            };
+          });
+          host.querySelectorAll('[data-sd-del]').forEach((b) => {
+            b.onclick = () => {
+              syncFromInputs();
+              items.splice(Number(b.dataset.sdDel), 1);
+              renderBody();
+            };
+          });
+        };
+
+        renderBody();
+
+        const saveBtn = document.querySelector('#saveSigningDatesBtn');
+        if (saveBtn) {
+          saveBtn.onclick = async () => {
+            syncFromInputs();
+            try {
+              await CE.call('set_signing_dates', {
+                depot_id: state.depotId,
+                items: items.map((x) => ({
+                  signed_at: String(x.signed_at || '').trim(),
+                  party_label: String(x.party_label || '').trim(),
+                  note: String(x.note || '').trim(),
+                  is_designated: x.is_designated ? 1 : 0,
+                })),
+                rule: selectedRule,
+              });
+              close();
+              toast('تم حفظ تواريخ الإمضاء وتحديث تاريخ العقد');
+              await renderEditor(document.getElementById('screenRoot'));
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+        }
       },
     });
   }
@@ -2243,7 +2532,7 @@
               const res = await CE.call('export_document', { depot_id: state.depotId, template_key: btn.dataset.expKey });
               const dl = await CE.call('download_file', { generated_id: res.file.id });
               downloadBase64(dl.content_b64, dl.filename, dl.mime);
-              toast(`تم تصدير ${dl.filename}`);
+              toast(`تم تصدير الملف: \u200E${dl.filename}`);
               close();
               await renderEditor(document.getElementById('screenRoot'));
             } catch (err) {

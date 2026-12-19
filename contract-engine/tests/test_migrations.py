@@ -52,10 +52,10 @@ def test_pending_migrations_only_include_newer_files():
     assert numbers[0] == 1
     assert numbers[-1] == int(SCHEMA_VERSION.split(".")[0]) or numbers[-1] == max(numbers)
     assert [n for n, _ in db_module._pending_migrations(SCHEMA_VERSION)] == []
-    assert [n for n, _ in db_module._pending_migrations("4")] == [5]
+    assert [n for n, _ in db_module._pending_migrations("4")] == [5, 6]
 
 
-@pytest.mark.parametrize("version", [2, 3, 4])
+@pytest.mark.parametrize("version", [2, 3, 4, 5])
 def test_upgrade_from_previous_version_keeps_data(tmp_path, version):
     db_path = tmp_path / f"v{version}" / "engine.db"
     _build_database_at(db_path, version)
@@ -66,14 +66,14 @@ def test_upgrade_from_previous_version_keeps_data(tmp_path, version):
             "SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == SCHEMA_VERSION
         assert db.conn.execute(
             "SELECT party1 FROM depot WHERE ref_no=7").fetchone()[0] == "طرف أول"
-        # الجدول الجديد موجود وقابل للاستخدام بعد الترقية
         assert db.conn.execute(
             "SELECT COUNT(*) FROM depot_followup").fetchone()[0] == 0
+        assert db.conn.execute(
+            "SELECT COUNT(*) FROM signing_date").fetchone()[0] == 0
         assert db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        # كل ترحيل مطبَّق مسجَّل بوقته
         applied = {row[0] for row in db.conn.execute(
             "SELECT key FROM meta WHERE key LIKE 'migration.%'").fetchall()}
-        assert any(key.startswith("migration.0005") for key in applied)
+        assert any(key.startswith("migration.0006") for key in applied)
     finally:
         db.conn.close()
 
@@ -81,7 +81,7 @@ def test_upgrade_from_previous_version_keeps_data(tmp_path, version):
 def test_upgrade_is_idempotent_on_reopen(tmp_path):
     db_path = tmp_path / "engine.db"
     Database(db_path).conn.close()
-    second = Database(db_path)                     # فتح ثانٍ: لا إعادة تنفيذ
+    second = Database(db_path)
     try:
         assert second.conn.execute(
             "SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == SCHEMA_VERSION
@@ -90,20 +90,22 @@ def test_upgrade_is_idempotent_on_reopen(tmp_path):
         second.conn.close()
 
 
-def test_fresh_database_has_the_followup_schema(tmp_path):
+def test_fresh_database_has_the_followup_and_signing_schema(tmp_path):
     db = Database(tmp_path / "engine.db")
     try:
         tables = {row[0] for row in db.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert "depot_followup" in tables
+        assert "signing_date" in tables
         indexes = {row[0] for row in db.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
         assert "ix_followup_depot" in indexes
+        assert "ix_signing_date_depot" in indexes
     finally:
         db.conn.close()
 
 
-def test_followup_rows_are_removed_with_their_depot(tmp_path):
+def test_followup_and_signing_rows_are_removed_with_their_depot(tmp_path):
     db = Database(tmp_path / "engine.db")
     try:
         db.conn.execute(
@@ -112,7 +114,27 @@ def test_followup_rows_are_removed_with_their_depot(tmp_path):
         db.conn.execute(
             "INSERT INTO depot_followup (depot_id, kind, created_at) "
             "VALUES (1, 'call', '2026-01-02')")
+        db.conn.execute(
+            "INSERT INTO signing_date (depot_id, seq, signed_at, created_at) "
+            "VALUES (1, 1, '2026-01-02', '2026-01-02')")
         db.conn.execute("DELETE FROM depot WHERE id=1")
         assert db.conn.execute("SELECT COUNT(*) FROM depot_followup").fetchone()[0] == 0
+        assert db.conn.execute("SELECT COUNT(*) FROM signing_date").fetchone()[0] == 0
+    finally:
+        db.conn.close()
+
+
+def test_sqlite_triggers_forbid_indexing_before_approval(tmp_path):
+    db = Database(tmp_path / "engine.db")
+    try:
+        db.conn.execute(
+            "INSERT INTO depot (ref_no, year, received_at, party1, party2, state, created_at) "
+            "VALUES (1, 2026, '2026-01-01', 'أ', 'ب', 'DEPOSIT', '2026-01-01')")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.conn.execute("UPDATE depot SET is_indexed=1 WHERE id=1")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.conn.execute(
+                "INSERT INTO acte (depot_id, num, year, act_date, repertoire, state, created_at) "
+                "VALUES (1, 1, 2026, '2026-01-01', '2026/0001', 'INDEXED', '2026-01-01')")
     finally:
         db.conn.close()

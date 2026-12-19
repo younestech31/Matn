@@ -35,7 +35,7 @@ def test_timeline_records_the_deposit_and_the_draft(demo):
 
 def test_timeline_is_in_chronological_order_with_its_own_clock(demo):
     engine, depot = _ready(demo)
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     steps = engine.timeline(depot)
     ids = [step["id"] for step in steps]
     assert ids == sorted(ids), "المسار يجب أن يكون بترتيب الحدوث"
@@ -44,19 +44,20 @@ def test_timeline_is_in_chronological_order_with_its_own_clock(demo):
 
 def test_timeline_translates_actions_to_arabic_labels(demo):
     engine, depot = _ready(demo)
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     steps = engine.timeline(depot)
     assert all(step["label"].strip() for step in steps)
     transition = [s for s in steps if s["action"] == "state.transition"][-1]
-    assert "قيد المراجعة" in transition["label"] or "المراجعة" in transition["label"]
+    assert "مسوّدة" in transition["label"] or "محرَّر" in transition["label"]
 
 
 def test_timeline_marks_what_is_still_missing(demo):
     """المسار يقول ما بقي: خطوة تالية معروفة، ونواقص لم تُنجَز."""
     engine, depot = _ready(demo)
+    engine.download_working_copy(depot)
     state = engine.timeline_summary(depot)
     assert state["state"] == lifecycle.DRAFTED
-    assert state["next_step"] == lifecycle.REVIEW
+    assert state["next_step"] == lifecycle.APPROVED
     assert state["remaining"], "لا بدّ من خطوات متبقية"
     assert all(item["label"].strip() for item in state["remaining"])
 
@@ -77,14 +78,19 @@ def test_timeline_hides_other_files_entries(demo):
 
 def test_timeline_covers_the_whole_lifecycle_after_approval(demo):
     engine, depot = _ready(demo)
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot, signer="local")
     steps = engine.timeline(depot)
     actions = [step["action"] for step in steps]
     assert "acte.attest" in actions, "الاعتماد يجب أن يظهر في المسار"
     summary = engine.timeline_summary(depot)
     assert summary["state"] == lifecycle.APPROVED
-    assert summary["next_step"] == lifecycle.EXPORTED
+    assert summary["next_step"] == lifecycle.INDEXED
+
+    engine.index_acte(depot, act_date="2026-03-04")
+    summary2 = engine.timeline_summary(depot)
+    assert summary2["state"] == lifecycle.INDEXED
+    assert summary2["next_step"] == lifecycle.EXPORTED
 
 
 def test_timeline_of_an_empty_file_is_honest(demo):

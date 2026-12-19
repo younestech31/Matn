@@ -1,9 +1,4 @@
-"""المرحلة الثالثة — طابور المراجعة: ما ينتظر المراجع، ولماذا لا يُعتمد بعد.
-
-المراجع في النظام المرجعي كان يفتح كل ملف على حدة ليعرف إن كان جاهزًا للاعتماد.
-هنا الطابور يقول له مقدّمًا: هذا جاهز، وذاك مرفوض لسببٍ عربي مكتوب، وهذا معتمَد
-مسبقًا. والإعادة للمحرّر ليست زرًّا صامتًا: سبب مكتوب إلزامي، ومُدقَّق.
-"""
+"""طابور الاعتماد ونسخة العمل وتواريخ الإمضاء المتعددة."""
 from __future__ import annotations
 
 import pathlib
@@ -20,136 +15,147 @@ DRAFT = """# موضوع العقد
 يلتزم الطرف الأول [الطرف الأول] بأداء المبلغ.
 """
 
-
 PREAMBLE_DRAFT = "حضر السيد …\n\n" + DRAFT
 
 
-def _reviewing(demo, ready: bool = True) -> tuple[Engine, int]:
-    """ملف أُحيل للمراجعة — بمسوّدة كاملة أو بنصّ قبل أول بند بحسب ``ready``."""
+def _drafting(demo, ready: bool = True, with_wc: bool = False) -> tuple[Engine, int]:
     engine, depot, _acte = demo
     engine.start_draft(depot, markdown=DRAFT if ready else PREAMBLE_DRAFT)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")
     engine.set_variable(depot, "الطرف الأول", "أحمد الاختبار", vtype="person")
     engine.set_variable(depot, "الثمن", "1200", vtype="amount")
-    engine.advance(depot, lifecycle.REVIEW)
+    if with_wc:
+        engine.download_working_copy(depot)
     return engine, depot
 
 
 # --------------------------------------------------------------------------- #
-# 1) الطابور
+# 1) الطابور والتحضير للاعتماد
 # --------------------------------------------------------------------------- #
-def test_queue_is_empty_without_review_files(demo):
+def test_queue_is_empty_without_drafted_files(demo):
     engine, _depot, _acte = demo
-    queue = engine.review_queue()
+    queue = engine.approval_queue()
     assert queue["rows"] == []
     assert queue["count"] == 0
     assert queue["ready"] == 0
 
 
-def test_queue_says_which_files_can_be_approved(demo):
-    engine, depot = _reviewing(demo)
-    queue = engine.review_queue()
+def test_queue_requires_working_copy_before_becoming_approvable(demo):
+    engine, depot = _drafting(demo, with_wc=False)
+    queue = engine.approval_queue()
     assert queue["count"] == 1
-    assert queue["ready"] == 1
+    assert queue["ready"] == 0
     row = queue["rows"][0]
     assert row["depot_id"] == depot
+    assert row["approvable"] is False
+    assert row["needs_working_copy"] is True
+
+    engine.download_working_copy(depot)
+    queue = engine.approval_queue()
+    assert queue["ready"] == 1
+    row = queue["rows"][0]
     assert row["approvable"] is True
     assert row["blocking"] == []
-    assert row["revision"] >= 1
+    assert row["working_copy"]["up_to_date"] is True
+
+
+def test_editing_invalidates_working_copy_fingerprint(demo):
+    engine, depot = _drafting(demo, with_wc=True)
+    assert engine.working_copy_status(depot)["up_to_date"] is True
+    engine.set_variable(depot, "الثمن", "1500", vtype="amount")
+    wc = engine.working_copy_status(depot)
+    assert wc["up_to_date"] is False
+    assert wc["stale"] is True
+    with pytest.raises(EngineError, match="نسخة العمل"):
+        engine.approve(depot, signer="local")
 
 
 def test_queue_explains_in_arabic_why_a_file_is_not_approvable(demo):
-    engine, depot = _reviewing(demo, ready=False)
-    row = engine.review_queue()["rows"][0]
+    engine, depot = _drafting(demo, ready=False, with_wc=True)
+    row = engine.approval_queue()["rows"][0]
     assert row["approvable"] is False
     assert any("قبل أول بند" in reason for reason in row["blocking"]), row["blocking"]
-    assert engine.review_queue()["ready"] == 0
+    assert engine.approval_queue()["ready"] == 0
 
 
 def test_queue_counts_the_checks_it_ran(demo):
-    """المراجع يرى ما فُحص لا ما لم يُفحص: عدّاد لكل فحص، وحالته."""
-    engine, _depot = _reviewing(demo)
-    row = engine.review_queue()["rows"][0]
+    engine, _depot = _drafting(demo, with_wc=True)
+    row = engine.approval_queue()["rows"][0]
     codes = {check["code"] for check in row["checks"]}
-    assert {"variables", "render", "documents", "attestation"} <= codes
+    assert {"variables", "render", "working_copy", "documents", "attestation"} <= codes
     assert all(check["status"] in {"ok", "error", "warning"} for check in row["checks"])
 
 
 def test_queue_is_ordered_oldest_first(demo):
-    engine, first = _reviewing(demo)
+    engine, first = _drafting(demo, with_wc=True)
     second = engine.create_depot(party1="كريم حداد", party2="ليلى مرابط",
                                  type_label="بيع عقار", received_at="2026-03-02")
-    for label in engine.missing_documents(second):
-        engine.attach_document(second, label, "d.pdf", b"%PDF-1.4 x")
-    if engine.depot(second)["state"] == lifecycle.DEPOSIT:
-        engine.advance(second, lifecycle.READY)
-    engine.index_acte(second, act_date="2026-03-02")
+    engine.set_signing_dates(second, [{"signed_at": "2026-03-02"}])
     engine.start_draft(second, markdown=DRAFT)
     for name, value, vtype in (("موضوع العقد", "بيع", "text"),
                                ("الثمن", "9", "amount"),
                                ("الطرف الأول", "أحمد الاختبار", "person")):
         engine.set_variable(second, name, value, vtype=vtype)
-    engine.advance(second, lifecycle.REVIEW)
+    engine.download_working_copy(second)
 
-    rows = engine.review_queue()["rows"]
+    rows = engine.approval_queue()["rows"]
     dates = [row["received_at"] for row in rows]
     assert dates == sorted(dates), "الطابور مرتّب بالأقدم استلامًا"
-    assert rows[0]["depot_id"] == second, "الملف الأقدم استلامًا يُراجَع أولًا"
+    assert rows[0]["depot_id"] == second
     assert {row["depot_id"] for row in rows} == {first, second}
 
 
 # --------------------------------------------------------------------------- #
-# 2) الإعادة للمحرّر: سبب إلزامي
+# 2) تواريخ الإمضاء المتعددة وقاعدة الاختيار
 # --------------------------------------------------------------------------- #
-def test_returning_to_the_author_requires_a_written_reason(demo):
-    engine, depot = _reviewing(demo)
-    with pytest.raises(EngineError) as exc:
-        engine.return_to_author(depot, reason="   ")
-    assert "سبب" in str(exc.value)
-    assert engine.depot(depot)["state"] == lifecycle.REVIEW
+def test_multiple_signing_dates_respect_configurable_rules(demo):
+    engine, depot, _ = demo
+    dates = [
+        {"signed_at": "2026-03-01", "party_label": "البائع", "note": "الأول"},
+        {"signed_at": "2026-03-05", "party_label": "المشتري", "is_designated": True},
+        {"signed_at": "2026-03-09", "party_label": "الكفيل"},
+    ]
+    res_last = engine.set_signing_dates(depot, dates, rule="last")
+    assert res_last["date"] == "2026-03-09"
+    assert res_last["rule"] == "last"
 
+    res_first = engine.set_signing_date_rule("first", depot_id=depot)
+    assert res_first["date"] == "2026-03-01"
 
-def test_returning_sends_the_file_back_and_clears_the_queue(demo):
-    engine, depot = _reviewing(demo)
-    engine.return_to_author(depot, reason="رقم البطاقة ناقص في بند الأطراف")
-    assert engine.depot(depot)["state"] == lifecycle.DRAFTED
-    assert engine.review_queue()["count"] == 0
+    res_des = engine.set_signing_date_rule("designated", depot_id=depot)
+    assert res_des["date"] == "2026-03-05"
 
-
-def test_returning_is_audited_with_the_reason(demo):
-    engine, depot = _reviewing(demo)
-    reason = "الاسم الثلاثي غير مطابق لوثيقة التعريف"
-    engine.return_to_author(depot, reason=reason)
-    entries = [e for e in engine.audit_entries(50) if e["action"] == "review.return"]
-    assert entries and reason in entries[0]["detail"]
-    assert engine.verify_audit()[0] is True
-
-
-def test_returning_a_file_that_is_not_in_review_is_refused(demo):
-    engine, depot, _acte = demo
-    engine.start_draft(depot, markdown=DRAFT)
-    with pytest.raises(EngineError) as exc:
-        engine.return_to_author(depot, reason="سبب")
-    assert "المراجعة" in str(exc.value)
+    # افتراضي المكتب + مسح تخصيص الملف
+    engine.set_signing_date_rule("first")
+    res_inherit = engine.set_signing_date_rule("", depot_id=depot)
+    assert res_inherit["rule"] == "first"
+    assert res_inherit["date"] == "2026-03-01"
 
 
 # --------------------------------------------------------------------------- #
-# 3) الاعتماد من الطابور
+# 3) الاعتماد المباشر والفهرسة بعد الاعتماد
 # --------------------------------------------------------------------------- #
-def test_approving_from_the_queue_produces_an_attestation_and_leaves_the_queue(demo):
-    engine, depot = _reviewing(demo)
-    report = engine.approve_from_queue(depot, signer="local")
+def test_approving_produces_an_attestation_and_allows_indexing(demo):
+    engine, depot = _drafting(demo, with_wc=True)
+    report = engine.approve(depot, signer="local")
     assert report["attestation"]["number"]
     assert engine.depot(depot)["state"] == lifecycle.APPROVED
-    assert engine.review_queue()["count"] == 0
+    assert engine.depot(depot)["is_approved"] == 1
+    assert engine.depot(depot)["is_indexed"] == 0
+    assert engine.approval_queue()["count"] == 0
+
+    acte = engine.index_acte(depot, act_date="2026-03-09", pages=5)
+    assert acte["repertoire"]
+    assert engine.depot(depot)["state"] == lifecycle.INDEXED
+    assert engine.depot(depot)["is_indexed"] == 1
 
 
 def test_approving_an_unapprovable_file_states_why(demo):
-    engine, depot = _reviewing(demo, ready=False)
+    engine, depot = _drafting(demo, ready=False, with_wc=True)
     with pytest.raises(EngineError) as exc:
-        engine.approve_from_queue(depot)
+        engine.approve(depot, signer="local")
     assert "قبل أول بند" in str(exc.value)
-    assert engine.depot(depot)["state"] == lifecycle.REVIEW
+    assert engine.depot(depot)["state"] == lifecycle.DRAFTED
 
 
 # --------------------------------------------------------------------------- #
@@ -169,28 +175,22 @@ def _cli(tmp_path, *args) -> tuple[int, str]:
     return code, buffer.getvalue()
 
 
-def test_cli_lists_the_review_queue(tmp_path):
+def test_cli_lists_queue_builds_working_copy_and_approves(tmp_path):
     import json
 
     _cli(tmp_path, "demo")
-    _cli(tmp_path, "review", "--submit", "1")
     code, out = _cli(tmp_path, "review", "--queue")
     assert code == 0
     payload = json.loads(out)
     assert payload["count"] == 1
-    assert payload["rows"][0]["approvable"] is True
+    assert payload["rows"][0]["needs_working_copy"] is True
 
-
-def test_cli_returns_a_file_with_a_reason(tmp_path):
-    import json
-
-    _cli(tmp_path, "demo")
-    _cli(tmp_path, "review", "--submit", "1")
-    code, out = _cli(tmp_path, "review", "--return", "1", "--reason", "   ")
-    assert code == 2, "الإعادة بلا سبب يجب أن تفشل"
-    assert "سبب" in out
-
-    code, out = _cli(tmp_path, "review", "--return", "1", "--reason", "رقم البطاقة ناقص")
+    code, out = _cli(tmp_path, "review", "--working-copy", "1")
     assert code == 0
-    code, out = _cli(tmp_path, "review", "--queue")
-    assert json.loads(out)["count"] == 0
+    wc_queue = json.loads(out)
+    assert wc_queue["rows"][0]["approvable"] is True
+    assert wc_queue["rows"][0]["working_copy"]["up_to_date"] is True
+
+    code, out = _cli(tmp_path, "review", "--approve", "1")
+    assert code == 0
+    assert json.loads(out)["attestation"]["number"]

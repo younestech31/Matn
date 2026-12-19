@@ -184,7 +184,7 @@ def test_restore_is_audited_and_refused_when_the_draft_is_frozen(demo):
     engine, depot = _editing(demo)
     for name in ("موضوع العقد", "الثمن", "الطرف الأول"):
         engine.set_variable(depot, name, "قيمة", vtype="text")
-    engine.advance(depot, lifecycle.REVIEW)
+    engine.download_working_copy(depot)
     engine.approve(depot, signer="local")
     with pytest.raises(EngineError):
         engine.restore_snapshot(depot, 1)
@@ -254,33 +254,33 @@ def test_cli_restores_a_snapshot_and_keeps_the_history(tmp_path):
     assert after[0]["reason"] == "استعادة الإصدار 1"
 
 
-def test_review_gate_speaks_arabic_not_reason_codes(demo):
-    """رفض الإحالة للمراجعة يجب أن يُقرأ: «الثمن: ليست رقمًا صالحًا» لا «not-a-number»."""
+def test_approval_gate_speaks_arabic_not_reason_codes(demo):
+    """رفض الاعتماد يجب أن يُقرأ: «الثمن: ليست رقمًا صالحًا» لا «not-a-number»."""
     engine, depot = _editing(demo)
     engine.set_variable(depot, "موضوع العقد", "بيع عقار محبوس", vtype="text")
     engine.set_variable(depot, "الطرف الأول", "أحمد الاختبار", vtype="person")
     engine.set_variable(depot, "الثمن", "مليونان", vtype="amount")
 
-    gate = engine.evaluate(depot, lifecycle.REVIEW)
+    gate = engine.evaluate(depot, lifecycle.APPROVED)
     assert gate.ok is False
     message = " | ".join(gate.reasons)
     assert "الثمن" in message
     assert "ليست رقمًا صالحًا" in message
     assert "not-a-number" not in message
     with pytest.raises(EngineError) as exc:
-        engine.advance(depot, lifecycle.REVIEW)
+        engine.approve(depot, signer="local")
     assert "ليست رقمًا صالحًا" in str(exc.value)
 
 
-def test_review_gate_still_blocks_an_unfilled_draft(demo):
+def test_approval_gate_still_blocks_an_unfilled_draft(demo):
     engine, depot = _editing(demo)
-    gate = engine.evaluate(depot, lifecycle.REVIEW)
+    gate = engine.evaluate(depot, lifecycle.APPROVED)
     assert gate.ok is False
     assert any("غير معبّأة" in reason for reason in gate.reasons)
 
 
 def test_drafts_ready_lists_only_complete_drafts(demo):
-    """قائمة عمل المحرّر: مسوّدة اكتملت تُدرج، وناقصة لا تُدرج، والمُحالة تخرج."""
+    """قائمة عمل المحرّر: مسوّدة اكتملت تُدرج، وناقصة لا تُدرج، والمعتمدة تخرج."""
     engine, depot = _editing(demo)
     assert engine.drafts_ready() == []
 
@@ -290,7 +290,8 @@ def test_drafts_ready_lists_only_complete_drafts(demo):
         engine.set_variable(depot, name, value, vtype=vtype)
     ready = engine.drafts_ready()
     assert [row["depot_id"] for row in ready] == [depot]
-    assert ready[0]["headline"] == "المسوّدة جاهزة للمراجعة"
+    assert "نسخة العمل" in ready[0]["headline"]
 
-    engine.advance(depot, lifecycle.REVIEW)
-    assert engine.drafts_ready() == [], "المُحالة للمراجعة تخرج من قائمة المحرّر"
+    engine.download_working_copy(depot)
+    engine.approve(depot, signer="local")
+    assert engine.drafts_ready() == [], "المعتمدة تخرج من قائمة المحرّر"

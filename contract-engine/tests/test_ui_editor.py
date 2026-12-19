@@ -166,7 +166,7 @@ def _submitted(engine, demo):
     for name, value, vtype in (("موضوع العقد", "بيع عقار محبوس", "text"),
                                ("الثمن", "1200", "amount")):
         engine.set_variable(depot_id, name, value, vtype=vtype)
-    engine.advance(depot_id, "REVIEW")
+    engine.download_working_copy(depot_id)
     return depot_id
 
 
@@ -178,7 +178,7 @@ def test_review_queue_lists_what_waits_and_enables_approval(engine, app, demo):
         page.refresh()
         assert page.tbl.rowCount() == 1
         assert page.tbl.item(0, 5).text().startswith("جاهز للاعتماد")
-        assert "1 ملفًا في المراجعة" in page.state.text()
+        assert "1 ملفًا قيد التحرير" in page.state.text()
 
         page.tbl.setCurrentCell(0, 0)
         page.on_select()
@@ -186,7 +186,7 @@ def test_review_queue_lists_what_waits_and_enables_approval(engine, app, demo):
         # بطاقة الفحوص تشرح ما فُحص فعلًا
         assert page.checks.rowCount() >= 4
         assert {page.checks.item(r, 0).text() for r in range(page.checks.rowCount())} >= {
-            "المتغيرات", "تصيير القالب", "وثائق الملف", "الإصدار"}
+            "المتغيرات", "تصيير القالب", "نسخة العمل", "وثائق الملف", "الإصدار"}
 
         page.approve()
         assert engine.depot(depot)["state"] == "APPROVED"
@@ -201,7 +201,7 @@ def test_review_screen_refuses_approval_and_explains(monkeypatch, engine, app, d
     engine.start_draft(depot_id, markdown="نصّ قبل أول بند.\n\n" + REVIEW_DRAFT)
     for name, value, vtype in (("موضوع العقد", "بيع", "text"), ("الثمن", "1", "amount")):
         engine.set_variable(depot_id, name, value, vtype=vtype)
-    engine.advance(depot_id, "REVIEW")
+    engine.download_working_copy(depot_id)
 
     seen = []
     monkeypatch.setattr(ui, "msg", lambda parent, text, level="info": seen.append(text))
@@ -210,7 +210,7 @@ def test_review_screen_refuses_approval_and_explains(monkeypatch, engine, app, d
     try:
         page = window.review_page
         page.refresh()
-        assert "مرفوض" in page.tbl.item(0, 5).text()
+        assert "بانتظار:" in page.tbl.item(0, 5).text()
         page.tbl.setCurrentCell(0, 0)
         page.on_select()
         assert page.approve_button.isEnabled() is False, "زر الاعتماد يجب أن يُعطَّل"
@@ -218,23 +218,23 @@ def test_review_screen_refuses_approval_and_explains(monkeypatch, engine, app, d
         window.close()
 
 
-def test_review_screen_returns_a_file_with_a_reason(monkeypatch, engine, app, demo):
-    depot = _submitted(engine, demo)
+def test_review_screen_downloads_working_copy_and_enables_approve(monkeypatch, engine, app, demo):
+    _, depot, _ = demo
+    engine.start_draft(depot, markdown=REVIEW_DRAFT)
+    for name, value, vtype in (("موضوع العقد", "بيع عقار محبوس", "text"),
+                               ("الثمن", "1200", "amount")):
+        engine.set_variable(depot, name, value, vtype=vtype)
     monkeypatch.setattr(ui, "msg", lambda *a, **k: None)
-    monkeypatch.setattr(ui.QInputDialog, "getMultiLineText",
-                        staticmethod(lambda *a, **k: ("الإصدار غير مطابق", True)))
     window = ui.MainWindow(engine)
     try:
         page = window.review_page
         page.refresh()
         page.tbl.setCurrentCell(0, 0)
         page.on_select()
-        page.return_to_author()
-        assert engine.depot(depot)["state"] == "DRAFTED"
-        entries = [e for e in engine.audit_entries(40) if e["action"] == "review.return"]
-        assert entries and "الإصدار غير مطابق" in entries[0]["detail"]
-        page.refresh()
-        assert page.tbl.rowCount() == 0
+        assert page.approve_button.isEnabled() is False
+        page.download_working_copy()
+        assert engine.working_copy_status(depot)["up_to_date"] is True
+        assert page.approve_button.isEnabled() is True
     finally:
         window.close()
 
@@ -326,6 +326,7 @@ def test_settings_refuses_a_short_new_passphrase(monkeypatch, engine, app):
 def test_file_page_emits_a_delivery_receipt(monkeypatch, engine, app, demo, tmp_path):
     depot = _submitted(engine, demo)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة العقارية — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة العقارية — وهران")
     engine.deliver(depot, "أصل العقد", "الطرف الأول", ref_no="W-1")
@@ -473,6 +474,7 @@ def test_settings_saves_the_idle_limit(engine, app):
 def test_receipt_button_reports_a_reprint(monkeypatch, engine, app, demo, tmp_path):
     depot = _submitted(engine, demo)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     engine.deliver(depot, "أصل العقد", "الطرف الأول")
@@ -500,6 +502,7 @@ def test_receipt_button_reports_a_reprint(monkeypatch, engine, app, demo, tmp_pa
 def test_file_page_verifies_its_own_archive(monkeypatch, engine, app, demo):
     depot = _submitted(engine, demo)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     engine.deliver(depot, "أصل العقد", "الطرف الأول")
@@ -526,6 +529,7 @@ def test_file_page_verifies_its_own_archive(monkeypatch, engine, app, demo):
 def test_receipt_dialog_cancel_does_not_burn_a_print_number(monkeypatch, engine, app, demo):
     depot = _submitted(engine, demo)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     delivery = engine.deliver(depot, "أصل العقد", "الطرف الأول")
@@ -545,6 +549,7 @@ def test_receipt_dialog_cancel_does_not_burn_a_print_number(monkeypatch, engine,
 def test_receipt_in_pdf_from_the_screen(monkeypatch, engine, app, demo, tmp_path):
     depot = _submitted(engine, demo)
     engine.approve(depot, signer="local")
+    engine.index_acte(depot, act_date="2026-03-04")
     engine.record_registration(depot, "REG-1", "2026-03-10", "المحافظة — وهران")
     engine.record_publication(depot, "PUB-1", "2026-03-20", "المحافظة — وهران")
     delivery = engine.deliver(depot, "أصل العقد", "الطرف الأول")
@@ -709,7 +714,7 @@ def test_the_summary_follows_a_new_movement(engine, app, demo):
 # شريط «ما العمل الآن» في لوحة القيادة
 # --------------------------------------------------------------------------- #
 def test_dashboard_strip_lists_the_next_action(engine, app, demo):
-    depot = _submitted(engine, demo)          # ملف ينتظر قرار المراجعة
+    depot = _submitted(engine, demo)          # مسوّدة مع نسخة عمل تنتظر الاعتماد
     window = ui.MainWindow(engine)
     try:
         page = window.dashboard
@@ -717,7 +722,7 @@ def test_dashboard_strip_lists_the_next_action(engine, app, demo):
         assert page.today_table.rowCount() >= 1
         actions = [page.today_table.item(r, 2).text()
                    for r in range(page.today_table.rowCount())]
-        assert any("قرار مراجعة" in text for text in actions), actions
+        assert any("اعتماد" in text for text in actions), actions
         assert "عملًا معلّقًا" in page.today_label.text()
         assert page._today_ids[0] == depot
     finally:

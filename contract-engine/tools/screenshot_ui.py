@@ -49,16 +49,12 @@ def prepare(data_dir: str) -> None:
     if not engine.followup_history(1):
         engine.log_followup(1, kind="call", contact="سعاد بن عمر", outcome="answered",
                             note="وعدت بإحضار بطاقة التعريف خلال أسبوع")
-    # ملف في المراجعة يُظهر طابور المراجعة بحالته الحقيقية
-    engine.install_library()          # بوابة المراجعة تُصيِّر القالب، فهو مطلوب
+    # مسوّدة جاهزة مع نسخة عمل للمراجعة تُظهر طابور الاعتماد بحالته الحقيقية
+    engine.install_library()
     review_depot = engine.create_depot(party1="ليلى مرابط", party2="ياسين بلقاسم",
                                        type_label="بيع عقار", received_at="2026-12-14")
     for label in engine.missing_documents(review_depot):
         engine.attach_document(review_depot, label, "piece.pdf", b"%PDF-1.4 demo")
-    from ce import lifecycle as _lc
-    if engine.depot(review_depot)["state"] == _lc.DEPOSIT:
-        engine.advance(review_depot, _lc.READY)
-    engine.index_acte(review_depot, act_date="2026-12-14")
     engine.start_draft(review_depot, markdown=(
         "# موضوع العقد\nبيع العقار [موضوع العقد] بثمن [الثمن] دج.\n\n"
         "# التزامات الأطراف\nيلتزم الطرف الأول [الطرف الأول] بأداء المبلغ.\n"))
@@ -69,15 +65,13 @@ def prepare(data_dir: str) -> None:
                              father_name="عمر", mother_name="نادية",
                              birth_date="1987-04-21", birth_place="وهران")
     engine.set_variable(review_depot, "الطرف الأول", "ليلى مرابط", vtype="person")
-    if engine.depot(review_depot)["state"] == _lc.DRAFTED:
-        engine.advance(review_depot, _lc.REVIEW)
+    engine.download_working_copy(review_depot)
 
     # مسوّدة محرَّرة مع لقطات نصّ: تُظهر بطاقة «لقطات النصّ» وجاهزية المسوّدة
-    acte = engine.actes.by_depot(1)
-    if acte and engine.brouillons.by_acte(acte["id"]):
+    if engine.brouillons.by_depot(1):
         engine.save_draft(1, engine.brouillon_view(1)["draft"]["markdown"]
                           + "\n# بند إضافي\nحُرِّر بعد مراجعة أولى.\n",
-                          reason="تعديل بعد ملاحظة المراجع")
+                          reason="تعديل بعد المراجعة")
     if not engine.followup_history(2):
         engine.log_followup(2, kind="call", contact="كريم حداد", outcome="no_answer",
                             note="الهاتف مغلق — يُعاد الاتصال", next_action_at="2026-11-20")
