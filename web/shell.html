@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'unsafe-inline' qrc:; style-src 'unsafe-inline'; connect-src 'self'; font-src data:; img-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>مَتْن — محرّر العقود (محرك Python)</title>
+    <style>
+      /*FONTS*/
+      /*STYLES*/
+    </style>
+  </head>
+  <body>
+    <div id="workbench">
+      <header class="top">
+        <div class="brand" aria-label="مَتْن">
+          <svg width="38" height="38" viewBox="0 0 44 44" aria-hidden="true">
+            <rect width="44" height="44" rx="12" fill="#10654f" />
+            <path d="m22 6 12 15-6.5 10h-11L10 21z" fill="#f7fbf6" />
+            <path d="M22 6v14" stroke="#10654f" stroke-width="2" />
+            <circle cx="22" cy="21" r="3.1" fill="#10654f" />
+            <path d="M16 35h12" stroke="#e3bc7d" stroke-width="2.7" stroke-linecap="round" />
+          </svg>
+          <span>مَتْن</span>
+        </div>
+        <span class="divider brand-sep"></span>
+        <nav class="ce-nav" id="mainNav" aria-label="الشاشات الرئيسية">
+          <button type="button" data-screen="dashboard">
+            <i data-ic="grid" data-size="16"></i>
+            <span>لوحة القيادة</span>
+          </button>
+          <button type="button" data-screen="reception">
+            <i data-ic="folder" data-size="16"></i>
+            <span>الاستقبال</span>
+          </button>
+          <button type="button" data-screen="editor" class="on">
+            <i data-ic="pen" data-size="16"></i>
+            <span>تحرير الملف</span>
+          </button>
+          <button type="button" data-screen="library">
+            <i data-ic="doc" data-size="16"></i>
+            <span>المكتبة</span>
+          </button>
+          <button type="button" data-screen="settings">
+            <i data-ic="settings" data-size="16"></i>
+            <span>الإعدادات</span>
+          </button>
+        </nav>
+        <div class="top-actions">
+          <span class="ce-mode-note" id="engineMode"></span>
+          <button
+            class="btn outline small"
+            type="button"
+            id="topNewDepotBtn"
+            title="تسجيل ملف إيداع جديد"
+          >
+            <i data-ic="plus" data-size="15"></i>
+            <span>ملف جديد</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="screenRoot" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
+    </div>
+
+    <dialog id="dlg" aria-labelledby="dialogTitle"><div id="dialogContent"></div></dialog>
+    <input type="file" id="ceAttachInput" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" hidden />
+    <input type="file" id="ceDocxImportInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+    <input type="file" id="ceBackupVerifyInput" accept=".zip,application/zip" hidden />
+    <div id="toaster" aria-live="polite"></div>
+    <script>
+      /*SCRIPTS*/
+    </script>
+  </body>
+</html>

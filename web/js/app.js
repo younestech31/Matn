@@ -1,0 +1,2112 @@
+(function () {
+  'use strict';
+
+  const { esc, fmtMoney, fmtBytes, shortDate, toast, openModal, closeModal, downloadBase64, fileToBase64 } = globalThis.UI;
+  const ic = globalThis.ic;
+  const CE = globalThis.CE;
+
+  const state = {
+    meta: null,
+    screen: 'editor',
+    depotId: null,
+    depots: [],
+    depotDetail: null,
+    editorMode: 'paper', // 'paper' | 'markdown' | 'lifecycle'
+    leftTab: 'vars', // 'vars' | 'audit'
+    varSearch: '',
+    dirtyMd: false,
+    draftMd: '',
+    zoom: 1,
+    activeClausePos: 0,
+    receptionFilter: { query: '', state: '', only_missing: false },
+    attachTarget: null,
+    alignOptions: ['right', 'justify', 'center', 'left'],
+  };
+
+  let features = null;
+
+  function stateTagClass(key) {
+    if (['APPROVED', 'EXPORTED', 'REGISTERED', 'PUBLISHED', 'DELIVERED', 'ARCHIVED'].includes(key)) return 'ok';
+    if (key === 'REVIEW') return 'gold';
+    if (key === 'DRAFTED' || key === 'INDEXED') return 'warn';
+    return '';
+  }
+
+  function stateLabel(key) {
+    const found = state.meta && state.meta.states.find((s) => s.key === key);
+    return found ? found.label : key;
+  }
+
+  function renderNav() {
+    document.querySelectorAll('#mainNav button').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.screen === state.screen);
+    });
+    const mode = document.getElementById('engineMode');
+    if (mode) mode.textContent = CE.transportLabel();
+  }
+
+  async function navigate(screen, depotId) {
+    if (state.dirtyMd && screen !== state.screen && !window.confirm('لديك تعديلات غير محفوظة في المسوّدة. هل تريد المتابعة دون حفظ؟')) {
+      return;
+    }
+    if (depotId != null) {
+      state.depotId = Number(depotId);
+    }
+    state.screen = screen;
+    state.dirtyMd = false;
+    renderNav();
+    await renderCurrentScreen();
+  }
+
+  async function renderCurrentScreen() {
+    const root = document.getElementById('screenRoot');
+    if (!root) return;
+    try {
+      if (state.screen === 'dashboard') {
+        await renderDashboard(root);
+      } else if (state.screen === 'reception') {
+        await renderReception(root);
+      } else if (state.screen === 'editor') {
+        await renderEditor(root);
+      } else if (state.screen === 'library') {
+        await renderLibrary(root);
+      } else if (state.screen === 'settings') {
+        await renderSettings(root);
+      }
+    } catch (err) {
+      root.innerHTML = `<div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card"><div class="notice warm">${esc(err.message || String(err))}</div></div></div></div>`;
+      toast(err.message || String(err), 'error');
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 1. DASHBOARD (لوحة القيادة)                                         */
+  /* ------------------------------------------------------------------ */
+  async function renderDashboard(root) {
+    const data = await CE.call('dashboard', { limit: 15 });
+    state.depots = data.depots || [];
+    const wq = data.work_queue || { items: [], total: 0, counts: {} };
+    const rq = data.review_queue || { rows: [], count: 0 };
+    const rec = data.reception || { total: 0, with_missing: 0, stale: 0 };
+    const parity = data.parity || {};
+    const auditOk = data.audit && data.audit.ok;
+    const numOk = data.numbering && data.numbering.ok;
+
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner">
+          <div class="ce-head">
+            <div>
+              <h1>لوحة القيادة</h1>
+              <p>${esc((data.identity && data.identity.name_ar) || 'مكتب التوثيق')} — مصدر الحقيقة: محرك Python (${esc((data.system && data.system.data_dir) || '')})</p>
+            </div>
+            <div class="ce-actions">
+              <button class="btn outline" type="button" id="dashRefresh">${ic('clock', 15)}<span>تحديث</span></button>
+              <button class="btn primary" type="button" id="dashNew">${ic('plus', 15)}<span>استقبال ملف جديد</span></button>
+            </div>
+          </div>
+
+          <div class="ce-kpis">
+            <div class="ce-kpi ${wq.total ? 'warn' : 'ok'}">
+              <span>مهام اليوم</span>
+              <strong>${wq.total}</strong>
+              <small>${wq.counts.missing || 0} نواقص · ${wq.counts.review || 0} مراجعة</small>
+            </div>
+            <div class="ce-kpi ${rq.count ? 'warn' : ''}">
+              <span>طابور المراجعة</span>
+              <strong>${rq.count}</strong>
+              <small>${rq.ready || 0} جاهز للاعتماد</small>
+            </div>
+            <div class="ce-kpi">
+              <span>ملفات الاستقبال النشطة</span>
+              <strong>${rec.total}</strong>
+              <small>${rec.with_missing} بنواقص · ${rec.stale} متأخرة</small>
+            </div>
+            <div class="ce-kpi ${parity.all_identical ? 'ok' : 'warn'}">
+              <span>مكتبة القوالب</span>
+              <strong>${parity.installed || 0} / ${parity.extracted_files || 0}</strong>
+              <small>${parity.all_identical ? 'متطابقة بايت-ببايت (SHA-256)' : 'تحتاج تثبيت أو تحقق'}</small>
+            </div>
+            <div class="ce-kpi ${auditOk && numOk ? 'ok' : 'warn'}">
+              <span>سلامة السلاسل</span>
+              <strong>${auditOk && numOk ? 'سليمة' : 'تنبيه'}</strong>
+              <small>التدقيق: ${auditOk ? '✓' : '✗'} · الترقيم: ${numOk ? '✓' : '✗'}</small>
+            </div>
+          </div>
+
+          <div class="ce-grid-2">
+            <div class="ce-card">
+              <div class="ce-card-head">
+                <h2>${ic('listCheck', 18)}<span>قائمة العمل اليومية</span></h2>
+                <button class="btn outline small" type="button" data-go-screen="reception">كل الملفات</button>
+              </div>
+              ${
+                wq.items && wq.items.length
+                  ? `<div class="ce-table-wrap"><table class="ce-table">
+                      <thead><tr><th>المرجع</th><th>الأطراف</th><th>المطلوب</th><th>الحالة</th><th></th></tr></thead>
+                      <tbody>
+                        ${wq.items.map((item) => `
+                          <tr>
+                            <td><span class="mono">#${esc(item.ref_no)}</span></td>
+                            <td><strong>${esc(item.party1)}</strong>${item.party2 ? ` <span class="muted">× ${esc(item.party2)}</span>` : ''}</td>
+                            <td><div>${esc(item.action)}</div><small class="muted">${esc(item.reason)}</small></td>
+                            <td><span class="ce-tag ${stateTagClass(item.state)}">${esc(item.state_label)}</span></td>
+                            <td><button class="btn ghost small" type="button" data-open-depot="${item.depot_id}">فتح</button></td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table></div>`
+                  : `<div class="ce-empty">لا توجد مهام معلقة حاليًا.</div>`
+              }
+            </div>
+
+            <div>
+              <div class="ce-card">
+                <div class="ce-card-head">
+                  <h2>${ic('checkCircle', 18)}<span>طابور المراجعة والاعتماد</span></h2>
+                </div>
+                ${
+                  rq.rows && rq.rows.length
+                    ? rq.rows.map((r) => `
+                        <div class="ce-doc-row">
+                          <div>
+                            <strong>#${esc(r.ref_no)} — ${esc(r.party1)}</strong>
+                            <div class="muted">${esc(r.type_label)} · الإصدار ${r.revision}</div>
+                            ${r.blocking.length ? `<div class="inline-hint">${esc(r.blocking[0])}</div>` : ''}
+                          </div>
+                          <button class="btn ${r.approvable ? 'primary' : 'outline'} small" type="button" data-open-depot="${r.depot_id}">
+                            ${r.approvable ? 'مراجعة واعتماد' : 'فتح الملف'}
+                          </button>
+                        </div>
+                      `).join('')
+                    : `<div class="muted">لا توجد ملفات في حالة «قيد المراجعة».</div>`
+                }
+              </div>
+
+              <div class="ce-card">
+                <div class="ce-card-head">
+                  <h2>${ic('scales', 18)}<span>حالة المطابقة والأمان</span></h2>
+                </div>
+                <div class="ce-doc-row">
+                  <span>سلسلة التدقيق (Audit Chain)</span>
+                  <span class="ce-tag ${auditOk ? 'ok' : 'bad'}">${auditOk ? 'متصلة وسليمة' : 'تلف'}</span>
+                </div>
+                <div class="ce-doc-row">
+                  <span>سلسلة الترقيم (Numbering Chain)</span>
+                  <span class="ce-tag ${numOk ? 'ok' : 'bad'}">${numOk ? 'متسلسلة وسليمة' : 'ثغرة أو خلل'}</span>
+                </div>
+                <div class="ce-doc-row">
+                  <span>حالة المكتبة المرجعية</span>
+                  <span class="ce-tag ${parity.all_identical ? 'ok' : 'warn'}">${parity.observed_rows || 0} نوعًا (${parity.installed || 0} مثبّت)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#dashRefresh').onclick = () => renderDashboard(root);
+    root.querySelector('#dashNew').onclick = () => openNewDepotModal();
+    root.querySelectorAll('[data-open-depot]').forEach((btn) => {
+      btn.onclick = () => navigate('editor', btn.dataset.openDepot);
+    });
+    root.querySelectorAll('[data-go-screen]').forEach((btn) => {
+      btn.onclick = () => navigate(btn.dataset.goScreen);
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 2. RECEPTION (الاستقبال والمتابعة)                                  */
+  /* ------------------------------------------------------------------ */
+  async function renderReception(root) {
+    const f = state.receptionFilter;
+    const data = await CE.call('search_depots', {
+      query: f.query,
+      state: f.state,
+      only_missing: f.only_missing,
+      limit: 200,
+    });
+    const rows = data.rows || [];
+    state.depots = rows;
+    const ov = data.overview || {};
+
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner">
+          <div class="ce-head">
+            <div>
+              <h1>الاستقبال والمتابعة</h1>
+              <p>تسجيل الإيداعات، مراقبة النواقص، إرفاق الوثائق الأصلية، وسجل المتابعة اليومية</p>
+            </div>
+            <div class="ce-actions">
+              <button class="btn primary" type="button" id="recNew">${ic('plus', 15)}<span>إيداع جديد</span></button>
+            </div>
+          </div>
+
+          <div class="ce-card">
+            <div class="ce-filters">
+              <input type="search" id="recQuery" placeholder="بحث برقم المرجع، الطرف الأول، الطرف الثاني، الفهرس…" value="${esc(f.query)}" />
+              <select id="recState">
+                <option value="">كل المراحل</option>
+                ${state.meta.states.map((s) => `<option value="${esc(s.key)}" ${f.state === s.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+              </select>
+              <label class="checkbox">
+                <input type="checkbox" id="recMissing" ${f.only_missing ? 'checked' : ''} />
+                <span>بنواقص فقط (${ov.with_missing || 0})</span>
+              </label>
+              <button class="btn outline small" type="button" id="recApply">${ic('search', 15)}<span>بحث</span></button>
+            </div>
+
+            ${
+              rows.length
+                ? `<div class="ce-table-wrap"><table class="ce-table">
+                    <thead>
+                      <tr>
+                        <th>المرجع</th>
+                        <th>الأطراف</th>
+                        <th>نوع العقد</th>
+                        <th>القيمة المصرحة</th>
+                        <th>تاريخ الاستقبال</th>
+                        <th>النواقص</th>
+                        <th>المرحلة</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${rows.map((r) => `
+                        <tr>
+                          <td>
+                            <span class="mono">#${esc(r.ref_no)}/${esc(r.year)}</span>
+                            ${r.acte ? `<div class="muted" style="font-size:11.5px;">فهرس: ${esc(r.acte.repertoire)}</div>` : ''}
+                          </td>
+                          <td><strong>${esc(r.party1)}</strong>${r.party2 ? `<div class="muted">${esc(r.party2)}</div>` : ''}</td>
+                          <td>${esc(r.type_label || '—')}</td>
+                          <td class="num">${fmtMoney(r.declared_value)}</td>
+                          <td class="num">${shortDate(r.received_at)}</td>
+                          <td>${r.missing_count ? `<span class="ce-tag warn">${r.missing_count} ناقصة</span>` : `<span class="ce-tag ok">مكتملة</span>`}</td>
+                          <td><span class="ce-tag ${stateTagClass(r.state)}">${esc(r.state_label)}</span></td>
+                          <td>
+                            <div class="inline" style="gap:6px;">
+                              <button class="btn outline small" type="button" data-rec-followup="${r.id}">متابعة</button>
+                              <button class="btn primary small" type="button" data-rec-open="${r.id}">فتح</button>
+                            </div>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table></div>`
+                : `<div class="ce-empty">لا توجد ملفات مطابقة للبحث الحالي.</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    const apply = () => {
+      state.receptionFilter.query = root.querySelector('#recQuery').value.trim();
+      state.receptionFilter.state = root.querySelector('#recState').value;
+      state.receptionFilter.only_missing = root.querySelector('#recMissing').checked;
+      renderReception(root);
+    };
+    root.querySelector('#recApply').onclick = apply;
+    root.querySelector('#recState').onchange = apply;
+    root.querySelector('#recMissing').onchange = apply;
+    root.querySelector('#recQuery').onkeydown = (e) => {
+      if (e.key === 'Enter') apply();
+    };
+    root.querySelector('#recNew').onclick = () => openNewDepotModal();
+    root.querySelectorAll('[data-rec-open]').forEach((btn) => {
+      btn.onclick = () => navigate('editor', btn.dataset.recOpen);
+    });
+    root.querySelectorAll('[data-rec-followup]').forEach((btn) => {
+      btn.onclick = () => openFollowupModal(Number(btn.dataset.recFollowup));
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 3. EDITOR (الواجهة الرئيسية 3 أعمدة المطابقة لتصميم مَتْن)           */
+  /* ------------------------------------------------------------------ */
+  async function ensureDepotList() {
+    const res = await CE.call('search_depots', { limit: 200 });
+    state.depots = res.rows || [];
+    if (!state.depotId && state.depots.length) {
+      // Prefer a depot that already has a draft so the user opens right into the beautiful paper editor
+      const withDraft = state.depots.find((d) => ['DRAFTED', 'REVIEW', 'APPROVED', 'EXPORTED'].includes(d.state));
+      state.depotId = (withDraft || state.depots[0]).id;
+    }
+  }
+
+  async function renderEditor(root) {
+    await ensureDepotList();
+    if (!state.depotId) {
+      root.innerHTML = `
+        <div class="ce-screen">
+          <div class="ce-screen-inner">
+            <div class="ce-card ce-empty">
+              <h3>لا توجد ملفات عقود بعد</h3>
+              <p>سجّل ملف إيداع جديد لتبدأ صياغة العقد والتحرير على الورقة.</p>
+              <button class="btn primary" type="button" id="emptyNewBtn" style="margin-top:14px;">${ic('plus', 16)}<span>إيداع جديد</span></button>
+            </div>
+          </div>
+        </div>`;
+      root.querySelector('#emptyNewBtn').onclick = () => openNewDepotModal();
+      return;
+    }
+
+    const detail = await CE.call('depot_detail', { depot_id: state.depotId });
+    state.depotDetail = detail;
+    if (!state.dirtyMd) {
+      state.draftMd = (detail.draft && detail.draft.markdown) || '';
+    }
+
+    const depot = detail.depot;
+    const acte = detail.acte;
+    const draft = detail.draft;
+    const clauses = detail.clauses || [];
+    const vars = detail.variables || [];
+    const excluded = new Set(detail.excluded || []);
+    const readiness = detail.readiness;
+    const isFrozen = !!(draft && draft.frozen);
+
+    const varValueMap = {};
+    vars.forEach((v) => {
+      varValueMap[v.name] = v.value || '';
+    });
+
+    const filteredVars = vars.filter((v) => {
+      if (!state.varSearch) return true;
+      return v.name.toLowerCase().includes(state.varSearch.toLowerCase()) || (v.value || '').toLowerCase().includes(state.varSearch.toLowerCase());
+    });
+
+    const filledCount = vars.filter((v) => String(v.value || '').trim().length > 0).length;
+    const pct = vars.length ? Math.round((filledCount / vars.length) * 100) : 100;
+    const blockingCount = readiness ? readiness.blocking.length : 0;
+
+    const clauseMeta = detail.clause_meta || {};
+    const clauseRules = detail.clause_rules || {};
+    const ruleHidden = new Set(detail.rule_hidden || []);
+
+    // Render beloved 3-column Matn desk with FULL feature parity!
+    root.innerHTML = `
+      <div class="ce-file-strip">
+        <div class="ce-file-meta">
+          <select id="activeDepotSel" aria-label="اختر ملف العقد">
+            ${state.depots.map((d) => `<option value="${d.id}" ${d.id === state.depotId ? 'selected' : ''}>#${d.ref_no} — ${esc(d.party1)}${d.party2 ? ' × ' + esc(d.party2) : ''}</option>`).join('')}
+          </select>
+          <span class="ce-tag ${stateTagClass(depot.state)}">${esc(detail.state_label)}</span>
+          ${draft ? `<span class="ce-tag gold">الإصدار R${draft.revision_no || 1}${isFrozen ? ' · مقفول' : ''}</span>` : ''}
+          ${acte ? `<span class="muted">فهرس: <bdi dir="ltr">${esc(acte.repertoire)}</bdi></span>` : ''}
+        </div>
+        <div class="inline" style="gap:8px;flex-wrap:wrap;">
+          <div class="ce-seg" role="tablist">
+            <button type="button" data-mode="paper" class="${state.editorMode === 'paper' ? 'on' : ''}">ورقة العقد</button>
+            <button type="button" data-mode="markdown" class="${state.editorMode === 'markdown' ? 'on' : ''}">تحرير النص</button>
+            <button type="button" data-mode="lifecycle" class="${state.editorMode === 'lifecycle' ? 'on' : ''}">المراحل والوثائق</button>
+          </div>
+          ${draft ? `<button class="btn outline small" type="button" id="btnPrintA4" title="معاينة وطباعة A4">${ic('print', 15)}<span>طباعة</span></button>` : ''}
+          ${
+            draft && !isFrozen
+              ? `<button class="btn outline small" type="button" id="btnSaveDraft">${ic('save', 15)}<span>${state.dirtyMd ? 'حفظ التعديلات *' : 'حفظ المسوّدة'}</span></button>`
+              : ''
+          }
+          ${
+            draft && isFrozen
+              ? `<button class="btn outline small" type="button" id="btnNewRev">${ic('copy', 15)}<span>فتح مراجعة جديدة</span></button>`
+              : ''
+          }
+          ${
+            draft && !isFrozen && depot.state === 'DRAFTED'
+              ? `<button class="btn primary small" type="button" id="btnSubmitReview">${ic('checkCircle', 15)}<span>إحالة للمراجعة</span></button>`
+              : ''
+          }
+          ${
+            depot.state === 'REVIEW'
+              ? `<button class="btn outline small" type="button" id="btnReturnAuthor">${ic('undo', 15)}<span>إعادة للمحرّر</span></button>
+                 <button class="btn primary small" type="button" id="btnApprove">${ic('checkCircle', 15)}<span>اعتماد وتجميد</span></button>`
+              : ''
+          }
+          ${
+            ['APPROVED', 'EXPORTED', 'REGISTERED', 'PUBLISHED', 'DELIVERED', 'ARCHIVED'].includes(depot.state)
+              ? `<button class="btn primary small" type="button" id="btnExportDocx">${ic('download', 15)}<span>تصدير Word</span></button>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="desk">
+        <!-- RIGHT RAIL: فهرس البنود وأدوات المستند الكاملة -->
+        <aside id="outline" class="rail right" aria-label="لوحة بنود العقد">
+          <div class="railTitle">
+            <div class="titleline">
+              <strong>فهرس البنود</strong>
+              <b class="number">${clauses.length}</b>
+            </div>
+          </div>
+          <div class="outline-scroll">
+            <nav id="toc" aria-label="التنقل بين البنود">
+              ${
+                clauses.length
+                  ? clauses.map((c) => {
+                      const hasRule = !!(clauseRules[String(c.position)] && clauseRules[String(c.position)].var);
+                      const isHidden = excluded.has(c.position);
+                      return `
+                        <div class="tocrow ${state.activeClausePos === c.position ? 'active' : ''} ${hasRule ? 'conditional' : ''} ${isHidden ? 'cond-hidden' : ''}" draggable="${draft && !isFrozen ? 'true' : 'false'}" data-drag-pos="${c.position}">
+                          <button class="goto" type="button" data-goto-clause="${c.position}" title="${esc(c.title)}${ruleHidden.has(c.position) ? ' (مخفي بالشرط)' : ''}">
+                            <span class="num">${c.position + 1}</span>
+                            <span class="toc-title">${esc(c.title || 'بند بدون عنوان')}</span>
+                          </button>
+                          ${draft && !isFrozen ? `<button class="clause-mini-btn" type="button" data-edit-clause="${c.position}" title="تحرير البند">${ic('pen', 13)}</button>` : ''}
+                          ${draft && !isFrozen ? `<button class="clause-mini-btn" type="button" data-clause-menu="${c.position}" title="خيارات البند">${ic('more', 14)}</button>` : ''}
+                        </div>
+                      `;
+                    }).join('')
+                  : `<div class="muted" style="padding:10px 6px;font-size:13px;">${draft ? 'أضف بندًا جديدًا أو استخدم <code># اسم البند</code>.' : 'لا توجد مسوّدة بعد.'}</div>`
+              }
+            </nav>
+            ${draft && !isFrozen ? `<button class="addSect" type="button" id="btnAddClause">${ic('plus', 16)}<span>إضافة بند</span></button>` : ''}
+
+            <div class="toolgroup">
+              <div class="sectionlabel">أدوات المستند</div>
+              ${draft ? `<button type="button" id="toolSource">${ic('code', 17)}<span>المصدر النصّي</span></button>` : ''}
+              <button type="button" id="toolParties">${ic('users', 17)}<span>سجل الأطراف</span></button>
+              <button type="button" id="toolGrammar">${ic('scales', 17)}<span>صياغة قانونية وتفقيط</span></button>
+              ${draft ? `<button type="button" id="toolLinguist">${ic('checkCircle', 17)}<span>المساعد اللغوي المحلي</span></button>` : ''}
+              ${draft && !isFrozen ? `<button type="button" id="toolImportDocx">${ic('upload', 17)}<span>استيراد Word</span></button>` : ''}
+              ${draft && !isFrozen ? `<button type="button" id="toolClauseLib">${ic('list', 17)}<span>مكتبة البنود</span></button>` : ''}
+              ${draft ? `<button type="button" id="toolSaveTpl">${ic('grid', 17)}<span>حفظ كقالب</span></button>` : ''}
+              <button type="button" id="toolBackup">${ic('save', 17)}<span>النسخ الاحتياطي والتدقيق</span></button>
+            </div>
+            <div class="toolgroup">
+              <div class="sectionlabel">سير العمل والاعتماد</div>
+              <button type="button" id="toolLifecycle">${ic('listCheck', 17)}<span>مراحل الملف (11 بوابة)</span></button>
+              <button type="button" id="toolSnapshots">${ic('clock', 17)}<span>سجل اللقطات والمقارنة</span></button>
+              <button type="button" id="toolRevisions">${ic('copy', 17)}<span>الإصدارات والاعتمادات</span></button>
+              <button type="button" id="toolPreviewReport">${ic('eye', 17)}<span>فحص قالب Word الفعلي</span></button>
+              <button type="button" id="toolFollowup">${ic('date', 17)}<span>سجل المتابعة والنواقص</span></button>
+              <button type="button" id="toolTimeline">${ic('link', 17)}<span>المسار الزمني</span></button>
+            </div>
+          </div>
+          <div class="railFoot">
+            <button class="btn outline small" type="button" id="railBackReception">${ic('folder', 15)}<span>الاستقبال</span></button>
+            <button class="iconbtn help" type="button" id="railHelpBtn" title="قواعد الصياغة">${ic('help', 18)}</button>
+          </div>
+        </aside>
+
+        <!-- CENTER WORKSPACE: ورقة العقد / محرر Markdown / دورة الحياة -->
+        <main class="workspace">
+          <div class="toolbar">
+            <div class="toolset">
+              ${
+                draft && !isFrozen
+                  ? `<button class="iconbtn" type="button" id="tbUndo" title="تراجع (استعادة اللقطة السابقة)" ${(detail.snapshots || []).length < 2 ? 'disabled' : ''}>${ic('redo', 16)}</button>
+                     <span class="divider"></span>
+                     <button class="iconbtn" type="button" id="tbBold" title="نص عريض (**...**)">${ic('bold', 16)}</button>
+                     <button class="iconbtn" type="button" id="tbAlign" title="محاذاة البند النشط" style="width:42px;gap:2px;">${ic((clauseMeta[String(state.activeClausePos)] || {}).align || 'right', 16)}${ic('down', 11)}</button>
+                     <span class="divider"></span>
+                     <button class="chipbtn" type="button" id="btnInsertVar">${ic('braces', 15)}<span>إدراج حقل</span></button>
+                     ${state.editorMode === 'markdown' ? `<button class="chipbtn" type="button" id="btnInsertClause">${ic('plus', 15)}<span># بند</span></button>` : ''}`
+                  : `<span class="muted" style="font-size:13px;">${esc((detail.type && detail.type.label_ar) || 'ملف عقد')}</span>`
+              }
+            </div>
+            <div class="toolset zoomset" dir="ltr">
+              <button class="iconbtn" type="button" id="zOut" title="تصغير">${ic('minus', 15)}</button>
+              <button type="button" id="zReset" title="إعادة الحجم">${Math.round(state.zoom * 100)}%</button>
+              <button class="iconbtn" type="button" id="zIn" title="تكبير">${ic('plus', 15)}</button>
+            </div>
+          </div>
+
+          <div id="paperScroll">
+            <div class="paperpad">
+              ${renderEditorCenter(detail, excluded, varValueMap, isFrozen, clauseMeta)}
+            </div>
+          </div>
+
+          <footer class="docfoot">
+            <div>
+              <b>${clauses.length} بنود</b>
+              <span>•</span>
+              <b>${vars.length} متغيرات فريدة</b>
+              ${readiness ? `<span>•</span><b>${esc(readiness.headline)}</b>` : ''}
+            </div>
+            <div>
+              <span>${draft ? `R${draft.revision_no || 1}` : 'دون مسوّدة'}</span>
+              <span>•</span>
+              <span>محرك Python</span>
+            </div>
+          </footer>
+        </main>
+
+        <!-- LEFT RAIL: بيانات العقد والمتغيرات والتدقيق -->
+        <aside id="fields" class="rail left" aria-label="بيانات العقد">
+          <div class="railTitle">
+            <div class="titleline"><strong>المتغيرات والتدقيق</strong></div>
+            ${draft && !isFrozen ? `<button class="small-add" type="button" id="btnAddField" title="إضافة متغير جديد للبند">${ic('plus', 15)}<span>حقل</span></button>` : ''}
+          </div>
+          <div class="tabs">
+            <button type="button" class="${state.leftTab === 'vars' ? 'on' : ''}" data-ltab="vars">
+              <span>الحقول</span>
+              <b class="number">${vars.length}</b>
+            </button>
+            <button type="button" class="${state.leftTab === 'audit' ? 'on' : ''}" data-ltab="audit">
+              <span>الجاهزية</span>
+              <b id="auditBadge" class="${blockingCount ? 'warn' : ''}">${blockingCount ? blockingCount : '✓'}</b>
+            </button>
+          </div>
+          ${
+            state.leftTab === 'vars'
+              ? `
+                <div id="fieldSearchBar">
+                  <label class="search">
+                    ${ic('search', 16)}
+                    <input id="varSearchInput" placeholder="بحث في المتغيرات…" value="${esc(state.varSearch)}" />
+                  </label>
+                </div>
+                <div class="field-scroll">
+                  ${
+                    filteredVars.length
+                      ? filteredVars.map((v) => {
+                          const empty = !String(v.value || '').trim();
+                          const hasErr = detail.validation && detail.validation.errors.find((e) => e.name === v.name && e.reason !== 'empty');
+                          const bound = detail.party_bindings && detail.party_bindings[v.name];
+                          return `
+                            <div class="fieldrow">
+                              <div class="field-label">
+                                <label title="${esc(v.name)}">${esc(v.name)}${bound ? ' <span class="clause-rule-dot" title="مرتبط بسجل الأطراف">●</span>' : ''}</label>
+                                <div class="field-actions">
+                                  <button type="button" class="countLink ${empty ? 'zero' : ''}" data-var-props="${esc(v.name)}" title="مواضع الظهور">×${v.occurrences}</button>
+                                  <button type="button" class="iconbtn fieldEdit" data-var-props="${esc(v.name)}" title="خصائص المتغير">${ic('settings', 14)}</button>
+                                </div>
+                              </div>
+                              <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
+                                <select class="ce-vtype-select" data-vtype-for="${esc(v.name)}" ${isFrozen ? 'disabled' : ''}>
+                                  ${state.meta.variable_types.map((t) => `<option value="${esc(t.key)}" ${v.vtype === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                                </select>
+                              </div>
+                              <input
+                                class="field-input ${empty || hasErr ? 'invalid' : ''}"
+                                data-var-input="${esc(v.name)}"
+                                value="${esc(v.value || '')}"
+                                placeholder="أدخل القيمة…"
+                                ${isFrozen ? 'disabled' : ''}
+                              />
+                              ${hasErr ? `<div class="inline-hint">${esc(hasErr.message)}</div>` : ''}
+                            </div>
+                          `;
+                        }).join('')
+                      : `<div class="muted" style="padding:18px 4px;font-size:13px;">${draft ? 'لا توجد متغيرات بصيغة <code>[اسم المتغير]</code> في هذا النص.' : 'ابدأ المسوّدة أولًا لظهور الحقول.'}</div>`
+                  }
+                </div>
+                <div class="progressBox">
+                  <div class="progress-title">
+                    <span>اكتمال المتغيرات</span>
+                    <b>${filledCount}/${vars.length} (${pct}%)</b>
+                  </div>
+                  <div class="progressTrack"><div id="progress" style="width:${pct}%"></div></div>
+                </div>
+              `
+              : `
+                <div class="field-scroll" style="padding-top:4px;">
+                  ${
+                    readiness
+                      ? `
+                        <div class="auditTop ${blockingCount ? 'alert' : ''}">
+                          <h3>${ic(blockingCount ? 'warn' : 'checkCircle', 18)}<span>${esc(readiness.headline)}</span></h3>
+                          <p>${blockingCount ? 'يمنع المحرك الإحالة أو الاعتماد قبل معالجة الملاحظات التالية.' : 'المسوّدة مستوفية لشروط التحرير وجاهزة للإحالة للمراجعة.'}</p>
+                        </div>
+                        ${readiness.blocking.map((b) => `<div class="issue">${ic('warn', 16)}<div><strong>${esc(b.field || 'المسوّدة')}</strong><div class="muted">${esc(b.message)}</div></div></div>`).join('')}
+                        ${readiness.warnings.map((w) => `<div class="issue">${ic('warn', 16)}<div>${esc(w.message)}</div></div>`).join('')}
+                        ${!blockingCount && !readiness.warnings.length ? `<div class="issue pass">${ic('checkCircle', 16)}<span>لا توجد أخطاء أو تحذيرات في الصياغة.</span></div>` : ''}
+                      `
+                      : `<div class="muted" style="padding:18px 4px;font-size:13px;">لا توجد مسوّدة مفهرسة بعد لتقييم الجاهزية.</div>`
+                  }
+                  <div class="auditSub"><strong>بوابات المرحلة الحالية</strong></div>
+                  ${(detail.transitions || []).map((t) => `
+                    <div class="issue ${t.ok ? 'pass' : ''}">
+                      ${ic(t.ok ? 'checkCircle' : 'warn', 16)}
+                      <div>
+                        <strong>${esc(t.label)}</strong>
+                        ${t.reasons.map((rsn) => `<div class="inline-hint">${esc(rsn)}</div>`).join('')}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `
+          }
+        </aside>
+      </div>
+    `;
+
+    bindEditorEvents(root, detail, isFrozen);
+  }
+
+  function renderEditorCenter(detail, excluded, varValueMap, isFrozen, clauseMeta) {
+    const depot = detail.depot;
+    const acte = detail.acte;
+    const draft = detail.draft;
+    const clauses = detail.clauses || [];
+    const meta = clauseMeta || {};
+
+    if (state.editorMode === 'lifecycle') {
+      return renderLifecycleWorkspace(detail);
+    }
+
+    if (!acte) {
+      return `
+        <div class="paper" style="min-height:auto;zoom:${state.zoom};">
+          <div class="paperTitle">تهيئة الملف للفهرسة</div>
+          <div class="ornament">◆</div>
+          <p class="explain" style="text-align:center;">
+            الملف <strong>#${depot.ref_no}</strong> (${esc(depot.party1)}${depot.party2 ? ' × ' + esc(depot.party2) : ''}) لا يزال في مرحلة <strong>${esc(detail.state_label)}</strong>.<br/>
+            لا يمكن تحرير المسوّدة قبل استكمال الوثائق المطلوبة وفهرسة العقد عبر المحرك.
+          </p>
+          <div class="ce-actions" style="justify-content:center;margin-top:16px;">
+            <button class="btn outline" type="button" id="goLifecycleFromPaper">إدارة الوثائق والمراحل</button>
+            <button class="btn primary" type="button" id="btnIndexNow">فهرسة العقد الآن</button>
+          </div>
+          ${detail.missing_documents.length ? `<div class="notice warm" style="margin-top:18px;">وثائق إلزامية بلا مرفق فعلي: ${esc(detail.missing_documents.join('، '))}</div>` : ''}
+        </div>
+      `;
+    }
+
+    if (!draft) {
+      return `
+        <div class="paper" style="min-height:auto;zoom:${state.zoom};">
+          <div class="paperTitle">بدء صياغة المسوّدة</div>
+          <div class="ornament">◆</div>
+          <p class="explain" style="text-align:center;">اختر نموذج عقد جاهز من المحرك أو ابدأ نصًا فارغًا بصيغة <code># بند</code> و<code>[اسم المتغير]</code>.</p>
+          <div class="cardgrid" style="margin-top:18px;">
+            ${(detail.modeles || []).map((m) => `
+              <button class="tpl" type="button" data-start-modele="${m.id}">
+                <span class="badgeIcon">${ic('doc', 19)}</span>
+                <span><strong>${esc(m.label)}</strong><small>نموذج معتمد في قاعدة البيانات</small></span>
+              </button>
+            `).join('')}
+            <button class="tpl" type="button" data-start-blank="1">
+              <span class="badgeIcon">${ic('plus', 19)}</span>
+              <span><strong>مسوّدة جديدة فارغة</strong><small>ابدأ كتابة البنود والمتغيرات مباشرة</small></span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (state.editorMode === 'markdown') {
+      return `
+        <div class="paper" style="zoom:${state.zoom};">
+          ${
+            isFrozen
+              ? `<div class="ce-frozen-banner"><span><strong>المسوّدة مقفولة بعد الاعتماد</strong> (الإصدار R${draft.revision_no}) — لا يُسمح بتعديلها إلا بفتح إصدار جديد بسبب مكتوب.</span><button class="btn outline small" type="button" id="bannerNewRev">فتح مراجعة جديدة</button></div>`
+              : ''
+          }
+          <div class="paper-head">
+            <span class="docmark">تحرير المصدر النصّي (Markdown × المحرك)</span>
+            <span class="ref">${esc(acte.repertoire)} · R${draft.revision_no || 1}</span>
+          </div>
+          <p class="muted" style="margin:10px 0 12px;">استخدم <code># عنوان البند</code> لفتح بند جديد و<code>[اسم المتغير]</code> لإدراج حقل تفاعلي موحّد.</p>
+          <textarea class="ce-md-area" id="mdEditor" ${isFrozen ? 'readonly' : ''}>${esc(state.draftMd)}</textarea>
+          ${(detail.warnings || []).length ? `<div class="notice warm" style="margin-top:12px;">${detail.warnings.map((w) => `<div>• ${esc(w)}</div>`).join('')}</div>` : ''}
+        </div>
+      `;
+    }
+
+    // Default: Matn beloved calm paper sheet!
+    return `
+      <article id="paper" class="paper" style="zoom:${state.zoom};" aria-label="ورقة العقد">
+        ${
+          isFrozen
+            ? `<div class="ce-frozen-banner"><span><strong>نسخة معتمدة ومجمّدة</strong> — رقم الإشهاد: <bdi dir="ltr">${esc((detail.attestation && detail.attestation.number) || '')}</bdi></span><button class="btn outline small" type="button" id="bannerNewRev">فتح مراجعة جديدة</button></div>`
+            : ''
+        }
+        <div class="paper-head">
+          <span class="docmark">${esc((detail.type && detail.type.label_ar) || 'عقد موثق')}</span>
+          <span class="ref">فهرس: ${esc(acte.repertoire)} · R${draft.revision_no || 1}</span>
+        </div>
+        <h1 class="paperTitle">${esc((detail.type && detail.type.label_ar) || 'مسودة عقد')}</h1>
+        <div class="ornament">◆</div>
+        ${
+          clauses.length
+            ? clauses.map((c) => {
+                const bodyHtml = renderClauseBodyWithChips(c.body, varValueMap);
+                const align = (meta[String(c.position)] && meta[String(c.position)].align) || 'right';
+                return `
+                  <section class="clause ${state.activeClausePos === c.position ? 'active' : ''} ${excluded.has(c.position) ? 'excluded' : ''}" id="clause-${c.position}">
+                    <div class="heading">
+                      <span class="prefix">البند ${c.position + 1}</span>
+                      <span class="punct">—</span>
+                      <span class="hText">${esc(c.title)}</span>
+                      ${!isFrozen ? `<button class="clause-mini-btn" type="button" data-edit-clause="${c.position}" title="تحرير البند" style="opacity:0.6;">${ic('pen', 13)}</button>` : ''}
+                    </div>
+                    <div class="bodyText ${!isFrozen ? 'clause-body-editable' : ''}" style="text-align:${esc(align)};">${bodyHtml}</div>
+                  </section>
+                `;
+              }).join('')
+            : `<div class="ce-empty">لا توجد بنود بعد. استخدم زر «+ إضافة بند» أو انتقل إلى «تحرير النص».</div>`
+        }
+        <div class="tail">
+          ${detail.attestation ? `مُعتمد ببصمة SHA-256: <bdi dir="ltr">${esc(String(detail.attestation.docx_sha || '').slice(0, 20))}…</bdi>` : 'الديباجة والإطار والخاتمة الرسمية تُضاف حرفيًا من قالب Word المعتمد في محرك Python.'}
+        </div>
+      </article>
+    `;
+  }
+
+  function renderClauseBodyWithChips(body, varValueMap) {
+    // Safe escaping + **bold** + interactive [variable] chips matching Matn's signature style
+    const re = /(\[[^\[\]\n]{1,60}\]|\*\*[^*\n]+\*\*)/g;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = re.exec(body)) !== null) {
+      out += esc(body.slice(last, m.index));
+      const token = m[1];
+      if (token.startsWith('**') && token.endsWith('**')) {
+        out += `<strong>${esc(token.slice(2, -2))}</strong>`;
+      } else {
+        const rawName = token.slice(1, -1).trim();
+        if (rawName.startsWith('وسم:')) {
+          out += `<span class="chip refchip">${esc(rawName)}</span>`;
+        } else {
+          const val = String(varValueMap[rawName] || '').trim();
+          const cls = val ? 'chip' : 'chip blank';
+          out += `<button type="button" class="${cls}" data-chip-var="${esc(rawName)}" title="${esc(rawName)}">${esc(val || rawName)}</button>`;
+        }
+      }
+      last = re.lastIndex;
+    }
+    out += esc(body.slice(last));
+    return out;
+  }
+
+  function renderLifecycleWorkspace(detail) {
+    const depot = detail.depot;
+    const states = state.meta.states;
+    const currentIdx = states.findIndex((s) => s.key === depot.state);
+    const docs = detail.documents || [];
+    const files = detail.files || [];
+    const regs = (detail.integrations || []).filter((i) => i.kind === 'registration');
+    const pubs = (detail.integrations || []).filter((i) => i.kind === 'publication');
+    const deliveries = detail.deliveries || [];
+    const archives = detail.archives || [];
+
+    return `
+      <div style="max-width:960px;margin:0 auto;">
+        <div class="ce-card">
+          <div class="ce-card-head">
+            <h2>${ic('listCheck', 18)}<span>مسار دورة الحياة (11 مرحلة محروسة)</span></h2>
+            <span class="ce-tag ${stateTagClass(depot.state)}">${esc(detail.state_label)}</span>
+          </div>
+          <div class="ce-steps">
+            ${states.map((s, idx) => `
+              <div class="ce-step ${idx < currentIdx ? 'done' : idx === currentIdx ? 'current' : ''}">
+                <span class="idx">${idx < currentIdx ? '✓' : idx + 1}</span>
+                <span>${esc(s.label)}</span>
+              </div>
+            `).join('')}
+          </div>
+          ${(detail.transitions || []).map((t) => `
+            <div class="ce-doc-row">
+              <div>
+                <strong>${esc(t.label)}</strong>
+                <div class="muted">${t.ok ? 'البوابة مستوفية وجاهزة للانتقال.' : t.reasons.map(esc).join(' · ')}</div>
+              </div>
+              <button class="btn ${t.ok ? 'primary' : 'outline'} small" type="button" data-advance-target="${esc(t.target)}" ${t.target === 'APPROVED' ? 'data-is-approve="1"' : ''}>
+                ${t.target === 'APPROVED' ? 'اعتماد وتجميد' : 'تنفيذ الانتقال'}
+              </button>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="ce-card">
+          <div class="ce-card-head">
+            <h2>${ic('folder', 18)}<span>الوثائق المطلوبة والمرفقات (SHA-256)</span></h2>
+          </div>
+          ${
+            docs.length
+              ? docs.map((d) => `
+                  <div class="ce-doc-row">
+                    <div>
+                      <strong>${esc(d.label)}</strong>
+                      <div class="muted">${d.stored_uuid ? `مرفق: ${esc(d.original_name)} (${fmtBytes(d.bytes)})` : 'بلا مرفق فعلي (البوابة تتطلب ملف PDF/JPG/PNG)'}</div>
+                    </div>
+                    <div class="inline" style="gap:6px;">
+                      <span class="ce-tag ${d.stored_uuid ? 'ok' : 'warn'}">${d.stored_uuid ? 'مرفق ببصمة' : 'ناقص'}</span>
+                      <button class="btn outline small" type="button" data-attach-label="${esc(d.label)}">إرفاق ملف</button>
+                      ${d.stored_uuid ? `<button class="btn outline small redText" type="button" data-detach-label="${esc(d.label)}">فصل</button>` : ''}
+                    </div>
+                  </div>
+                `).join('')
+              : `<div class="muted">لا توجد وثائق إلزامية مسجلة لهذا النوع.</div>`
+          }
+          ${
+            !detail.acte
+              ? `<div style="margin-top:14px;"><button class="btn primary small" type="button" id="lcIndexBtn">فهرسة العقد في السجل</button></div>`
+              : ''
+          }
+        </div>
+
+        <div class="ce-card">
+          <div class="ce-card-head">
+            <h2>${ic('download', 18)}<span>الملفات المُولَّدة والتصدير (Word / PDF)</span></h2>
+            ${
+              detail.export_templates && detail.export_templates.length && detail.attestation
+                ? `<div class="inline" style="gap:8px;">
+                    <select id="lcExportTpl" style="height:34px;padding:0 10px;font-size:13px;">
+                      ${detail.export_templates.map((t) => `<option value="${esc(t.key)}">${esc(t.label)}</option>`).join('')}
+                    </select>
+                    <button class="btn primary small" type="button" id="lcExportBtn">توليد وحفظ</button>
+                  </div>`
+                : `<span class="muted">يتاح التصدير بعد اعتماد الإصدار الحالي.</span>`
+            }
+          </div>
+          ${
+            files.length
+              ? files.map((f) => `
+                  <div class="ce-doc-row">
+                    <div>
+                      <strong>${esc(f.original_name || f.doc_type)}</strong>
+                      <div class="muted"><span class="mono">${esc(String(f.sha256 || '').slice(0, 18))}…</span> · ${fmtBytes(f.bytes)}</div>
+                    </div>
+                    <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>تنزيل</span></button>
+                  </div>
+                `).join('')
+              : `<div class="muted">لم يُولَّد أي ملف بعد.</div>`
+          }
+        </div>
+
+        <div class="ce-card">
+          <div class="ce-card-head">
+            <h2>${ic('link', 18)}<span>التسجيل · الشهر · التسليم · الأرشيف</span></h2>
+          </div>
+          <div class="ce-doc-row">
+            <div><strong>التسجيل</strong><div class="muted">${regs.length ? regs.map((r) => `${esc(r.ref_no)} (${shortDate(r.ref_date)}) — ${esc(r.office_name)}`).join(' | ') : 'لم يُسجَّل بعد'}</div></div>
+            ${detail.acte ? `<button class="btn outline small" type="button" id="lcRegBtn">تسجيل مرجع</button>` : ''}
+          </div>
+          <div class="ce-doc-row">
+            <div><strong>الشهر العقاري</strong><div class="muted">${pubs.length ? pubs.map((r) => `${esc(r.ref_no)} (${shortDate(r.ref_date)}) — ${esc(r.office_name)}`).join(' | ') : 'لم يُسجَّل بعد'}</div></div>
+            ${detail.acte ? `<button class="btn outline small" type="button" id="lcPubBtn">تسجيل الشهر</button>` : ''}
+          </div>
+          <div class="ce-doc-row">
+            <div><strong>التسليم</strong><div class="muted">${deliveries.length ? deliveries.map((d) => `${esc(d.doc_kind)} ← ${esc(d.recipient)} (${shortDate(d.delivered_at)})`).join(' | ') : 'لم يُسجَّل تسليم بعد'}</div></div>
+            ${detail.acte ? `<button class="btn outline small" type="button" id="lcDelivBtn">تسجيل تسليم</button>` : ''}
+          </div>
+          <div class="ce-doc-row">
+            <div><strong>حزمة الأرشيف</strong><div class="muted">${archives.length ? `مؤرشف (${archives.length} حزمة)` : 'لم تُنشأ حزمة أرشيف'}</div></div>
+            ${detail.acte ? `<button class="btn outline small" type="button" id="lcArchBtn">إنشاء حزمة أرشيف</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindEditorEvents(root, detail, isFrozen) {
+    const sel = root.querySelector('#activeDepotSel');
+    if (sel) sel.onchange = () => navigate('editor', sel.value);
+
+    root.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.onclick = () => {
+        state.editorMode = btn.dataset.mode;
+        renderEditor(root);
+      };
+    });
+
+    root.querySelectorAll('[data-ltab]').forEach((btn) => {
+      btn.onclick = () => {
+        state.leftTab = btn.dataset.ltab;
+        renderEditor(root);
+      };
+    });
+
+    const zOut = root.querySelector('#zOut');
+    const zIn = root.querySelector('#zIn');
+    const zReset = root.querySelector('#zReset');
+    if (zOut) zOut.onclick = () => { state.zoom = Math.max(0.75, +(state.zoom - 0.1).toFixed(2)); renderEditor(root); };
+    if (zIn) zIn.onclick = () => { state.zoom = Math.min(1.4, +(state.zoom + 0.1).toFixed(2)); renderEditor(root); };
+    if (zReset) zReset.onclick = () => { state.zoom = 1; renderEditor(root); };
+
+    const searchIn = root.querySelector('#varSearchInput');
+    if (searchIn) {
+      searchIn.oninput = () => {
+        state.varSearch = searchIn.value;
+        const pos = searchIn.selectionStart;
+        renderEditor(root).then(() => {
+          const next = document.getElementById('varSearchInput');
+          if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        });
+      };
+    }
+
+    // Variable inputs -> save directly to Python Engine
+    root.querySelectorAll('[data-var-input]').forEach((inp) => {
+      inp.onchange = async () => {
+        const name = inp.dataset.varInput;
+        try {
+          await CE.call('set_variable', { depot_id: state.depotId, name, value: inp.value });
+          toast(`تم حفظ المتغير «${name}»`);
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-vtype-for]').forEach((selEl) => {
+      selEl.onchange = async () => {
+        const name = selEl.dataset.vtypeFor;
+        const current = (detail.variables || []).find((v) => v.name === name);
+        try {
+          await CE.call('set_variable', {
+            depot_id: state.depotId,
+            name,
+            value: current ? current.value : '',
+            vtype: selEl.value,
+          });
+          toast(`تم تحديث نوع «${name}»`);
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    // Clicking a chip in the paper focuses its left-rail variable input
+    root.querySelectorAll('[data-chip-var]').forEach((chip) => {
+      chip.onclick = () => {
+        state.leftTab = 'vars';
+        state.varSearch = '';
+        renderEditor(root).then(() => {
+          const target = root.querySelector(`[data-var-input="${CSS.escape(chip.dataset.chipVar)}"]`);
+          if (target) { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.focus(); target.select(); }
+        });
+      };
+    });
+
+    // Clause TOC navigation & exclusion toggle
+    root.querySelectorAll('[data-goto-clause]').forEach((btn) => {
+      btn.onclick = () => {
+        state.activeClausePos = Number(btn.dataset.gotoClause);
+        state.editorMode = 'paper';
+        renderEditor(root).then(() => {
+          const el = document.getElementById(`clause-${state.activeClausePos}`);
+          if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        });
+      };
+    });
+
+    root.querySelectorAll('[data-toggle-clause]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pos = Number(btn.dataset.toggleClause);
+        const nextSet = new Set(detail.excluded || []);
+        if (nextSet.has(pos)) nextSet.delete(pos);
+        else nextSet.add(pos);
+        try {
+          await CE.call('set_exclusions', { depot_id: state.depotId, positions: Array.from(nextSet) });
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    // Markdown editor
+    const mdArea = root.querySelector('#mdEditor');
+    if (mdArea && !isFrozen) {
+      mdArea.oninput = () => {
+        state.draftMd = mdArea.value;
+        state.dirtyMd = true;
+        const btn = root.querySelector('#btnSaveDraft span');
+        if (btn) btn.textContent = 'حفظ التعديلات *';
+      };
+    }
+
+    const insClause = root.querySelector('#btnInsertClause');
+    if (insClause && mdArea) {
+      insClause.onclick = () => {
+        const snippet = '\n\n# عنوان البند الجديد\nنص البند مع [اسم المتغير].';
+        mdArea.value += snippet;
+        state.draftMd = mdArea.value;
+        state.dirtyMd = true;
+        mdArea.focus();
+      };
+    }
+
+    const insVar = root.querySelector('#btnInsertVar');
+    if (insVar) {
+      insVar.onclick = () => {
+        if (mdArea && !isFrozen) {
+          const start = mdArea.selectionStart || mdArea.value.length;
+          const end = mdArea.selectionEnd || start;
+          const tok = '[اسم المتغير]';
+          mdArea.value = mdArea.value.slice(0, start) + tok + mdArea.value.slice(end);
+          state.draftMd = mdArea.value;
+          state.dirtyMd = true;
+          mdArea.focus();
+          mdArea.setSelectionRange(start + 1, start + tok.length - 1);
+          return;
+        }
+        // In paper mode, open quick insert variable dialog
+        const vars = detail.variables || [];
+        const clauses = detail.clauses || [];
+        if (!clauses.length) return;
+        openModal({
+          title: 'إدراج متغير في البند النشط',
+          icon: 'braces',
+          bodyHtml: `
+            <form id="insVarForm">
+              <label class="formlabel">اسم المتغير<input name="name" list="existingVarsList" required placeholder="مثال: رقم القطعة" /></label>
+              <datalist id="existingVarsList">${vars.map((v) => `<option value="${esc(v.name)}"></option>`).join('')}</datalist>
+            </form>
+          `,
+          footHtml: `<button class="btn primary" type="submit" form="insVarForm">إدراج في البند ${(state.activeClausePos || 0) + 1}</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+          onMount(content, { setError, close }) {
+            content.querySelector('#insVarForm').onsubmit = async (ev) => {
+              ev.preventDefault();
+              const name = String(new FormData(ev.currentTarget).get('name') || '').trim();
+              if (!name) return;
+              const cl = clauses[state.activeClausePos || 0] || clauses[0];
+              try {
+                await CE.call('clause_update', {
+                  depot_id: state.depotId,
+                  pos: cl.position,
+                  body: `${cl.body} [${name}]`.trim(),
+                });
+                state.dirtyMd = false;
+                toast(`تم إدراج [${name}] في البند`);
+                close();
+                await renderEditor(root);
+              } catch (err) {
+                setError(err.message);
+              }
+            };
+          },
+        });
+      };
+    }
+
+    const tbUndo = root.querySelector('#tbUndo');
+    if (tbUndo) {
+      tbUndo.onclick = async () => {
+        const snaps = detail.snapshots || [];
+        if (snaps.length < 2) return;
+        try {
+          await CE.call('restore_snapshot', { depot_id: state.depotId, revision: snaps[1].revision });
+          state.dirtyMd = false;
+          toast('تم التراجع باستعادة اللقطة السابقة كإصدار جديد');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const tbBold = root.querySelector('#tbBold');
+    if (tbBold) {
+      tbBold.onclick = () => {
+        if (mdArea && !isFrozen) {
+          const s = mdArea.selectionStart || 0;
+          const e = mdArea.selectionEnd || s;
+          const selText = mdArea.value.slice(s, e) || 'نص عريض';
+          mdArea.value = mdArea.value.slice(0, s) + `**${selText}**` + mdArea.value.slice(e);
+          state.draftMd = mdArea.value;
+          state.dirtyMd = true;
+          mdArea.focus();
+        } else {
+          toast('انتقل إلى «تحرير النص» لتنسيق نص عريض **...**');
+        }
+      };
+    }
+
+    const tbAlign = root.querySelector('#tbAlign');
+    if (tbAlign) {
+      tbAlign.onclick = async () => {
+        const pos = state.activeClausePos || 0;
+        const cur = ((detail.clause_meta || {})[String(pos)] || {}).align || 'right';
+        const nextIdx = (state.alignOptions.indexOf(cur) + 1) % state.alignOptions.length;
+        const nextAlign = state.alignOptions[nextIdx];
+        try {
+          await CE.call('clause_set_meta', { depot_id: state.depotId, pos, align: nextAlign });
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const btnPrintA4 = root.querySelector('#btnPrintA4');
+    if (btnPrintA4) btnPrintA4.onclick = () => window.print();
+
+    const btnAddClause = root.querySelector('#btnAddClause');
+    if (btnAddClause) btnAddClause.onclick = () => features.openClauseModal(null, null);
+
+    const btnAddField = root.querySelector('#btnAddField');
+    if (btnAddField && insVar) btnAddField.onclick = () => insVar.click();
+
+    root.querySelectorAll('[data-edit-clause]').forEach((btn) => {
+      btn.onclick = () => {
+        const pos = Number(btn.dataset.editClause);
+        const cl = (detail.clauses || []).find((c) => c.position === pos);
+        if (cl) features.openClauseModal(pos, cl);
+      };
+    });
+
+    root.querySelectorAll('[data-clause-menu]').forEach((btn) => {
+      btn.onclick = () => {
+        const pos = Number(btn.dataset.clauseMenu);
+        const cl = (detail.clauses || []).find((c) => c.position === pos);
+        if (!cl) return;
+        const excludedSet = new Set(detail.manual_excluded || []);
+        openModal({
+          title: `خيارات البند ${pos + 1}: ${cl.title}`,
+          icon: 'more',
+          bodyHtml: `
+            <div class="stack">
+              <button class="rowitem" type="button" data-cm="edit">${ic('pen', 16)}<span class="itemText"><b>تحرير البند</b></span></button>
+              <button class="rowitem" type="button" data-cm="dup">${ic('copy', 16)}<span class="itemText"><b>تكرار البند</b></span></button>
+              <button class="rowitem" type="button" data-cm="rule">${ic('settings', 16)}<span class="itemText"><b>قاعدة إظهار/إخفاء شرطية</b></span></button>
+              <button class="rowitem" type="button" data-cm="toggle">${ic('eye', 16)}<span class="itemText"><b>${excludedSet.has(pos) ? 'إعادة تضمين البند في Word' : 'استثناء البند من Word'}</b></span></button>
+              <button class="rowitem" type="button" data-cm="up" ${pos === 0 ? 'disabled' : ''}>${ic('arrowUp', 16)}<span class="itemText"><b>تحريك لأعلى</b></span></button>
+              <button class="rowitem" type="button" data-cm="down" ${pos >= (detail.clauses || []).length - 1 ? 'disabled' : ''}>${ic('arrowDown', 16)}<span class="itemText"><b>تحريك لأسفل</b></span></button>
+              <button class="rowitem" type="button" data-cm="del" style="color:var(--red);">${ic('trash', 16)}<span class="itemText"><b>حذف البند</b></span></button>
+            </div>
+          `,
+          footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+          onMount(content, { setError, close }) {
+            content.querySelectorAll('[data-cm]').forEach((b) => {
+              b.onclick = async () => {
+                const act = b.dataset.cm;
+                try {
+                  if (act === 'edit') { close(); features.openClauseModal(pos, cl); return; }
+                  if (act === 'rule') { close(); features.openClauseRuleModal(pos, cl); return; }
+                  if (act === 'dup') await CE.call('clause_duplicate', { depot_id: state.depotId, pos });
+                  if (act === 'up') await CE.call('clause_move', { depot_id: state.depotId, from_pos: pos, to_pos: Math.max(0, pos - 1) });
+                  if (act === 'down') await CE.call('clause_move', { depot_id: state.depotId, from_pos: pos, to_pos: Math.min(detail.clauses.length - 1, pos + 1) });
+                  if (act === 'toggle') {
+                    if (excludedSet.has(pos)) excludedSet.delete(pos);
+                    else excludedSet.add(pos);
+                    await CE.call('set_exclusions', { depot_id: state.depotId, positions: Array.from(excludedSet) });
+                  }
+                  if (act === 'del') await CE.call('clause_delete', { depot_id: state.depotId, pos });
+                  state.dirtyMd = false;
+                  close();
+                  await renderEditor(root);
+                } catch (err) {
+                  setError(err.message);
+                }
+              };
+            });
+          },
+        });
+      };
+    });
+
+    // Drag & drop clause reordering in TOC
+    let dragFrom = null;
+    root.querySelectorAll('.tocrow[draggable="true"]').forEach((row) => {
+      row.ondragstart = () => { dragFrom = Number(row.dataset.dragPos); row.classList.add('dragging'); };
+      row.ondragend = () => { row.classList.remove('dragging'); root.querySelectorAll('.drag-over').forEach((x) => x.classList.remove('drag-over')); };
+      row.ondragover = (e) => { e.preventDefault(); row.classList.add('drag-over'); };
+      row.ondragleave = () => row.classList.remove('drag-over');
+      row.ondrop = async (e) => {
+        e.preventDefault();
+        row.classList.remove('drag-over');
+        const toPos = Number(row.dataset.dragPos);
+        if (dragFrom == null || dragFrom === toPos) return;
+        try {
+          await CE.call('clause_move', { depot_id: state.depotId, from_pos: dragFrom, to_pos: toPos });
+          state.dirtyMd = false;
+          toast('تم إعادة ترتيب البنود');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-var-props]').forEach((btn) => {
+      btn.onclick = () => {
+        const vObj = (detail.variables || []).find((v) => v.name === btn.dataset.varProps);
+        if (vObj) features.openVarPropertiesModal(vObj);
+      };
+    });
+
+    const saveBtn = root.querySelector('#btnSaveDraft');
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        try {
+          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ من المحرر' });
+          state.dirtyMd = false;
+          toast('تم حفظ المسوّدة وتوليد لقطة إصدار');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    // Start draft buttons
+    root.querySelectorAll('[data-start-modele]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await CE.call('start_draft', { depot_id: state.depotId, modele_id: Number(btn.dataset.startModele) });
+          state.editorMode = 'paper';
+          toast('تم إنشاء المسوّدة من النموذج');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+    const startBlank = root.querySelector('[data-start-blank]');
+    if (startBlank) {
+      startBlank.onclick = async () => {
+        try {
+          await CE.call('start_draft', {
+            depot_id: state.depotId,
+            markdown: '# موضوع العقد\nتم الاتفاق بين [الطرف الأول] و[الطرف الثاني] بتاريخ [تاريخ العقد].\n\n# الثمن\nحدد الثمن الإجمالي بمبلغ [مبلغ العقد].',
+          });
+          state.editorMode = 'markdown';
+          toast('تم إنشاء مسوّدة جديدة');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    // Index act
+    const indexHandler = async () => {
+      try {
+        await CE.call('index_acte', { depot_id: state.depotId });
+        toast('تمت فهرسة العقد وتسجيله في سلسلة الترقيم');
+        await renderEditor(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+    const btnIndexNow = root.querySelector('#btnIndexNow');
+    if (btnIndexNow) btnIndexNow.onclick = indexHandler;
+    const lcIndexBtn = root.querySelector('#lcIndexBtn');
+    if (lcIndexBtn) lcIndexBtn.onclick = indexHandler;
+
+    const goLc = root.querySelector('#goLifecycleFromPaper');
+    if (goLc) goLc.onclick = () => { state.editorMode = 'lifecycle'; renderEditor(root); };
+
+    // Review / Approve / New revision / Export
+    const submitBtn = root.querySelector('#btnSubmitReview');
+    if (submitBtn) {
+      submitBtn.onclick = async () => {
+        try {
+          if (state.dirtyMd) {
+            await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل الإحالة' });
+            state.dirtyMd = false;
+          }
+          await CE.call('advance', { depot_id: state.depotId, target: 'REVIEW' });
+          toast('تمت إحالة المسوّدة للمراجعة');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const retBtn = root.querySelector('#btnReturnAuthor');
+    if (retBtn) retBtn.onclick = () => openReasonModal('إعادة المسوّدة للمحرّر', 'سبب الإعادة والتعديل المطلوب', async (reason) => {
+      await CE.call('return_to_author', { depot_id: state.depotId, reason });
+      toast('أُعيدت المسوّدة للمحرّر');
+      await renderEditor(root);
+    });
+
+    const approveHandler = () => openApproveModal();
+    const approveBtn = root.querySelector('#btnApprove');
+    if (approveBtn) approveBtn.onclick = approveHandler;
+
+    const newRevHandler = () => openReasonModal('فتح مراجعة جديدة (-R)', 'سبب فتح الإصدار الجديد (مطلوب للتدقيق)', async (reason) => {
+      await CE.call('open_new_revision', { depot_id: state.depotId, reason });
+      toast('تم فتح إصدار جديد للمسوّدة');
+      await renderEditor(root);
+    });
+    const newRevBtn = root.querySelector('#btnNewRev');
+    if (newRevBtn) newRevBtn.onclick = newRevHandler;
+    const bannerRev = root.querySelector('#bannerNewRev');
+    if (bannerRev) bannerRev.onclick = newRevHandler;
+
+    const topExport = root.querySelector('#btnExportDocx');
+    if (topExport) topExport.onclick = () => openExportModal(detail);
+
+    // Lifecycle workspace buttons
+    root.querySelectorAll('[data-advance-target]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (btn.dataset.isApprove) {
+          approveHandler();
+          return;
+        }
+        try {
+          await CE.call('advance', { depot_id: state.depotId, target: btn.dataset.advanceTarget });
+          toast('تم تنفيذ الانتقال بنجاح');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-attach-label]').forEach((btn) => {
+      btn.onclick = () => {
+        state.attachTarget = { depot_id: state.depotId, label: btn.dataset.attachLabel };
+        document.getElementById('ceAttachInput').click();
+      };
+    });
+
+    root.querySelectorAll('[data-detach-label]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await CE.call('detach_document', { depot_id: state.depotId, label: btn.dataset.detachLabel });
+          toast('تم فصل المرفق');
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    const lcExportBtn = root.querySelector('#lcExportBtn');
+    if (lcExportBtn) {
+      lcExportBtn.onclick = async () => {
+        const tpl = root.querySelector('#lcExportTpl').value;
+        try {
+          const res = await CE.call('export_document', { depot_id: state.depotId, template_key: tpl });
+          toast('تم توليد وحفظ الملف في الخزنة');
+          const dl = await CE.call('download_file', { generated_id: res.file.id });
+          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          await renderEditor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    root.querySelectorAll('[data-download-file]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const dl = await CE.call('download_file', { generated_id: Number(btn.dataset.downloadFile) });
+          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    const lcRegBtn = root.querySelector('#lcRegBtn');
+    if (lcRegBtn) lcRegBtn.onclick = () => openIntegrationModal('registration');
+    const lcPubBtn = root.querySelector('#lcPubBtn');
+    if (lcPubBtn) lcPubBtn.onclick = () => openIntegrationModal('publication');
+    const lcDelivBtn = root.querySelector('#lcDelivBtn');
+    if (lcDelivBtn) lcDelivBtn.onclick = () => openDeliveryModal();
+    const lcArchBtn = root.querySelector('#lcArchBtn');
+    if (lcArchBtn) lcArchBtn.onclick = async () => {
+      try {
+        await CE.call('archive_package', { depot_id: state.depotId });
+        toast('تم إنشاء حزمة الأرشيف وتوثيق بصمتها');
+        await renderEditor(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    // Right rail tool buttons (full parity)
+    const bindClick = (selId, fn) => { const el = root.querySelector(selId); if (el) el.onclick = fn; };
+    bindClick('#toolSource', () => { state.editorMode = 'markdown'; renderEditor(root); });
+    bindClick('#toolParties', () => features.openPartiesModal());
+    bindClick('#toolGrammar', () => features.openGrammarModal());
+    bindClick('#toolLinguist', () => features.openLinguistModal());
+    bindClick('#toolImportDocx', () => features.triggerDocxImport());
+    bindClick('#toolClauseLib', () => features.openClauseLibraryModal());
+    bindClick('#toolSaveTpl', () => features.openSaveTemplateModal());
+    bindClick('#toolBackup', () => features.openBackupModal());
+    bindClick('#toolLifecycle', () => { state.editorMode = 'lifecycle'; renderEditor(root); });
+    bindClick('#toolSnapshots', () => openSnapshotsModal(detail));
+    bindClick('#toolRevisions', () => openRevisionsModal(detail));
+    bindClick('#toolPreviewReport', () => openPreviewReportModal());
+    bindClick('#toolFollowup', () => openFollowupModal(state.depotId));
+    bindClick('#toolTimeline', () => openTimelineModal(detail));
+    bindClick('#railBackReception', () => navigate('reception'));
+    bindClick('#railHelpBtn', () => openAuthoringHelpModal());
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 4. LIBRARY (مكتبة القوالب الحقيقية 26 نوعًا)                         */
+  /* ------------------------------------------------------------------ */
+  async function renderLibrary(root) {
+    const data = await CE.call('library');
+    const p = data.parity || {};
+    const rows = data.rows || [];
+
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner">
+          <div class="ce-head">
+            <div>
+              <h1>مكتبة القوالب المرجعية</h1>
+              <p>${esc(p.reconciliation || '')}</p>
+            </div>
+            <div class="ce-actions">
+              <button class="btn primary" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق SHA-256</span></button>
+            </div>
+          </div>
+
+          <div class="ce-kpis">
+            <div class="ce-kpi"><span>الأنواع المعروضة</span><strong>${p.observed_rows || 0}</strong></div>
+            <div class="ce-kpi ok"><span>مثبّتة بايت-ببايت</span><strong>${p.installed || 0}</strong></div>
+            <div class="ce-kpi warn"><span>بلا ملف في المرجع</span><strong>${p.no_file_in_reference || 0}</strong></div>
+            <div class="ce-kpi warn"><span>مسارات معطوبة (404)</span><strong>${(p.broken_path || []).length}</strong></div>
+          </div>
+
+          <div class="ce-card">
+            <div class="ce-table-wrap">
+              <table class="ce-table">
+                <thead><tr><th>المجموعة</th><th>النوع</th><th>المفتاح</th><th>الحالة</th><th>البصمة</th><th></th></tr></thead>
+                <tbody>
+                  ${rows.map((r) => {
+                    const cls = r.status === 'INSTALLED' ? 'ok' : r.status === 'BROKEN_PATH' ? 'bad' : 'warn';
+                    return `
+                      <tr>
+                        <td class="muted">${esc(r.group)}</td>
+                        <td><strong>${esc(r.label)}</strong>${r.note ? `<div class="muted" style="font-size:12px;">${esc(r.note)}</div>` : ''}</td>
+                        <td><span class="mono">${esc(r.key)}</span></td>
+                        <td><span class="ce-tag ${cls}">${esc(r.status)}</span></td>
+                        <td>${r.sha256 ? `<span class="mono">${esc(r.sha256.slice(0, 14))}…</span>` : '—'}</td>
+                        <td>${r.status === 'INSTALLED' ? `<button class="btn outline small" type="button" data-tpl-report="${esc(r.key)}">فحص</button>` : ''}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#libInstall').onclick = async () => {
+      try {
+        await CE.call('install_library');
+        toast('تم التحقق من القوالب وإعادة تثبيتها');
+        await renderLibrary(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    root.querySelectorAll('[data-tpl-report]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const rep = await CE.call('template_report', { key: btn.dataset.tplReport });
+          openModal({
+            title: `تقرير القالب: ${btn.dataset.tplReport}`,
+            icon: 'doc',
+            wide: true,
+            bodyHtml: `<pre style="direction:ltr;text-align:left;background:#f5f7f8;padding:14px;border-radius:8px;overflow:auto;font-size:12.5px;max-height:55vh;">${esc(JSON.stringify(rep, null, 2))}</pre>`,
+            footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 5. SETTINGS (هوية المكتب، المتابعة، التدقيق، النظام)                */
+  /* ------------------------------------------------------------------ */
+  async function renderSettings(root) {
+    const data = await CE.call('settings');
+    const o = data.office || {};
+    const fs = data.followup_settings || {};
+    const enc = data.encryption || {};
+    const audit = data.audit || {};
+    const num = data.numbering || {};
+
+    root.innerHTML = `
+      <div class="ce-screen">
+        <div class="ce-screen-inner">
+          <div class="ce-head">
+            <div>
+              <h1>الإعدادات والتدقيق</h1>
+              <p>هوية المكتب الرسمية، سياسة متابعة النواقص، وسلامة سلاسل الترقيم والتدقيق</p>
+            </div>
+          </div>
+
+          <div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('house', 18)}<span>هوية المكتب</span></h2>
+              <span class="ce-tag ${data.identity.complete ? 'ok' : 'warn'}">${data.identity.complete ? 'مكتملة' : 'ناقصة'}</span>
+            </div>
+            <form id="officeForm">
+              <div class="ce-form-grid">
+                <label class="formlabel">الاسم بالعربية *<input name="name_ar" value="${esc(o.name_ar)}" required /></label>
+                <label class="formlabel">الاسم بالفرنسية<input name="name_fr" value="${esc(o.name_fr)}" dir="ltr" /></label>
+                <label class="formlabel">العنوان بالعربية *<input name="addr_ar" value="${esc(o.addr_ar)}" required /></label>
+                <label class="formlabel">العنوان بالفرنسية<input name="addr_fr" value="${esc(o.addr_fr)}" dir="ltr" /></label>
+                <label class="formlabel">الولاية *<input name="wilaya" value="${esc(o.wilaya)}" required /></label>
+                <label class="formlabel">البلدية<input name="baladia" value="${esc(o.baladia)}" /></label>
+                <label class="formlabel">مكتب التسجيل<input name="tasjil_office" value="${esc(o.tasjil_office)}" /></label>
+                <label class="formlabel">الهاتف<input name="tel" value="${esc(o.tel)}" dir="ltr" /></label>
+                <label class="formlabel">الفاكس<input name="fax" value="${esc(o.fax)}" dir="ltr" /></label>
+                <label class="formlabel">البريد الإلكتروني<input name="mail" value="${esc(o.mail)}" dir="ltr" /></label>
+              </div>
+              <div style="margin-top:16px;"><button class="btn primary" type="submit">${ic('save', 15)}<span>حفظ هوية المكتب</span></button></div>
+            </form>
+          </div>
+
+          <div class="ce-grid-2" style="margin-top:14px;">
+            <div class="ce-card">
+              <div class="ce-card-head">
+                <h2>${ic('clock', 18)}<span>سياسة متابعة النواقص</span></h2>
+              </div>
+              <form id="followupSetForm">
+                <label class="formlabel">حدّ التأخر (أيام)<input type="number" min="1" max="365" name="stale_days" value="${esc(fs.stale_days)}" /></label>
+                <label class="formlabel">مهلة التذكير (أيام)<input type="number" min="1" max="365" name="reminder_days" value="${esc(fs.reminder_days)}" /></label>
+                <label class="formlabel">القناة الافتراضية<input name="channel" value="${esc(fs.channel)}" /></label>
+                <button class="btn outline" type="submit">حفظ السياسة</button>
+              </form>
+            </div>
+
+            <div class="ce-card">
+              <div class="ce-card-head">
+                <h2>${ic('scales', 18)}<span>حالة النظام والأمان</span></h2>
+              </div>
+              <div class="ce-doc-row"><span>سلسلة التدقيق</span><span class="ce-tag ${audit.ok ? 'ok' : 'bad'}">${audit.ok ? 'سليمة' : esc(audit.message)}</span></div>
+              <div class="ce-doc-row"><span>سلسلة الترقيم</span><span class="ce-tag ${num.ok ? 'ok' : 'bad'}">${num.ok ? `سليمة (${num.chained} عقد)` : 'تحتاج مراجعة'}</span></div>
+              <div class="ce-doc-row"><span>حجم قاعدة البيانات</span><span class="mono">${fmtBytes(data.system.db_bytes)}</span></div>
+              <div class="ce-doc-row"><span>حالة تشفير الخزنة</span><span class="ce-tag ${enc.configured ? 'ok' : 'warn'}">${enc.configured ? (enc.locked ? 'مقفول' : 'مفتوح') : 'غير مفعّل في بيئة المعاينة'}</span></div>
+              <div class="notice" style="margin-top:12px;">لتفعيل تشفير الخزنة AES-256-GCM ونافذة سطح المكتب PySide6 محليًا، شغّل <code>contract-engine/apps/desktop/web_main.py</code> مع تثبيت متطلبات <code>requirements.txt</code>.</div>
+            </div>
+          </div>
+
+          <div class="ce-card" style="margin-top:14px;">
+            <div class="ce-card-head">
+              <h2>${ic('list', 18)}<span>سجل التدقيق الأخير</span></h2>
+            </div>
+            <div class="ce-table-wrap">
+              <table class="ce-table">
+                <thead><tr><th>#</th><th>الوقت</th><th>الفاعل</th><th>الإجراء</th><th>التفاصيل</th><th>المرجع</th></tr></thead>
+                <tbody>
+                  ${(data.audit_entries || []).slice(0, 25).map((e) => `
+                    <tr>
+                      <td class="mono">${e.id}</td>
+                      <td class="mono">${shortDate(e.at)}</td>
+                      <td>${esc(e.actor)}</td>
+                      <td><span class="mono">${esc(e.action)}</span></td>
+                      <td>${esc(e.detail)}</td>
+                      <td><span class="ce-tag">${esc(e.req_ref)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#officeForm').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.currentTarget);
+      const fields = Object.fromEntries(fd.entries());
+      try {
+        await CE.call('save_office_identity', { fields });
+        toast('تم حفظ هوية المكتب');
+        await renderSettings(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    root.querySelector('#followupSetForm').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.currentTarget);
+      try {
+        await CE.call('set_followup_settings', {
+          stale_days: Number(fd.get('stale_days')),
+          reminder_days: Number(fd.get('reminder_days')),
+          channel: String(fd.get('channel') || 'هاتف'),
+        });
+        toast('تم حفظ سياسة المتابعة');
+        await renderSettings(root);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* MODALS                                                              */
+  /* ------------------------------------------------------------------ */
+  function openNewDepotModal() {
+    const types = (state.meta && state.meta.act_types) || ['بيع عقار'];
+    openModal({
+      title: 'تسجيل ملف إيداع جديد',
+      icon: 'plus',
+      bodyHtml: `
+        <form id="newDepotForm">
+          <div class="ce-form-grid">
+            <label class="formlabel">الطرف الأول *<input name="party1" required placeholder="الاسم الكامل" /></label>
+            <label class="formlabel">الطرف الثاني<input name="party2" placeholder="الاسم الكامل" /></label>
+            <label class="formlabel">نوع العقد<select name="type_label">${types.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></label>
+            <label class="formlabel">القيمة المصرحة (دج)<input type="number" step="0.01" name="declared_value" value="0" /></label>
+            <label class="formlabel">هاتف الطرف الأول<input name="phone1" dir="ltr" /></label>
+            <label class="formlabel">هاتف الطرف الثاني<input name="phone2" dir="ltr" /></label>
+          </div>
+          <label class="formlabel">ملاحظات الاستقبال<textarea name="note" rows="2"></textarea></label>
+        </form>
+      `,
+      footHtml: `
+        <button class="btn primary" type="submit" form="newDepotForm">إنشاء الملف</button>
+        <button class="btn outline" type="button" data-close-dlg>إلغاء</button>
+      `,
+      onMount(content, { setError, close }) {
+        content.querySelector('#newDepotForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            const res = await CE.call('create_depot', {
+              party1: fd.get('party1'),
+              party2: fd.get('party2'),
+              type_label: fd.get('type_label'),
+              declared_value: Number(fd.get('declared_value') || 0),
+              phone1: fd.get('phone1'),
+              phone2: fd.get('phone2'),
+              note: fd.get('note'),
+            });
+            close();
+            toast(`تم إنشاء الملف #${res.view.depot.ref_no}`);
+            await navigate('editor', res.depot_id);
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  function openReasonModal(title, label, onConfirm) {
+    openModal({
+      title,
+      icon: 'warn',
+      bodyHtml: `<form id="reasonForm"><label class="formlabel">${esc(label)}<textarea name="reason" required placeholder="اكتب سببًا واضحًا يُحفظ في سجل التدقيق…"></textarea></label></form>`,
+      footHtml: `<button class="btn primary" type="submit" form="reasonForm">تأكيد</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelector('#reasonForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const reason = new FormData(ev.currentTarget).get('reason');
+          try {
+            await onConfirm(String(reason || ''));
+            close();
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  function openApproveModal() {
+    openModal({
+      title: 'اعتماد وتجميد النسخة النهائية',
+      icon: 'checkCircle',
+      bodyHtml: `
+        <div class="notice">سيقوم المحرك بتوليد ملف Word الرسمي، حساب بصمة SHA-256، إنشاء سجل إشهاد غير قابل للتعديل، وتجميد المسوّدة الحالية.</div>
+        <form id="approveForm" style="margin-top:14px;">
+          <label class="formlabel">اسم الموقّع<input name="signer" value="local" required /></label>
+          <label class="formlabel">ملاحظات الاعتماد<textarea name="notes" rows="2"></textarea></label>
+        </form>
+      `,
+      footHtml: `<button class="btn primary" type="submit" form="approveForm">اعتماد وتجميد الآن</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelector('#approveForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            await CE.call('approve', {
+              depot_id: state.depotId,
+              signer: String(fd.get('signer') || 'local'),
+              notes: String(fd.get('notes') || ''),
+            });
+            close();
+            toast('تم اعتماد العقد وتجميد المسوّدة ببصمة SHA-256');
+            await renderEditor(document.getElementById('screenRoot'));
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  function openExportModal(detail) {
+    const tpls = detail.export_templates || [];
+    openModal({
+      title: 'تصدير مستند Word عبر المحرك',
+      icon: 'download',
+      bodyHtml: `
+        <p class="explain">تُحقن البيانات والبنود داخل القوالب الأصلية المحفوظة بايت-ببايت في Python.</p>
+        <div class="stack">
+          ${tpls.map((t) => `
+            <button class="rowitem" type="button" data-exp-key="${esc(t.key)}">
+              <div class="itemText"><b>${esc(t.label)}</b><small>${esc(t.group)} — <span class="mono">${esc(t.key)}.docx</span></small></div>
+              ${ic('download', 17)}
+            </button>
+          `).join('')}
+        </div>
+      `,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelectorAll('[data-exp-key]').forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              const res = await CE.call('export_document', { depot_id: state.depotId, template_key: btn.dataset.expKey });
+              const dl = await CE.call('download_file', { generated_id: res.file.id });
+              downloadBase64(dl.content_b64, dl.filename, dl.mime);
+              toast(`تم تصدير ${dl.filename}`);
+              close();
+              await renderEditor(document.getElementById('screenRoot'));
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+        });
+      },
+    });
+  }
+
+  function openIntegrationModal(kind) {
+    const isReg = kind === 'registration';
+    openModal({
+      title: isReg ? 'تسجيل مرجع التسجيل' : 'تسجيل مرجع الشهر العقاري',
+      icon: 'link',
+      bodyHtml: `
+        <form id="intForm">
+          <div class="ce-form-grid">
+            <label class="formlabel">رقم المرجع *<input name="ref_no" required /></label>
+            <label class="formlabel">التاريخ *<input type="date" name="ref_date" required value="${new Date().toISOString().slice(0, 10)}" /></label>
+            <label class="formlabel">${isReg ? 'مكتب التسجيل *' : 'المحافظة العقارية *'}<input name="office_name" required /></label>
+            <label class="formlabel">الرسوم (دج)<input type="number" step="0.01" name="tax" value="0" /></label>
+          </div>
+          <label class="formlabel">ملاحظة<textarea name="note" rows="2"></textarea></label>
+        </form>
+      `,
+      footHtml: `<button class="btn primary" type="submit" form="intForm">حفظ المرجع</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelector('#intForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            if (isReg) {
+              await CE.call('record_registration', {
+                depot_id: state.depotId,
+                ref_no: fd.get('ref_no'),
+                ref_date: fd.get('ref_date'),
+                office_name: fd.get('office_name'),
+                tax: Number(fd.get('tax') || 0),
+                note: fd.get('note'),
+              });
+            } else {
+              await CE.call('record_publication', {
+                depot_id: state.depotId,
+                ref_no: fd.get('ref_no'),
+                ref_date: fd.get('ref_date'),
+                conservancy: fd.get('office_name'),
+                tax: Number(fd.get('tax') || 0),
+                note: fd.get('note'),
+              });
+            }
+            close();
+            toast('تم تسجيل المرجع بنجاح');
+            await renderEditor(document.getElementById('screenRoot'));
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  function openDeliveryModal() {
+    openModal({
+      title: 'تسجيل تسليم الوثيقة',
+      icon: 'checkCircle',
+      bodyHtml: `
+        <form id="delivForm">
+          <div class="ce-form-grid">
+            <label class="formlabel">نوع الوثيقة *<input name="doc_kind" value="نسخة العقد" required /></label>
+            <label class="formlabel">اسم المستلم *<input name="recipient" required /></label>
+            <label class="formlabel">رقم الوصل/المرجع<input name="ref_no" /></label>
+          </div>
+          <label class="formlabel">ملاحظة<textarea name="note" rows="2"></textarea></label>
+        </form>
+      `,
+      footHtml: `<button class="btn primary" type="submit" form="delivForm">تسجيل التسليم</button><button class="btn outline" type="button" data-close-dlg>إلغاء</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelector('#delivForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            await CE.call('deliver', {
+              depot_id: state.depotId,
+              doc_kind: fd.get('doc_kind'),
+              recipient: fd.get('recipient'),
+              ref_no: fd.get('ref_no'),
+              note: fd.get('note'),
+            });
+            close();
+            toast('تم تسجيل التسليم');
+            await renderEditor(document.getElementById('screenRoot'));
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  async function openFollowupModal(depotId) {
+    const detail = await CE.call('depot_detail', { depot_id: depotId });
+    const history = detail.followups || [];
+    openModal({
+      title: `متابعة الملف #${detail.depot.ref_no}`,
+      icon: 'users',
+      wide: true,
+      bodyHtml: `
+        ${detail.missing_documents.length ? `<div class="notice warm" style="margin-bottom:12px;">نواقص حالية: ${esc(detail.missing_documents.join('، '))}</div>` : `<div class="notice" style="margin-bottom:12px;">الملف مكتمل الوثائق الإلزامية.</div>`}
+        <form id="fuForm">
+          <div class="ce-form-grid">
+            <label class="formlabel">النوع
+              <select name="kind">
+                <option value="call">اتصال هاتفي</option>
+                <option value="visit">زيارة</option>
+                <option value="sms">رسالة نصية</option>
+                <option value="note">ملاحظة</option>
+              </select>
+            </label>
+            <label class="formlabel">جهة الاتصال<input name="contact" value="${esc(detail.depot.party1)}" /></label>
+            <label class="formlabel">موعد المتابعة القادم<input type="date" name="next_action_at" /></label>
+            <label class="formlabel">القناة<input name="channel" value="هاتف" /></label>
+          </div>
+          <label class="formlabel">ملاحظات المتابعة<textarea name="note" rows="2"></textarea></label>
+          <button class="btn primary small" type="submit">إضافة سجل متابعة</button>
+        </form>
+        <hr />
+        <div class="sub">السجل (${history.length})</div>
+        ${
+          history.length
+            ? history.map((h) => `<div class="ce-doc-row"><div><strong>${esc(h.kind)} — ${esc(h.contact)}</strong><div class="muted">${esc(h.note || '')}</div></div><span class="mono">${shortDate(h.created_at)}</span></div>`).join('')
+            : `<div class="muted">لا توجد متابعات مسجلة بعد.</div>`
+        }
+      `,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelector('#fuForm').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            await CE.call('log_followup', {
+              depot_id: depotId,
+              kind: fd.get('kind'),
+              contact: fd.get('contact'),
+              note: fd.get('note'),
+              next_action_at: fd.get('next_action_at'),
+              channel: fd.get('channel'),
+            });
+            toast('تم تسجيل المتابعة');
+            close();
+            if (state.screen === 'editor') await renderEditor(document.getElementById('screenRoot'));
+            if (state.screen === 'reception') await renderReception(document.getElementById('screenRoot'));
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+      },
+    });
+  }
+
+  function openSnapshotsModal(detail) {
+    const snaps = detail.snapshots || [];
+    openModal({
+      title: 'سجل لقطات المسوّدة والمقارنة',
+      icon: 'clock',
+      wide: true,
+      bodyHtml: snaps.length
+        ? `<div class="stack">${snaps.map((s) => `
+            <div class="rowitem">
+              <div class="itemText"><b>لقطة #${s.revision} ${s.current ? '(الحالية)' : ''}</b><small>${esc(s.reason)} · ${shortDate(s.created_at)} · ${s.chars} حرف</small></div>
+              <div class="inline" style="gap:6px;">
+                ${!s.current ? `<button class="btn ghost small" type="button" data-diff-snap="${s.revision}">مقارنة الفروق</button>` : ''}
+                ${!s.current && !(detail.draft && detail.draft.frozen) ? `<button class="btn outline small" type="button" data-restore-snap="${s.revision}">استعادة</button>` : ''}
+              </div>
+            </div>
+          `).join('')}</div>`
+        : `<div class="muted">لا توجد لقطات محفوظة بعد.</div>`,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+      onMount(content, { setError, close }) {
+        content.querySelectorAll('[data-diff-snap]').forEach((btn) => {
+          btn.onclick = () => features.openSnapshotDiffModal(Number(btn.dataset.diffSnap));
+        });
+        content.querySelectorAll('[data-restore-snap]').forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              await CE.call('restore_snapshot', { depot_id: state.depotId, revision: Number(btn.dataset.restoreSnap) });
+              state.dirtyMd = false;
+              close();
+              toast('تمت استعادة اللقطة كإصدار جديد');
+              await renderEditor(document.getElementById('screenRoot'));
+            } catch (err) {
+              setError(err.message);
+            }
+          };
+        });
+      },
+    });
+  }
+
+  function openRevisionsModal(detail) {
+    const revs = detail.revisions || [];
+    openModal({
+      title: 'سجل الإصدارات والاعتمادات',
+      icon: 'copy',
+      wide: true,
+      bodyHtml: revs.length
+        ? `<div class="stack">${revs.map((r) => `
+            <div class="rowitem">
+              <div class="itemText">
+                <b>الإصدار R${r.revision_no} ${r.current ? '(الحالي)' : ''} ${r.frozen ? '· مقفول' : ''}</b>
+                <small>${esc(r.reason || 'إصدار أول')} · ${r.attestation ? 'إشهاد: ' + esc(r.attestation) : 'غير معتمد بعد'}</small>
+              </div>
+              ${r.docx_sha ? `<span class="mono">${esc(r.docx_sha.slice(0, 12))}…</span>` : ''}
+            </div>
+          `).join('')}</div>`
+        : `<div class="muted">لا توجد إصدارات مسجلة.</div>`,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+    });
+  }
+
+  async function openPreviewReportModal() {
+    try {
+      const rep = await CE.call('preview_report', { depot_id: state.depotId, template_key: 'acte' });
+      openModal({
+        title: 'تقرير حقن قالب Word الفعلي (acte.docx)',
+        icon: 'eye',
+        wide: true,
+        bodyHtml: `
+          <div class="ce-kpis">
+            <div class="ce-kpi"><span>حجم الملف المولَّد</span><strong>${fmtBytes(rep.bytes)}</strong></div>
+            <div class="ce-kpi ${rep.unresolved.length ? 'warn' : 'ok'}"><span>رموز غير محلولة</span><strong>${rep.unresolved.length}</strong></div>
+            <div class="ce-kpi ${rep.empty.length ? 'warn' : 'ok'}"><span>رموز فارغة</span><strong>${rep.empty.length}</strong></div>
+          </div>
+          ${rep.unresolved.length ? `<div class="notice warm">رموز غير محلولة: ${esc(rep.unresolved.join('، '))}</div>` : '<div class="notice">كل رموز القالب محلولة بنجاح.</div>'}
+          ${rep.empty.length ? `<div class="notice" style="margin-top:10px;">رموز فارغة (بعضها يُملأ بعد التسجيل): ${esc(rep.empty.join('، '))}</div>` : ''}
+        `,
+        footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+      });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function openTimelineModal(detail) {
+    const items = detail.timeline || [];
+    openModal({
+      title: 'المسار الزمني وسلسلة التدقيق للملف',
+      icon: 'list',
+      wide: true,
+      bodyHtml: items.length
+        ? items.map((t) => `<div class="ce-doc-row"><div><strong>${esc(t.label)}</strong><div class="muted">${esc(t.detail)}</div></div><span class="mono">${shortDate(t.at)}</span></div>`).join('')
+        : `<div class="muted">لا توجد أحداث مسجلة بعد.</div>`,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
+    });
+  }
+
+  function openAuthoringHelpModal() {
+    openModal({
+      title: 'قواعد صياغة المحرك (contract-engine)',
+      icon: 'help',
+      bodyHtml: `
+        <div class="guide">
+          <div><h3>1. فتح البنود</h3><p>اكتب <code># عنوان البند</code> في بداية السطر ليُفهرس تلقائيًا في اللوحة اليمنى.</p></div>
+          <div><h3>2. المتغيرات التفاعلية</h3><p>اكتب <code>[اسم المتغير]</code> داخل متن البند؛ تكرار الاسم نفسه يعني تعبئة موحدة لمرة واحدة.</p></div>
+          <div><h3>3. الأنواع الدلالية (12 نوعًا)</h3><p>اختر نوع كل متغير (مبلغ، تاريخ بالحروف، مساحة م²، شخص طبيعي…) من اللوحة اليسرى لتطبيق التحقق والكتابة بالحروف.</p></div>
+          <div><h3>4. الديباجة والخاتمة</h3><p>لا تكتب الديباجة ولا الخطوط المنقطة ولا «إثباتًا لما ذكر»؛ قالب Word الأصلي يتكفل بها حرفيًا.</p></div>
+        </div>
+      `,
+      footHtml: `<button class="btn outline" type="button" data-close-dlg>فهمت</button>`,
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* BOOT                                                                */
+  /* ------------------------------------------------------------------ */
+  async function boot() {
+    globalThis.UI.hydrateIcons(document);
+    features = globalThis.createMatnFeatures({
+      state,
+      refreshEditor: () => renderEditor(document.getElementById('screenRoot')),
+    });
+    document.querySelectorAll('#mainNav button').forEach((btn) => {
+      btn.onclick = () => navigate(btn.dataset.screen);
+    });
+    document.getElementById('topNewDepotBtn').onclick = () => openNewDepotModal();
+
+    const attachInput = document.getElementById('ceAttachInput');
+    attachInput.onchange = async () => {
+      const file = attachInput.files && attachInput.files[0];
+      const target = state.attachTarget;
+      attachInput.value = '';
+      if (!file || !target) return;
+      try {
+        const content_b64 = await fileToBase64(file);
+        await CE.call('attach_document', {
+          depot_id: target.depot_id,
+          label: target.label,
+          filename: file.name,
+          content_b64,
+          mime: file.type || '',
+        });
+        toast(`تم إرفاق «${file.name}» ببصمة SHA-256`);
+        await renderEditor(document.getElementById('screenRoot'));
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+
+    const docxInput = document.getElementById('ceDocxImportInput');
+    if (docxInput) {
+      docxInput.onchange = () => {
+        const file = docxInput.files && docxInput.files[0];
+        docxInput.value = '';
+        if (file) features.handleDocxImportFile(file);
+      };
+    }
+
+    const bkInput = document.getElementById('ceBackupVerifyInput');
+    if (bkInput) {
+      bkInput.onchange = () => {
+        const file = bkInput.files && bkInput.files[0];
+        bkInput.value = '';
+        if (file) features.handleBackupVerifyFile(file);
+      };
+    }
+
+    try {
+      state.meta = await CE.call('meta');
+      renderNav();
+      await renderCurrentScreen();
+    } catch (err) {
+      document.getElementById('screenRoot').innerHTML = `
+        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card"><div class="notice warm">تعذّر الاتصال بمحرك Python: ${esc(err.message || String(err))}</div></div></div></div>`;
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

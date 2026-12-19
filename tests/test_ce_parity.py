@@ -1,0 +1,327 @@
+"""Parity & invariant tests for the 4 restored Matn feature batches inside contract-engine.
+
+Covers:
+  - ce.editor_ops (clause CRUD, reorder, variable refactor, rules, structured diff)
+  - ce.arabic_linguist (inflection, agreement, tafqeet, offline review + sensitive guard)
+  - ce.party_registry (no auto-merge, group >=2 validation, immutable draft snapshots)
+  - ce.docx_import (safe stdlib DOCX import, warnings, diff, invalid archive rejection)
+  - server.ce_bridge.BridgeDispatcher (all new RPC ops, frozen-draft locks, audit chain)
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "contract-engine" / "core"))
+sys.path.insert(0, str(ROOT))
+
+from ce import arabic_linguist, docx_import, editor_ops, party_registry  # noqa: E402
+from server.ce_bridge import BridgeDispatcher  # noqa: E402
+
+
+def _make_sample_docx() -> bytes:
+    """Create a minimal valid DOCX ZIP in memory with heading, [var], table, header, comment."""
+    doc_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+      <w:r><w:t>تمهيد العقد</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>اتفق [اسم البائع] مع [اسم المشتري] على ما يلي.</w:t></w:r>
+    </w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:t>بند جدول تجريبي</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/header1.xml", "<w:hdr/>")
+        zf.writestr("word/comments.xml", "<w:comments/>")
+    return buf.getvalue()
+
+
+class EditorOpsTest(unittest.TestCase):
+    def test_clause_crud_and_reorder(self) -> None:
+        md = "# الأول\nنص [الطرف الأول]\n\n# الثاني\nنص [الثمن]"
+        md2 = editor_ops.add_clause(md, "الثالث", "نص إضافي مع [الطرف الأول]")
+        self.assertEqual(len(editor_ops.parse_clauses(md2)), 3)
+
+        md3 = editor_ops.update_clause(md2, 2, title="الثالث المعدّل", body="جسم محدّث")
+        self.assertEqual(editor_ops.parse_clauses(md3)[2]["title"], "الثالث المعدّل")
+
+        md4 = editor_ops.duplicate_clause(md3, 0)
+        self.assertEqual(len(editor_ops.parse_clauses(md4)), 4)
+        self.assertIn("(نسخة)", editor_ops.parse_clauses(md4)[1]["title"])
+
+        md5 = editor_ops.move_clause(md4, 0, 2)
+        self.assertEqual(editor_ops.parse_clauses(md5)[2]["title"], "الأول")
+
+        md6 = editor_ops.delete_clause(md5, 1)
+        self.assertEqual(len(editor_ops.parse_clauses(md6)), 3)
+
+        with self.assertRaises(ValueError):
+            editor_ops.delete_clause("# وحيد\nنص", 0)
+
+    def test_variable_refactor_and_occurrences(self) -> None:
+        md = "# الأول\nحضر [البائع] ودفع إلى [البائع].\n\n# الثاني\nأقرّ [البائع]."
+        occ = editor_ops.variable_occurrences(md, "البائع")
+        self.assertEqual(len(occ), 3)
+
+        renamed, count = editor_ops.rename_variable(md, "البائع", "اسم البائع")
+        self.assertEqual(count, 3)
+        self.assertNotIn("[البائع]", renamed)
+        self.assertIn("[اسم البائع]", renamed)
+
+        removed, rcount = editor_ops.remove_variable(renamed, "اسم البائع", replace_with="الطرف الأول")
+        self.assertEqual(rcount, 3)
+        self.assertNotIn("[اسم البائع]", removed)
+        self.assertIn("الطرف الأول", removed)
+
+    def test_rules_and_diff(self) -> None:
+        md = "# عام\nنص\n\n# كفالة\nشرط [مبلغ]"
+        values = {"مبلغ": "50000"}
+        self.assertTrue(editor_ops.evaluate_rule({"var": "مبلغ", "op": "gt", "value": "10000"}, values))
+        self.assertFalse(editor_ops.evaluate_rule({"var": "مبلغ", "op": "lt", "value": "10000"}, values))
+        self.assertTrue(editor_ops.evaluate_rule({"var": "مبلغ", "op": "gte", "value": "٥٠٠٠٠"}, values))
+
+        combined, hidden = editor_ops.effective_exclusions(
+            md, [0], {"1": {"var": "مبلغ", "op": "eq", "value": "999"}}, values
+        )
+        self.assertEqual(hidden, [1])
+        self.assertEqual(combined, [0, 1])
+
+        diff = editor_ops.structured_diff(md, "# عام\nنص معدّل\n\n# جديد\nإضافة")
+        self.assertEqual(diff["summary"]["added"], 1)
+        self.assertEqual(diff["summary"]["removed"], 1)
+        self.assertEqual(diff["summary"]["modified"], 1)
+
+
+class ArabicLinguistTest(unittest.TestCase):
+    def test_inflect_and_agree_and_tafqeet(self) -> None:
+        self.assertEqual(arabic_linguist.inflect("buyer", "m", "singular", "nom", True), "المشتري")
+        self.assertEqual(arabic_linguist.inflect("seller", "f", "dual", "acc", True), "البائعتين")
+        self.assertEqual(arabic_linguist.inflect("seller", "m", "plural", "nom", True), "البائعون")
+        phrase = arabic_linguist.agree_phrase("buyer", "f", "plural", "nom", True)
+        self.assertIn("المشتريات", phrase)
+        self.assertIn("إليهن", phrase)
+
+        self.assertTrue(arabic_linguist.tafqeet("number", "125"))
+        self.assertTrue(arabic_linguist.tafqeet("amount", "250000"))
+        self.assertTrue(arabic_linguist.tafqeet("date", "2025-05-12"))
+
+    def test_analyze_and_sensitive_confirmation(self) -> None:
+        md = "# الدفع\nدفع  [اسم المشتري]  في في  العقد ،وبمبلغ [الثمن]."
+        variables = [{"name": "اسم المشتري", "vtype": "person"}, {"name": "الثمن", "vtype": "amount"}]
+        report = arabic_linguist.analyze(md, variables=variables)
+        self.assertGreaterEqual(report["applicable_count"], 2)
+        self.assertGreaterEqual(report["sensitive_count"], 1)
+
+        ids = [s["id"] for s in report["suggestions"] if s["applicable"]]
+        with self.assertRaises(ValueError):
+            arabic_linguist.apply_suggestions(md, ids, confirmed_sensitive=False, variables=variables)
+
+        updated, applied = arabic_linguist.apply_suggestions(md, ids, confirmed_sensitive=True, variables=variables)
+        self.assertEqual(applied, len(ids))
+        self.assertIn("[اسم المشتري]", updated)
+        self.assertIn("[الثمن]", updated)
+        self.assertNotIn("في في", updated)
+        self.assertIn("، وبمبلغ", updated)
+
+
+class DocxImportTest(unittest.TestCase):
+    def test_parse_docx_and_warnings(self) -> None:
+        raw = _make_sample_docx()
+        res = docx_import.parse_docx(raw, "sample.docx", current_markdown="# قديم\nنص")
+        self.assertEqual(res["clause_count"], 1)
+        self.assertIn("# تمهيد العقد", res["markdown"])
+        self.assertIn("[اسم البائع]", res["markdown"])
+        self.assertIn("بند جدول تجريبي", res["markdown"])
+        self.assertGreaterEqual(len(res["warnings"]), 3)
+        self.assertEqual(res["diff"]["summary"]["added"], 1)
+        self.assertEqual(res["diff"]["summary"]["removed"], 1)
+
+        with self.assertRaises(ValueError):
+            docx_import.parse_docx(b"not-a-zip", "bad.docx")
+
+
+class BridgeDispatcherParityTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.bridge = BridgeDispatcher(pathlib.Path(self._tmp.name) / "ce")
+
+    def tearDown(self) -> None:
+        self.bridge.close()
+        self._tmp.cleanup()
+
+    def _call(self, method: str, **params) -> dict:
+        resp = self.bridge.dispatch(method, params)
+        self.assertTrue(resp.get("ok"), f"{method} failed: {resp}")
+        return resp["result"]
+
+    def _create_ready_draft(self) -> int:
+        meta = self._call("meta")
+        type_label = meta["act_types"][0]
+        created = self._call("create_depot", party1="أحمد", party2="سارة", type_label=type_label, declared_value=100000)
+        depot_id = created["depot_id"]
+        detail = created["view"]
+        # Attach a real PDF payload to every required document so strict DEPOSIT->READY gate passes
+        dummy_pdf = base64.b64encode(b"%PDF-1.4\n%matn-parity-test\n").decode("ascii")
+        for doc in detail.get("documents", []):
+            self._call(
+                "attach_document",
+                depot_id=depot_id,
+                label=doc["label"],
+                filename="doc.pdf",
+                content_b64=dummy_pdf,
+                mime="application/pdf",
+            )
+        cur = self._call("depot_detail", depot_id=depot_id)
+        if cur["depot"]["state"] == "DEPOSIT":
+            self._call("advance", depot_id=depot_id, target="READY")
+        self._call("index_acte", depot_id=depot_id, pages=2, copies=1)
+        self._call(
+            "start_draft",
+            depot_id=depot_id,
+            markdown="# البند الأول\nاتفق  [البائع]  في في العقد مع [المشتري] على [الثمن].\n\n# البند الثاني\nالتزام [البائع] بالتسليم.",
+        )
+        return depot_id
+
+    def test_full_parity_and_frozen_locks_and_audit(self) -> None:
+        depot_id = self._create_ready_draft()
+
+        # Batch 1: clause CRUD, reorder, align, rule, var ops, diff
+        detail = self._call("clause_add", depot_id=depot_id, title="بند إضافي", body="نص [شرط خاص]")
+        self.assertIn("# بند إضافي", detail["draft"]["markdown"])
+
+        detail = self._call("clause_update", depot_id=depot_id, pos=2, title="بند الضمان", body="يسري إذا [شرط خاص]")
+        self.assertIn("# بند الضمان", detail["draft"]["markdown"])
+
+        detail = self._call("clause_duplicate", depot_id=depot_id, pos=2)
+        self.assertIn("(نسخة)", detail["draft"]["markdown"])
+
+        detail = self._call("clause_move", depot_id=depot_id, from_pos=3, to_pos=1)
+        detail = self._call("clause_delete", depot_id=depot_id, pos=1)
+        detail = self._call("clause_set_meta", depot_id=depot_id, pos=0, align="justify")
+        self.assertEqual(detail["clause_meta"]["0"]["align"], "justify")
+
+        detail = self._call("clause_set_rule", depot_id=depot_id, pos=2, var="شرط خاص", op="nonempty", value="")
+        self.assertIn(2, detail["rule_hidden"])
+        detail = self._call("set_variable", depot_id=depot_id, name="شرط خاص", value="نعم")
+        self.assertNotIn(2, detail["rule_hidden"])
+
+        occ = self._call("var_occurrences", depot_id=depot_id, name="البائع")
+        self.assertEqual(len(occ["items"]), 2)
+
+        renamed = self._call("var_rename", depot_id=depot_id, old_name="البائع", new_name="اسم البائع")
+        self.assertEqual(renamed["count"], 2)
+
+        removed = self._call("var_remove", depot_id=depot_id, name="شرط خاص", replace_with="مفعّل")
+        self.assertEqual(removed["count"], 1)
+
+        snaps = removed["view"]["snapshots"]
+        self.assertGreaterEqual(len(snaps), 2)
+        first_rev = snaps[-1]["revision"]
+        diff = self._call("snapshot_diff", depot_id=depot_id, from_rev=first_rev)
+        self.assertIn("summary", diff)
+
+        # Batch 2: grammar, tafqeet, linguist
+        g = self._call("grammar_compute", role_key="seller", gender="f", count="dual", grammatical_case="nom", definite=True)
+        self.assertEqual(g["word"], "البائعتان")
+        t = self._call("tafqeet", kind="amount", value="15000")
+        self.assertTrue(t["text"])
+
+        analysis = self._call("linguist_analyze", depot_id=depot_id)
+        applicable = [s["id"] for s in analysis["suggestions"] if s["applicable"]]
+        self.assertTrue(applicable)
+        applied = self._call("linguist_apply", depot_id=depot_id, suggestion_ids=applicable, confirmed_sensitive=True)
+        self.assertGreaterEqual(applied["applied"], 1)
+
+        # Batch 3: parties — duplicate names stay distinct, group >= 2, immutable draft snapshot
+        p1 = self._call("party_save", payload={"kind": "individual", "name": "محمد علي", "identifier": "ID-1"})["party"]
+        p2 = self._call("party_save", payload={"kind": "individual", "name": "محمد علي", "identifier": "ID-2"})["party"]
+        self.assertNotEqual(p1["id"], p2["id"])
+
+        bad_group = self.bridge.dispatch(
+            "party_save", {"payload": {"kind": "group", "name": "شركاء", "members": [{"name": "واحد"}]}}
+        )
+        self.assertFalse(bad_group["ok"])
+
+        grp = self._call(
+            "party_save",
+            payload={
+                "kind": "group",
+                "name": "ورثة أحمد",
+                "members": [{"name": "علي"}, {"name": "منى"}],
+                "representative": {"name": "علي", "role": "وكيل", "basis": "وكالة موثقة"},
+            },
+        )["party"]
+        bound = self._call("party_bind", depot_id=depot_id, party_id=grp["id"], var_name="اسم البائع", role_label="البائع")
+        orig_summary = bound["binding"]["display_value"]
+
+        # Update & delete party in registry — draft snapshot MUST remain unchanged
+        self._call("party_save", party_id=grp["id"], payload={"kind": "group", "name": "ورثة أحمد المعدل", "members": [{"name": "علي"}, {"name": "منى"}]})
+        self._call("party_delete", party_id=grp["id"])
+        after_del = self._call("depot_detail", depot_id=depot_id)
+        self.assertEqual(after_del["party_bindings"]["اسم البائع"]["display_value"], orig_summary)
+
+        # Batch 4: docx import, modele save/delete, clause search, backup, audit export
+        b64_docx = base64.b64encode(_make_sample_docx()).decode("ascii")
+        prev = self._call("docx_import_preview", filename="t.docx", content_b64=b64_docx, depot_id=depot_id)
+        self.assertEqual(prev["clause_count"], 1)
+        self._call("docx_import_apply", depot_id=depot_id, markdown=prev["markdown"], filename="t.docx")
+
+        saved_mod = self._call("modele_save", depot_id=depot_id, label="قالب اختباري")
+        mid = saved_mod["id"]
+        self.assertTrue(any(m["id"] == mid for m in saved_mod["modeles"]))
+        after_mod_del = self._call("modele_delete", modele_id=mid)
+        self.assertFalse(any(m["id"] == mid for m in after_mod_del["modeles"]))
+
+        clauses = self._call("search_clauses", query="البند", limit=10)
+        self.assertIn("rows", clauses)
+
+        bk = self._call("backup_create")
+        self.assertGreater(bk["bytes"], 100)
+        bv = self._call("backup_verify", content_b64=bk["content_b64"])
+        self.assertTrue(bv["ok"])
+
+        aud = self._call("audit_export", depot_id=depot_id)
+        parsed_aud = json.loads(base64.b64decode(aud["content_b64"]).decode("utf-8"))
+        self.assertTrue(parsed_aud)
+
+        # Verify frozen draft lock blocks ALL mutation endpoints after approval
+        self._call("party_bind", depot_id=depot_id, party_id=p2["id"], var_name="اسم المشتري", role_label="المشتري")
+        self._call("advance", depot_id=depot_id, target="REVIEW")
+        self._call("approve", depot_id=depot_id, signer="موثق الاختبار", notes="موافقة")
+
+        frozen_view = self._call("depot_detail", depot_id=depot_id)
+        self.assertTrue(frozen_view["draft"]["frozen"])
+
+        for bad_method, bad_params in [
+            ("clause_add", {"depot_id": depot_id, "title": "مرفوض"}),
+            ("clause_set_meta", {"depot_id": depot_id, "pos": 0, "align": "center"}),
+            ("clause_set_rule", {"depot_id": depot_id, "pos": 0, "var": "x", "op": "nonempty"}),
+            ("set_exclusions", {"depot_id": depot_id, "positions": [0]}),
+            ("party_bind", {"depot_id": depot_id, "party_id": p1["id"], "var_name": "اسم البائع"}),
+            ("party_unbind", {"depot_id": depot_id, "var_name": "اسم البائع"}),
+        ]:
+            resp = self.bridge.dispatch(bad_method, bad_params)
+            self.assertFalse(resp["ok"], f"{bad_method} should be rejected on frozen draft")
+
+        # Audit chain integrity must remain intact
+        ok, msg = self.bridge.engine.verify_audit()
+        self.assertTrue(ok, f"audit chain invalid: {msg}")
+
+
+if __name__ == "__main__":
+    unittest.main()

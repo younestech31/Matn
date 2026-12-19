@@ -1,0 +1,721 @@
+"""JSON-RPC bridge facade around contract-engine's ce.service.Engine.
+
+Reused identically by:
+1. Local Express preview server (server.js -> stdin/stdout JSON lines)
+2. PySide6 desktop shell (contract-engine/apps/desktop/web_bridge.py -> QWebChannel)
+
+Strictly respects the core facade rule and frozen-draft / audit invariants.
+"""
+from __future__ import annotations
+
+import base64
+import dataclasses
+import hashlib
+import json
+import pathlib
+import sys
+import tempfile
+import zipfile
+from typing import Any
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CE_CORE = ROOT / "contract-engine" / "core"
+if str(CE_CORE) not in sys.path:
+    sys.path.insert(0, str(CE_CORE))
+
+from ce import (  # noqa: E402
+    arabic_linguist,
+    authoring,
+    docx_import,
+    editor_ops,
+    lifecycle,
+    library,
+    party_registry,
+)
+from ce.service import Engine, EngineError  # noqa: E402
+
+
+def _plain(obj: Any) -> Any:
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return {k: _plain(v) for k, v in dataclasses.asdict(obj).items()}
+    if isinstance(obj, pathlib.Path):
+        return str(obj)
+    if isinstance(obj, bytes):
+        return base64.b64encode(obj).decode("ascii")
+    if isinstance(obj, dict):
+        return {str(k): _plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [_plain(v) for v in obj]
+    return obj
+
+
+class BridgeDispatcher:
+    """Explicit allowlisted JSON dispatcher over one Engine instance."""
+
+    def __init__(self, data_dir: pathlib.Path | str) -> None:
+        self.data_dir = pathlib.Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.engine = Engine(self.data_dir / "engine.db")
+        self._bootstrap()
+
+    def _bootstrap(self) -> None:
+        self.engine.seed_baseline()
+        parity = self.engine.parity()
+        if parity.get("installed", 0) < parity.get("extracted_files", 0):
+            self.engine.install_library()
+        if not self.engine.depots.all():
+            self.engine.seed_demo_full()
+
+    def close(self) -> None:
+        self.engine.close()
+
+    def _require_draft(self, depot_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        acte = self.engine.actes.by_depot(int(depot_id))
+        if not acte:
+            raise EngineError("يجب فهرسة العقد أولًا")
+        draft = self.engine.brouillons.by_acte(acte["id"])
+        if not draft:
+            raise EngineError("لا توجد مسوّدة محفوظة لهذا العقد")
+        return acte, draft
+
+    def _require_editable_draft(self, depot_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        acte, draft = self._require_draft(depot_id)
+        if draft.get("frozen"):
+            raise EngineError("المسوّدة مجمّدة بعد الاعتماد — افتح مراجعة جديدة للتعديل")
+        return acte, draft
+
+    def _clause_meta_key(self, draft_id: int) -> str:
+        return f"draft.clause_meta.{int(draft_id)}"
+
+    def _clause_rules_key(self, draft_id: int) -> str:
+        return f"draft.clause_rules.{int(draft_id)}"
+
+    def _sync_rule_exclusions(self, depot_id: int, draft_id: int, markdown: str) -> list[int]:
+        manual = self.engine.settings.get_json(f"draft.manual_excluded.{draft_id}", [])
+        rules = self.engine.settings.get_json(self._clause_rules_key(draft_id), {})
+        values = self.engine.variable_values(depot_id)
+        combined, hidden_by_rule = editor_ops.effective_exclusions(markdown, manual, rules, values)
+        self.engine.set_exclusions(depot_id, combined)
+        return hidden_by_rule
+
+    def dispatch(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        params = params or {}
+        if not isinstance(params, dict):
+            return {"ok": False, "error": "معاملات غير صالحة"}
+        handler = getattr(self, f"op_{method}", None)
+        if handler is None or method.startswith("_"):
+            return {"ok": False, "error": f"عملية غير مدعومة: {method}"}
+        try:
+            result = handler(**params)
+            return {"ok": True, "result": _plain(result)}
+        except (EngineError, ValueError) as exc:
+            return {"ok": False, "error": str(exc), "kind": "engine"}
+        except TypeError as exc:
+            return {"ok": False, "error": f"خطأ في المعاملات: {exc}", "kind": "params"}
+        except Exception as exc:  # pragma: no cover
+            return {"ok": False, "error": str(exc), "kind": "internal"}
+
+    # ------------------------------------------------------------ metadata
+    def op_meta(self) -> dict[str, Any]:
+        office = self.engine.office.get_office()
+        actor = self.engine.actor()
+        return {
+            "states": [
+                {"key": s, "label": lifecycle.LABELS_AR.get(s, s), "index": i}
+                for i, s in enumerate(lifecycle.ORDER)
+            ],
+            "transitions": [
+                {"source": t.source, "target": t.target, "permission": t.permission, "label": t.label_ar}
+                for t in lifecycle.TRANSITIONS
+            ],
+            "variable_types": [{"key": k, "label": label} for k, label in authoring.VARIABLE_TYPES],
+            "grammar_roles": [{"key": k, "label": v} for k, v in arabic_linguist.ROLE_LABELS_AR.items()],
+            "party_kinds": [{"key": k, "label": v} for k, v in party_registry.KIND_LABELS_AR.items()],
+            "act_types": self.engine.type_labels(),
+            "modeles": [
+                {"id": m["id"], "label": m["label"], "type_acte_id": m["type_acte_id"]}
+                for m in self.engine.modeles.all()
+            ],
+            "office": {
+                k: office.get(k, "")
+                for k in (
+                    "name_ar", "name_fr", "addr_ar", "addr_fr",
+                    "wilaya", "baladia", "tasjil_office", "tel", "fax", "mail",
+                )
+            },
+            "identity": self.engine.identity_status(),
+            "followup_settings": self.engine.followup_settings(),
+            "limits": self.engine.limits(),
+            "actor": {
+                "username": actor.username,
+                "role": actor.role,
+                "users_enabled": actor.users_enabled,
+                "label": actor.label,
+            },
+            "doc_types": [
+                {
+                    "key": d.key, "label": d.label, "group": d.group,
+                    "doc_type": d.doc_type, "downloadable": d.downloadable, "note": d.note,
+                }
+                for d in library.DOC_TYPES
+            ],
+        }
+
+    # ------------------------------------------------------------ dashboard
+    def op_dashboard(self, limit: int = 12) -> dict[str, Any]:
+        audit_ok, audit_msg = self.engine.verify_audit()
+        return {
+            "work_queue": self.engine.work_queue(limit=int(limit)),
+            "review_queue": self.engine.review_queue(),
+            "reception": self.engine.reception_overview(),
+            "parity": self.engine.parity(),
+            "audit": {"ok": audit_ok, "message": audit_msg},
+            "numbering": self.engine.verify_numbering_chain(),
+            "monthly": self.engine.monthly_report(),
+            "system": self.engine.system_info(),
+            "identity": self.engine.identity_status(),
+            "depots": self.engine.search_depots("", limit=100),
+            "reminders": self.engine.reminders(),
+        }
+
+    # ------------------------------------------------------------ reception
+    def op_search_depots(
+        self, query: str = "", state: str = "", only_missing: bool = False, limit: int = 200
+    ) -> dict[str, Any]:
+        rows = self.engine.search_depots(
+            query=query, state=state or None, only_missing=bool(only_missing), limit=int(limit)
+        )
+        type_map = {t["id"]: t["label_ar"] for t in self.engine.types.all()}
+        for row in rows:
+            row["state_label"] = lifecycle.LABELS_AR.get(row["state"], row["state"])
+            row["type_label"] = type_map.get(row.get("type_acte_id"), "")
+        return {
+            "rows": rows,
+            "overview": self.engine.reception_overview(),
+            "reminders": self.engine.reminders(),
+        }
+
+    def op_create_depot(
+        self, party1: str, party2: str, type_label: str, declared_value: float = 0.0,
+        received_at: str = "", phone1: str = "", phone2: str = "", note: str = "", priority: int = 0,
+    ) -> dict[str, Any]:
+        if not (party1 or "").strip():
+            raise EngineError("اسم الطرف الأول مطلوب")
+        depot_id = self.engine.create_depot(
+            party1=party1.strip(), party2=(party2 or "").strip(), type_label=type_label.strip(),
+            declared_value=float(declared_value or 0), received_at=received_at or None,
+            phone1=(phone1 or "").strip(), phone2=(phone2 or "").strip(),
+            note=(note or "").strip(), priority=int(priority or 0),
+        )
+        return {"depot_id": depot_id, "view": self.op_depot_detail(depot_id=depot_id)}
+
+    def op_mark_document(self, depot_id: int, label: str, received: bool = True) -> dict[str, Any]:
+        self.engine.mark_document(int(depot_id), str(label), bool(received))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_attach_document(
+        self, depot_id: int, label: str, filename: str, content_b64: str, mime: str = ""
+    ) -> dict[str, Any]:
+        payload = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        res = self.engine.attach_document(
+            int(depot_id), str(label), str(filename), payload, mime=str(mime or "")
+        )
+        return {"attachment": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_detach_document(self, depot_id: int, label: str) -> dict[str, Any]:
+        self.engine.detach_document(int(depot_id), str(label))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_log_followup(
+        self, depot_id: int, kind: str = "call", contact: str = "", outcome: str = "",
+        note: str = "", next_action_at: str = "", channel: str = "",
+    ) -> dict[str, Any]:
+        fid = self.engine.log_followup(
+            int(depot_id), kind=str(kind), contact=str(contact), outcome=str(outcome),
+            note=str(note), next_action_at=str(next_action_at), channel=str(channel),
+        )
+        return {"followup_id": fid, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_index_acte(
+        self, depot_id: int, act_date: str = "", pages: int = 1, copies: int = 1,
+        value2: float = 0.0, monthly: float = 0.0, months: int = 0,
+    ) -> dict[str, Any]:
+        self.engine.index_acte(
+            int(depot_id), act_date=act_date or None, pages=int(pages or 1), copies=int(copies or 1),
+            value2=float(value2 or 0), monthly=float(monthly or 0), months=int(months or 0),
+        )
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    # ------------------------------------------------------------ depot / editor
+    def op_depot_detail(self, depot_id: int) -> dict[str, Any]:
+        did = int(depot_id)
+        view = self.engine.depot_view(did)
+        draft = view.get("draft")
+        has_draft = draft is not None
+        readiness = self.engine.draft_readiness(did) if has_draft else None
+        validation = self.engine.validate_variables(did) if has_draft else None
+        next_step = self.engine.next_step(did)
+        current_state = view["depot"]["state"]
+        transitions = []
+        for t in lifecycle.TRANSITIONS:
+            if t.source == current_state:
+                gate = self.engine.evaluate(did, t.target)
+                transitions.append({
+                    "source": t.source, "target": t.target,
+                    "target_label": lifecycle.LABELS_AR.get(t.target, t.target),
+                    "label": t.label_ar, "ok": gate.ok,
+                    "reasons": gate.reasons, "warnings": gate.warnings,
+                })
+        view["readiness"] = readiness
+        view["validation"] = validation
+        view["next_step"] = next_step
+        view["next_step_label"] = lifecycle.LABELS_AR.get(next_step, next_step) if next_step else ""
+        view["transitions"] = transitions
+        view["revisions"] = self.engine.revision_history(did) if view.get("acte") else []
+        view["snapshots"] = self.engine.snapshot_history(did, limit=50) if has_draft else []
+        view["followups"] = self.engine.followup_history(did)
+        view["timeline"] = self.engine.timeline(did, limit=80)
+        view["timeline_summary"] = self.engine.timeline_summary(did)
+        view["attachments_check"] = self.engine.verify_attachments(did)
+        view["archive_verify"] = self.engine.verify_archive_for(did) if view.get("archives") else None
+
+        if has_draft:
+            draft_id = int(draft["id"])
+            view["clause_meta"] = self.engine.settings.get_json(self._clause_meta_key(draft_id), {})
+            view["clause_rules"] = self.engine.settings.get_json(self._clause_rules_key(draft_id), {})
+            view["manual_excluded"] = self.engine.settings.get_json(f"draft.manual_excluded.{draft_id}", [])
+            if not draft.get("frozen"):
+                view["rule_hidden"] = self._sync_rule_exclusions(did, draft_id, draft["markdown"])
+            else:
+                rules = view["clause_rules"]
+                values = self.engine.variable_values(did)
+                _, view["rule_hidden"] = editor_ops.effective_exclusions(
+                    draft["markdown"], view["manual_excluded"], rules, values
+                )
+            view["party_bindings"] = party_registry.get_draft_bindings(self.engine, draft_id)
+            view["excluded"] = self.engine.exclusions(did)
+        else:
+            view["clause_meta"] = {}
+            view["clause_rules"] = {}
+            view["manual_excluded"] = []
+            view["rule_hidden"] = []
+            view["party_bindings"] = {}
+
+        installed = {r["key"]: r for r in self.engine.template_status() if r.get("status") == "INSTALLED"}
+        view["export_templates"] = [
+            {"key": d.key, "label": d.label, "group": d.group, "doc_type": d.doc_type}
+            for d in library.DOC_TYPES if d.key in installed
+        ]
+        view["modeles"] = [
+            {"id": m["id"], "label": m["label"], "type_acte_id": m["type_acte_id"], "markdown": m["markdown"]}
+            for m in self.engine.modeles.all()
+        ]
+        view["office"] = self.engine.office.get_office()
+        return view
+
+    def op_start_draft(self, depot_id: int, modele_id: int | None = None, markdown: str | None = None) -> dict[str, Any]:
+        mid = int(modele_id) if modele_id not in (None, "", 0) else None
+        self.engine.start_draft(int(depot_id), modele_id=mid, markdown=markdown)
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_save_draft(self, depot_id: int, markdown: str, reason: str = "") -> dict[str, Any]:
+        self.engine.save_draft(int(depot_id), str(markdown), reason=str(reason or "حفظ"))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_set_variable(self, depot_id: int, name: str, value: str, vtype: str | None = None) -> dict[str, Any]:
+        self._require_editable_draft(depot_id)
+        self.engine.set_variable(int(depot_id), str(name), str(value), vtype=vtype or None)
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_set_exclusions(self, depot_id: int, positions: list[int]) -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        draft_id = int(draft["id"])
+        clean = sorted({int(p) for p in positions})
+        self.engine.settings.set_json(f"draft.manual_excluded.{draft_id}", clean)
+        self._sync_rule_exclusions(int(depot_id), draft_id, draft["markdown"])
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    # ------------------------------------------------------------ Batch 1: clause & variable ops
+    def op_clause_add(self, depot_id: int, title: str, body: str = "", after_pos: int | None = None) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md = editor_ops.add_clause(draft["markdown"], str(title), str(body), after_pos=after_pos)
+        self.engine.save_draft(int(depot_id), md, reason=f"إضافة بند: {title}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_update(self, depot_id: int, pos: int, title: str | None = None, body: str | None = None) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md = editor_ops.update_clause(draft["markdown"], int(pos), title=title, body=body)
+        self.engine.save_draft(int(depot_id), md, reason=f"تعديل البند {int(pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_duplicate(self, depot_id: int, pos: int) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md = editor_ops.duplicate_clause(draft["markdown"], int(pos))
+        self.engine.save_draft(int(depot_id), md, reason=f"تكرار البند {int(pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_delete(self, depot_id: int, pos: int) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md = editor_ops.delete_clause(draft["markdown"], int(pos))
+        self.engine.save_draft(int(depot_id), md, reason=f"حذف البند {int(pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_move(self, depot_id: int, from_pos: int, to_pos: int) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md = editor_ops.move_clause(draft["markdown"], int(from_pos), int(to_pos))
+        self.engine.save_draft(int(depot_id), md, reason=f"إعادة ترتيب البند {int(from_pos) + 1} → {int(to_pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_set_meta(self, depot_id: int, pos: int, align: str = "right") -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        if align not in editor_ops.ALIGN_VALUES:
+            raise EngineError("محاذاة غير صالحة")
+        key = self._clause_meta_key(draft["id"])
+        meta = self.engine.settings.get_json(key, {})
+        meta[str(int(pos))] = {**(meta.get(str(int(pos))) or {}), "align": align}
+        self.engine.settings.set_json(key, meta)
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_clause_set_rule(
+        self, depot_id: int, pos: int, var: str = "", op: str = "nonempty", value: str = ""
+    ) -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        draft_id = int(draft["id"])
+        key = self._clause_rules_key(draft_id)
+        rules = self.engine.settings.get_json(key, {})
+        if not (var or "").strip():
+            rules.pop(str(int(pos)), None)
+        else:
+            if op not in editor_ops.RULE_OPS:
+                raise EngineError("عامل شرط غير مدعوم")
+            rules[str(int(pos))] = {"var": var.strip(), "op": op, "value": str(value or "")}
+        self.engine.settings.set_json(key, rules)
+        self._sync_rule_exclusions(int(depot_id), draft_id, draft["markdown"])
+        self.engine.audit.append("local", "clause.rule", "brouillon", draft_id, f"pos={pos}:{var}:{op}", "REQ-AUD-01")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_var_rename(self, depot_id: int, old_name: str, new_name: str) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        old_val_map = self.engine.variable_values(int(depot_id))
+        md, count = editor_ops.rename_variable(draft["markdown"], old_name, new_name)
+        if not count:
+            raise EngineError(f"المتغير «{old_name}» غير مستخدم في النص")
+        self.engine.save_draft(int(depot_id), md, reason=f"إعادة تسمية المتغير: {old_name} ← {new_name}")
+        if old_name in old_val_map:
+            self.engine.set_variable(int(depot_id), new_name.strip(), old_val_map[old_name])
+        return {"count": count, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_var_remove(self, depot_id: int, name: str, replace_with: str = "") -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        md, count = editor_ops.remove_variable(draft["markdown"], name, replace_with=str(replace_with or ""))
+        self.engine.save_draft(int(depot_id), md, reason=f"حذف المتغير: {name}")
+        return {"count": count, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_var_occurrences(self, depot_id: int, name: str) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        return {"items": editor_ops.variable_occurrences(draft["markdown"], name)}
+
+    def op_snapshot_view(self, depot_id: int, revision: int) -> dict[str, Any]:
+        return self.engine.snapshot_view(int(depot_id), int(revision))
+
+    def op_snapshot_diff(self, depot_id: int, from_rev: int, to_rev: int | None = None) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        before = self.engine.snapshot_view(int(depot_id), int(from_rev))["markdown"]
+        after = (
+            self.engine.snapshot_view(int(depot_id), int(to_rev))["markdown"]
+            if to_rev is not None
+            else draft["markdown"]
+        )
+        return editor_ops.structured_diff(before, after)
+
+    def op_restore_snapshot(self, depot_id: int, revision: int) -> dict[str, Any]:
+        self.engine.restore_snapshot(int(depot_id), int(revision))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    # ------------------------------------------------------------ Batch 2: grammar, tafqeet, linguist
+    def op_grammar_compute(
+        self, role_key: str, gender: str = "m", count: str = "singular",
+        grammatical_case: str = "nom", definite: bool = True,
+    ) -> dict[str, Any]:
+        return {
+            "word": arabic_linguist.inflect(role_key, gender=gender, count=count, grammatical_case=grammatical_case, definite=bool(definite)),
+            "phrase": arabic_linguist.agree_phrase(role_key, gender=gender, count=count, grammatical_case=grammatical_case, definite=bool(definite)),
+        }
+
+    def op_tafqeet(self, kind: str, value: str) -> dict[str, Any]:
+        return {"text": arabic_linguist.tafqeet(str(kind), str(value))}
+
+    def op_linguist_analyze(self, depot_id: int) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        bv = self.engine.brouillon_view(int(depot_id))
+        bindings = party_registry.get_draft_bindings(self.engine, int(draft["id"]))
+        return arabic_linguist.analyze(draft["markdown"], variables=bv["variables"], bound_roles=bindings)
+
+    def op_linguist_apply(
+        self, depot_id: int, suggestion_ids: list[str], confirmed_sensitive: bool = False
+    ) -> dict[str, Any]:
+        _, draft = self._require_draft(depot_id)
+        bv = self.engine.brouillon_view(int(depot_id))
+        updated, applied = arabic_linguist.apply_suggestions(
+            draft["markdown"], list(suggestion_ids),
+            confirmed_sensitive=bool(confirmed_sensitive),
+            variables=bv["variables"],
+        )
+        if applied:
+            self.engine.save_draft(int(depot_id), updated, reason=f"تطبيق {applied} اقتراحات من المساعد اللغوي")
+        return {"applied": applied, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    # ------------------------------------------------------------ Batch 3: parties & snapshots
+    def op_parties_list(self) -> dict[str, Any]:
+        rows = party_registry.list_parties(self.engine)
+        return {"rows": [{**r, "summary": party_registry.format_summary(r)} for r in rows]}
+
+    def op_party_save(self, payload: dict[str, Any], party_id: str | None = None) -> dict[str, Any]:
+        rec = party_registry.save_party(self.engine, dict(payload), party_id=party_id or None)
+        return {"party": rec, "rows": self.op_parties_list()["rows"]}
+
+    def op_party_delete(self, party_id: str) -> dict[str, Any]:
+        party_registry.delete_party(self.engine, str(party_id))
+        return {"rows": self.op_parties_list()["rows"]}
+
+    def op_party_bind(self, depot_id: int, party_id: str, var_name: str, role_label: str = "") -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        binding = party_registry.bind_party_to_variable(
+            self.engine, int(depot_id), int(draft["id"]), str(party_id), str(var_name), role_label=str(role_label or "")
+        )
+        return {"binding": binding, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_party_unbind(self, depot_id: int, var_name: str) -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        party_registry.unbind_party(self.engine, int(draft["id"]), str(var_name))
+        return {"view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    # ------------------------------------------------------------ Batch 4: DOCX import, templates, clauses, backup
+    def op_docx_import_preview(self, filename: str, content_b64: str, depot_id: int | None = None) -> dict[str, Any]:
+        payload = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        current_md = ""
+        if depot_id is not None:
+            acte = self.engine.actes.by_depot(int(depot_id))
+            draft = self.engine.brouillons.by_acte(acte["id"]) if acte else None
+            current_md = draft["markdown"] if draft else ""
+        return docx_import.parse_docx(payload, filename=str(filename), current_markdown=current_md)
+
+    def op_docx_import_apply(self, depot_id: int, markdown: str, filename: str = "import.docx") -> dict[str, Any]:
+        self.engine.save_draft(int(depot_id), str(markdown), reason=f"استيراد Word: {filename}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_modele_save(self, depot_id: int, label: str) -> dict[str, Any]:
+        """Save current draft structure as a reusable template (values stripped)."""
+        acte, draft = self._require_draft(depot_id)
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise EngineError("أدخل اسم القالب")
+        depot = self.engine.depot(int(depot_id))
+        type_row = self.engine.types.get(depot["type_acte_id"]) or {"label_ar": "عام"}
+        mid = self.engine.create_modele(type_row["label_ar"], clean_label, draft["markdown"])
+        self.engine.audit.append("local", "modele.create", "act_modele", mid, clean_label, "REQ-DATA-01")
+        return {"id": mid, "modeles": self.op_meta()["modeles"]}
+
+    def op_modele_delete(self, modele_id: int) -> dict[str, Any]:
+        mid = int(modele_id)
+        self.engine.modeles.delete(mid)
+        self.engine.audit.append("local", "modele.delete", "act_modele", mid, "deleted", "REQ-AUD-01")
+        return {"modeles": self.op_meta()["modeles"]}
+
+    def op_search_clauses(self, query: str = "", limit: int = 40) -> dict[str, Any]:
+        return {"rows": self.engine.search_clauses(str(query), limit=int(limit))}
+
+    def op_backup_create(self) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as td:
+            dest = pathlib.Path(td) / "matn-backup.zip"
+            info = self.engine.backup(dest, dest_is_zip=True)
+            data = dest.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            return {
+                "filename": "matn-contract-engine-backup.zip",
+                "mime": "application/zip",
+                "bytes": len(data),
+                "sha256": sha,
+                "info": info,
+                "content_b64": base64.b64encode(data).decode("ascii"),
+            }
+
+    def op_backup_verify(self, content_b64: str) -> dict[str, Any]:
+        raw = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        sha = hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            src = pathlib.Path(td) / "upload.zip"
+            src.write_bytes(raw)
+            try:
+                with zipfile.ZipFile(src) as zf:
+                    names = zf.namelist()
+            except zipfile.BadZipFile as exc:
+                raise EngineError("الملف المرفوع ليس أرشيف نسخة احتياطية صالحًا") from exc
+            return {
+                "ok": True,
+                "bytes": len(raw),
+                "sha256": sha,
+                "entries": len(names),
+                "sample": names[:10],
+            }
+
+    def op_audit_export(self, depot_id: int | None = None) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as td:
+            dest = pathlib.Path(td) / "audit.json"
+            self.engine.export_audit(dest, depot_id=int(depot_id) if depot_id else None)
+            data = dest.read_bytes()
+            return {
+                "filename": "matn-audit-export.json",
+                "mime": "application/json",
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "content_b64": base64.b64encode(data).decode("ascii"),
+            }
+
+    # ------------------------------------------------------------ lifecycle & approval
+    def op_advance(self, depot_id: int, target: str, force: bool = False, reason: str = "") -> dict[str, Any]:
+        self.engine.advance(int(depot_id), str(target), force=bool(force), reason=str(reason or ""))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_return_to_author(self, depot_id: int, reason: str) -> dict[str, Any]:
+        self.engine.return_to_author(int(depot_id), str(reason))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_approve(self, depot_id: int, signer: str = "local", notes: str = "") -> dict[str, Any]:
+        att = self.engine.approve(int(depot_id), signer=str(signer or "local"), notes=str(notes or ""))
+        return {"approval": att, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_open_new_revision(self, depot_id: int, reason: str, signer: str = "local") -> dict[str, Any]:
+        self.engine.open_new_revision(int(depot_id), str(reason), signer=str(signer or "local"))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    # ------------------------------------------------------------ export & integrations
+    def op_preview_report(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        payload, report = self.engine.render_preview(int(depot_id), str(template_key))
+        return {
+            "template_key": template_key, "bytes": len(payload),
+            "report": report.summary(),
+            "unresolved": sorted(set(report.unresolved)),
+            "empty": sorted(set(report.empty)),
+        }
+
+    def op_export_document(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        res = self.engine.export_document(int(depot_id), str(template_key))
+        return {"file": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_download_file(self, generated_id: int) -> dict[str, Any]:
+        row = self.engine.files.get(int(generated_id))
+        if not row:
+            raise EngineError("ملف غير موجود")
+        data = self.engine.open_file_bytes(int(generated_id))
+        return {
+            "id": row["id"],
+            "filename": row["original_name"] or f"{row['uuid']}.docx",
+            "mime": "application/pdf" if str(row["doc_type"]).endswith("_pdf")
+            else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "sha256": row["sha256"], "bytes": len(data),
+            "content_b64": base64.b64encode(data).decode("ascii"),
+        }
+
+    def op_record_registration(
+        self, depot_id: int, ref_no: str, ref_date: str, office_name: str, tax: float = 0.0, note: str = ""
+    ) -> dict[str, Any]:
+        self.engine.record_registration(int(depot_id), str(ref_no), str(ref_date), str(office_name), float(tax or 0), str(note))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_record_publication(
+        self, depot_id: int, ref_no: str, ref_date: str, conservancy: str, tax: float = 0.0, note: str = ""
+    ) -> dict[str, Any]:
+        self.engine.record_publication(int(depot_id), str(ref_no), str(ref_date), str(conservancy), float(tax or 0), str(note))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_deliver(self, depot_id: int, doc_kind: str, recipient: str, ref_no: str = "", note: str = "") -> dict[str, Any]:
+        self.engine.deliver(int(depot_id), str(doc_kind), str(recipient), ref_no=str(ref_no), note=str(note))
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_archive_package(self, depot_id: int) -> dict[str, Any]:
+        res = self.engine.archive_package(int(depot_id))
+        return {"archive": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    # ------------------------------------------------------------ library & settings
+    def op_library(self) -> dict[str, Any]:
+        statuses = {r["key"]: r for r in self.engine.template_status()}
+        parity = self.engine.parity()
+        rows = []
+        for d in library.DOC_TYPES:
+            st = statuses.get(d.key, {})
+            rows.append({
+                "key": d.key, "label": d.label, "group": d.group, "doc_type": d.doc_type,
+                "reference_path": d.reference_path or "", "note": d.note,
+                "status": st.get("status", "UNKNOWN"), "sha256": st.get("sha256", ""), "bytes": st.get("bytes", 0),
+            })
+        return {"parity": parity, "rows": rows}
+
+    def op_install_library(self) -> dict[str, Any]:
+        self.engine.install_library()
+        return self.op_library()
+
+    def op_template_report(self, key: str) -> dict[str, Any]:
+        return self.engine.template_report(str(key))
+
+    def op_settings(self) -> dict[str, Any]:
+        office = self.engine.office.get_office()
+        audit_ok, audit_msg = self.engine.verify_audit()
+        return {
+            "office": {
+                k: office.get(k, "")
+                for k in (
+                    "name_ar", "name_fr", "addr_ar", "addr_fr", "wilaya", "baladia",
+                    "tasjil_office", "tel", "fax", "mail", "num_pattern", "num_pad",
+                )
+            },
+            "identity": self.engine.identity_status(),
+            "followup_settings": self.engine.followup_settings(),
+            "system": self.engine.system_info(),
+            "encryption": self.engine.encryption_status(),
+            "audit": {"ok": audit_ok, "message": audit_msg},
+            "audit_entries": self.engine.audit_entries(limit=100),
+            "numbering": self.engine.verify_numbering_chain(),
+            "limits": self.engine.limits(),
+            "modeles": self.op_meta()["modeles"],
+        }
+
+    def op_save_office_identity(self, fields: dict[str, Any]) -> dict[str, Any]:
+        status = self.engine.save_office_identity(dict(fields))
+        return {"identity": status, "settings": self.op_settings()}
+
+    def op_set_followup_settings(self, stale_days: int = 7, reminder_days: int = 3, channel: str = "هاتف") -> dict[str, Any]:
+        updated = self.engine.set_followup_settings(
+            stale_days=int(stale_days), reminder_days=int(reminder_days), channel=str(channel)
+        )
+        return {"followup_settings": updated, "settings": self.op_settings()}
+
+
+def _serve_stdio(data_dir: pathlib.Path) -> None:
+    dispatcher = BridgeDispatcher(data_dir)
+    sys.stdout.write(json.dumps({"ready": True, "data_dir": str(data_dir)}) + "\n")
+    sys.stdout.flush()
+    try:
+        for line in sys.stdin:
+            raw = line.strip()
+            if not raw:
+                continue
+            try:
+                req = json.loads(raw)
+                resp = dispatcher.dispatch(str(req.get("method", "")), req.get("params") or {})
+                resp["id"] = req.get("id")
+            except Exception as exc:
+                resp = {"id": None, "ok": False, "error": f"خطأ بروتوكول: {exc}"}
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    finally:
+        dispatcher.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Matn <-> contract-engine JSON-RPC bridge")
+    parser.add_argument("--data-dir", default=str(ROOT / "data" / "ce"))
+    args = parser.parse_args()
+    _serve_stdio(pathlib.Path(args.data_dir))

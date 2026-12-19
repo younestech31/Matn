@@ -1,0 +1,81 @@
+"""Build Matn Desktop Web Shell into one offline, network-free HTML file.
+
+Reuses Matn's exact visual identity (src/ui.css, embedded Arabic fonts from
+src/fonts/, and crisp SVG icons from src/icons.js) with zero conflicting JS
+contract logic. All contract rules run in Python (contract-engine/core/ce).
+"""
+from __future__ import annotations
+
+import base64
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC = ROOT / "src"
+WEB = ROOT / "web"
+DIST = WEB / "dist" / "index.html"
+
+
+def inline_fonts() -> str:
+    chunks: list[str] = []
+    for family in ("amiri", "ibm"):
+        raw = (SRC / "fonts" / f"{family}.css").read_text("utf-8")
+
+        def replace_url(match: re.Match[str]) -> str:
+            item = SRC / "fonts" / match.group(1).split("/")[-1]
+            encoded = base64.b64encode(item.read_bytes()).decode("ascii")
+            return f"url(data:font/woff2;base64,{encoded})"
+
+        for face in re.findall(r"@font-face\s*\{.*?\}", raw, re.S):
+            paths = re.findall(r"url\(([^)]+)\)", face)
+            if len(paths) != 1:
+                continue
+            if not (SRC / "fonts" / paths[0].split("/")[-1]).is_file():
+                continue
+            chunks.append(re.sub(r"url\(([^)]+)\)", replace_url, face))
+    if len(chunks) != 12:
+        raise ValueError(f"Expected 12 embedded font faces, found {len(chunks)}")
+    for notice in sorted((SRC / "fonts").glob("*-OFL.txt")):
+        chunks.append(
+            "/* " + notice.name + "\n" + notice.read_text("utf-8").replace("*/", "* /") + "\n*/"
+        )
+    return "\n".join(chunks)
+
+
+def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
+    shell = (WEB / "shell.html").read_text("utf-8")
+    styles = "\n".join([
+        (SRC / "ui.css").read_text("utf-8"),
+        (WEB / "css" / "ce.css").read_text("utf-8"),
+    ])
+    scripts = "\n;\n".join([
+        (SRC / "icons.js").read_text("utf-8"),
+        (WEB / "js" / "bridge.js").read_text("utf-8"),
+        (WEB / "js" / "ui.js").read_text("utf-8"),
+        (WEB / "js" / "features.js").read_text("utf-8"),
+        (WEB / "js" / "app.js").read_text("utf-8"),
+    ])
+    if "</script" in scripts.lower():
+        raise ValueError("Script payload contains closing script tag")
+
+    html = shell
+    for marker, payload in [
+        ("FONTS", inline_fonts()),
+        ("STYLES", styles),
+        ("SCRIPTS", scripts),
+    ]:
+        tag = f"/*{marker}*/"
+        if html.count(tag) != 1:
+            raise ValueError(f"Missing marker {tag} in web/shell.html")
+        html = html.replace(tag, payload)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html, "utf-8")
+    return out_path
+
+
+if __name__ == "__main__":
+    dest = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DIST
+    built = build_web(dest)
+    print(f"Built {built.relative_to(ROOT)} ({built.stat().st_size:,} bytes)")
