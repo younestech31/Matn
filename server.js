@@ -281,8 +281,16 @@ function createMatnServer(options = {}) {
       if (!origin) throw new Error('missing origin');
       const parsed = new URL(origin);
       const host = (req.get('host') || '').trim().toLowerCase();
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin ||
-          !host || parsed.host.toLowerCase() !== host) throw new Error('origin mismatch');
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin || !host) {
+        throw new Error('invalid origin');
+      }
+      const hostMatches = parsed.host.toLowerCase() === host;
+      // A reverse proxy may replace Host. Browsers control Sec-Fetch-Site and
+      // forbid cross-origin scripts from setting it. The custom header prevents
+      // ordinary forms from using this fallback. Never trust X-Forwarded-Host.
+      const proxiedSameOriginBrowser = req.get('sec-fetch-site') === 'same-origin' &&
+        req.get('x-matn-request') === '1';
+      if (!hostMatches && !proxiedSameOriginBrowser) throw new Error('origin mismatch');
     } catch (_err) {
       res.status(403).json({ ok: false, error: 'مصدر الطلب مفقود أو غير مصرّح به' });
       return;

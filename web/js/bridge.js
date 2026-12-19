@@ -38,7 +38,7 @@
   }
 
   function authHeaders(extra) {
-    const headers = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
+    const headers = Object.assign({ 'Content-Type': 'application/json', 'X-Matn-Request': '1' }, extra || {});
     if (sessionToken) {
       headers.Authorization = `Bearer ${sessionToken}`;
     }
@@ -59,7 +59,7 @@
   async function setupAuth(passcode) {
     const res = await fetch('/api/auth/setup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Matn-Request': '1' },
       body: JSON.stringify({ passcode }),
     });
     const data = await res.json();
@@ -73,7 +73,7 @@
   async function loginAuth(passcode) {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Matn-Request': '1' },
       body: JSON.stringify({ passcode }),
     });
     const data = await res.json();
