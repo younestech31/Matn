@@ -12,6 +12,7 @@ async function startTempServer(opts = {}) {
   const srv = createMatnServer({
     dataDir: tmpDir,
     demoMode: Boolean(opts.demoMode),
+    publicOrigin: opts.publicOrigin,
   });
   await srv.startPythonBridge();
   const httpServer = http.createServer(srv.app);
@@ -238,4 +239,27 @@ test('same-origin browser requests work behind a proxy which rewrites Host', asy
     assert.equal((await post('/api/auth/logout', authorized, {})).status, 200);
     assert.equal((await post('/api/auth/login', browser, { passcode: 'office-pass-2026' })).status, 200);
   } finally { await t.close(); }
+});
+
+
+test('an explicitly configured public origin survives rewritten host and stripped fetch metadata', async () => {
+  const t = await startTempServer({ publicOrigin: 'https://office.example' });
+  const post = (origin) => fetch(`${t.baseUrl}/api/auth/setup`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) },
+    body: JSON.stringify({ passcode: 'office-pass-2026' }),
+  });
+  try {
+    assert.equal((await post('https://evil.example')).status, 403);
+    assert.equal((await post('https://office.example.evil.example')).status, 403);
+    assert.equal((await post('http://office.example')).status, 403);
+    assert.equal((await post()).status, 403);
+    assert.equal((await post('https://office.example')).status, 200);
+  } finally { await t.close(); }
+});
+
+test('configured public origin rejects unsafe or malformed values at startup', () => {
+  for (const publicOrigin of ['*', 'https://*.example.com', 'https://example.com/path',
+                              'https://user:pass@example.com', 'https://example.com/?x=y', 'null']) {
+    assert.throws(() => createMatnServer({ publicOrigin }), /MATN_PUBLIC_ORIGIN/);
+  }
 });
