@@ -78,12 +78,14 @@ DEMO_PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n
 
 class Engine:
     def __init__(self, data_dir: pathlib.Path | str | None = None,
-                 source_dir: pathlib.Path | str | None = None) -> None:
+                 source_dir: pathlib.Path | str | None = None,
+                 auto_vault: bool = False) -> None:
         self.data_dir = pathlib.Path(data_dir) if data_dir else app_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.source_dir = pathlib.Path(source_dir) if source_dir else (
             pathlib.Path(__file__).resolve().parents[2] / "assets" / "templates" / "source")
         self.lib_dir = self.data_dir / "library"
+        new_office = not any(self.data_dir.iterdir())
         self.db = Database(self.data_dir / "engine.db")
 
         self.keyring = crypto.Keyring(SettingsRepo(self.db))
@@ -93,6 +95,19 @@ class Engine:
         self.events: list[dict] = []
         self.office = OfficeRepo(self.db)
         self.settings = SettingsRepo(self.db)
+        self.auto_vault_status = "not_configured"
+        auto_id = self.settings.get("security.auto_vault.id")
+        auto_state = self.settings.get("security.auto_vault.state")
+        if auto_id and auto_state == "pending":
+            raise EngineError("إعداد تشفير المكتب لم يكتمل؛ البيانات لم تُحذف. تواصل مع الدعم قبل المتابعة")
+        if auto_id and self.keyring.configured:
+            from . import system_secrets
+            try:
+                self.keyring.unlock(system_secrets.load(auto_id))
+                self.auto_vault_status = "active"
+            except (system_secrets.SecretStoreUnavailable, crypto.CryptoError):
+                # Never fall back to plaintext after encryption was configured.
+                self.auto_vault_status = "locked"
         self.users = UserRepo(self.db)
         self.roles = RolePermissionRepo(self.db)
         self.types = TypeActeRepo(self.db)
@@ -118,7 +133,38 @@ class Engine:
         self.audit = AuditRepo(self.db)
         self.assistant = Assistant(self.settings, self.audit)
 
-        self.seed_baseline()
+        if not self.locked:
+            self.seed_baseline()
+        if auto_vault and new_office and not self.keyring.configured:
+            self._setup_auto_vault()
+        elif auto_vault and not self.keyring.configured:
+            self.auto_vault_status = "unavailable"
+
+    def _setup_auto_vault(self) -> None:
+        """Initialize a new office only; never migrate existing user data implicitly."""
+        import secrets
+        from . import system_secrets
+        if not crypto.HAVE_AESGCM:
+            self.auto_vault_status = "unavailable"
+            return
+        account = system_secrets.new_id()
+        recovery = secrets.token_urlsafe(32)
+        try:
+            system_secrets.store(account, recovery)
+        except system_secrets.SecretStoreUnavailable:
+            self.auto_vault_status = "unavailable"
+            return
+        # Persist the account before any encryption, so interruptions can never
+        # silently replace a key or cause encrypted data to be treated as plain.
+        self.settings.set("security.auto_vault.id", account)
+        self.settings.set("security.auto_vault.state", "pending")
+        try:
+            self.setup_encryption(recovery)
+            self.settings.set("security.auto_vault.recovery_pending", "1")
+            self.settings.set("security.auto_vault.state", "active")
+        except Exception as exc:
+            raise EngineError("تعذّر إكمال إعداد التشفير التلقائي؛ البيانات لم تُحذف. لا تعِد التهيئة قبل فحص الحالة") from exc
+        self.auto_vault_status = "active"
 
     # ------------------------------------------------------------------ setup
     def seed_baseline(self) -> None:
@@ -2612,6 +2658,8 @@ class Engine:
         الترتيب مقصود: التحقق أولًا، ثم إعادة لفّ مفتاح البيانات — فشل التحقق
         لا يترك الخزنة في حالة نصف مدوَّرة.
         """
+        if self.settings.get("security.auto_vault.id"):
+            raise EngineError("لا يمكن تغيير رمز الاسترداد من إعدادات الخزنة القديمة")
         if not self.keyring.configured:
             raise EngineError("التشفير غير مفعّل — لا عبارة مرور لتغييرها")
         if len((new or "").strip()) < 8:

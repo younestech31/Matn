@@ -63,10 +63,12 @@ class BridgeDispatcher:
         if demo_mode is None:
             demo_mode = os.environ.get("MATN_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
         self.demo_mode = bool(demo_mode)
-        self.engine = Engine(self.data_dir / "engine.db")
+        self.engine = Engine(self.data_dir / "engine.db", auto_vault=True)
         self._bootstrap()
 
     def _bootstrap(self) -> None:
+        if self.engine.locked:
+            return
         self.engine.seed_baseline()
         parity = self.engine.parity()
         if parity.get("installed", 0) < parity.get("extracted_files", 0):
@@ -786,6 +788,8 @@ class BridgeDispatcher:
             "signing_date_rule": self.engine.signing_date_rule(),
             "system": self.engine.system_info(),
             "encryption": self.engine.encryption_status(),
+            "auto_vault": self.engine.auto_vault_status,
+            "auto_managed": bool(self.engine.settings.get("security.auto_vault.id")),
             "idle_lock_minutes": self.engine.idle_lock_minutes(),
             "health": self.engine.health_check(),
             "pii_inventory": self.engine.pii_inventory(),
@@ -834,7 +838,25 @@ class BridgeDispatcher:
             "encryption": self.engine.encryption_status(),
             "idle_lock_minutes": self.engine.idle_lock_minutes(),
             "locked": bool(self.engine.locked),
+            "automatic": self.engine.auto_vault_status,
+            "auto_managed": bool(self.engine.settings.get("security.auto_vault.id")),
+            "recovery_pending": self.engine.settings.get("security.auto_vault.recovery_pending") == "1",
         }
+
+    def op_auto_recovery_code(self) -> dict[str, Any]:
+        from ce import system_secrets
+        if self.engine.locked or self.engine.settings.get("security.auto_vault.recovery_pending") != "1":
+            raise EngineError("رمز الاسترداد غير متاح")
+        account = self.engine.settings.get("security.auto_vault.id")
+        if not account:
+            raise EngineError("لا يوجد مفتاح استرداد تلقائي")
+        return {"recovery_code": system_secrets.load(account)}
+
+    def op_ack_auto_recovery(self) -> dict[str, Any]:
+        if self.engine.locked or self.engine.settings.get("security.auto_vault.recovery_pending") != "1":
+            raise EngineError("رمز الاسترداد غير متاح")
+        self.engine.settings.set("security.auto_vault.recovery_pending", "0")
+        return {"acknowledged": True}
 
     def op_set_idle_lock(self, minutes: int) -> dict[str, Any]:
         val = self.engine.set_idle_lock_minutes(int(minutes))
@@ -846,6 +868,15 @@ class BridgeDispatcher:
 
     def op_unlock_encryption(self, passphrase: str) -> dict[str, Any]:
         ok = self.engine.unlock_encryption(str(passphrase))
+        account = self.engine.settings.get("security.auto_vault.id")
+        if account and self.engine.settings.get("security.auto_vault.state") == "active":
+            from ce import system_secrets
+            try:
+                system_secrets.store(account, str(passphrase))
+                self.engine.auto_vault_status = "active"
+            except system_secrets.SecretStoreUnavailable:
+                self.engine.auto_vault_status = "manual"
+        self._bootstrap()
         return {"unlocked": ok, "security": self.op_security_status()}
 
     def op_lock_encryption(self) -> dict[str, Any]:
