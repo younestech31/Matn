@@ -2085,7 +2085,7 @@
               </form>
             </div>
 
-            ${enc.configured ? `<div class="ce-card">
+            ${enc.configured && !data.auto_managed ? `<div class="ce-card">
               <div class="ce-card-head">
                 <h2>${ic('scales', 18)}<span>الوصول إلى البيانات المشفّرة سابقًا</span></h2>
                 <span class="ce-tag ${!enc.unlocked ? 'warn' : 'ok'}">${!enc.unlocked ? 'مقفول بعبارة مرور' : 'مفتوح'}</span>
@@ -3065,6 +3065,8 @@
     };
   }
 
+  let plaintextWarningAccepted = false;
+
   async function startUnlockedApp() {
     // Old installations may already contain encrypted data; preserve access
     // without asking new offices to configure encryption.
@@ -3074,8 +3076,8 @@
       const root = document.getElementById('screenRoot');
       root.innerHTML = `
         <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
-          <h1>فتح البيانات المشفّرة سابقًا</h1>
-          <p class="explain">هذه البيانات محمية بعبارة مرور أُعدّت مسبقًا. أدخلها للوصول إلى ملفاتك.</p>
+          <h1>فتح البيانات المشفّرة</h1>
+          <p class="explain">${security.auto_managed ? 'تعذّر فتح مفتاح النظام تلقائيًا. أدخل رمز الاسترداد الذي حفظته لفتح البيانات؛ لن تُحوّل إلى بيانات غير مشفّرة.' : 'هذه البيانات محمية بعبارة مرور أُعدّت مسبقًا. أدخلها للوصول إلى ملفاتك.'}</p>
           <form id="legacyVaultUnlock" style="display:flex;flex-direction:column;gap:12px;">
             <label class="formlabel">عبارة المرور السابقة<input type="password" name="passphrase" required autocomplete="current-password" /></label>
             <div class="dialogError" id="legacyVaultError" hidden></div>
@@ -3096,6 +3098,40 @@
         }
       };
       form.querySelector('input').focus();
+      return;
+    }
+    if (security.recovery_pending) {
+      setChromeLocked(true);
+      const result = await CE.call('auto_recovery_code');
+      const root = document.getElementById('screenRoot');
+      root.innerHTML = `
+        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
+          <h1>احفظ رمز الاسترداد</h1>
+          <p class="explain">يُفتح المكتب تلقائيًا بمفتاح النظام. لاستعادة النسخ المشفّرة عند فقدان الجهاز، احفظ هذا الرمز خارج الجهاز في مكان آمن. لا يمكن استعادة البيانات المشفّرة دونه إذا فُقد مفتاح النظام.</p>
+          <p class="notice" dir="ltr" style="overflow-wrap:anywhere;user-select:all">${esc(result.recovery_code)}</p>
+          <form id="recoveryConfirm"><label class="formlabel"><input type="checkbox" required /> حفظت رمز الاسترداد في مكان آمن</label>
+          <div class="dialogError" id="recoveryError" hidden></div><button class="btn primary" type="submit">متابعة</button></form>
+        </div></div></div>`;
+      root.querySelector('#recoveryConfirm').onsubmit = async (event) => {
+        event.preventDefault();
+        try { await CE.call('ack_auto_recovery'); await startUnlockedApp(); }
+        catch (err) { const box = root.querySelector('#recoveryError'); box.textContent = err.message || String(err); box.hidden = false; }
+      };
+      return;
+    }
+    if (!security.encryption.configured && !plaintextWarningAccepted) {
+      setChromeLocked(true);
+      const root = document.getElementById('screenRoot');
+      root.innerHTML = `
+        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
+          <h1>تنبيه: البيانات غير مشفّرة</h1>
+          <p class="explain">لم يتوفر مفتاح تلقائي في مخزن النظام أو أن المكتب أُنشئ سابقًا دون تشفير. ستُحفظ الملفات والبيانات والنسخ الاحتياطية دون تشفير. احمِ الجهاز والنسخ، وفَعّل تشفير القرص.</p>
+          <button class="btn primary" type="button" id="continuePlain">فهمت، متابعة دون تشفير</button>
+        </div></div></div>`;
+      root.querySelector('#continuePlain').onclick = async () => {
+        plaintextWarningAccepted = true;
+        try { await startUnlockedApp(); } catch (err) { toast(err.message || String(err), 'error'); }
+      };
       return;
     }
     setChromeLocked(false);

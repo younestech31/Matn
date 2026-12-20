@@ -18,6 +18,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -638,6 +639,108 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertGreaterEqual(res["depot_id"], 1)
         again = self.bridge.dispatch("load_demo_data", {})
         self.assertFalse(again["ok"])
+
+
+class AutomaticVaultTest(unittest.TestCase):
+    def test_system_key_recovery_and_missing_store_are_safe(self) -> None:
+        from ce import crypto, system_secrets
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        secrets = {}
+        available = [True]
+        def store(account, value):
+            if not available[0]:
+                raise system_secrets.SecretStoreUnavailable("offline")
+            secrets[account] = value
+        def load(account):
+            if not available[0] or account not in secrets:
+                raise system_secrets.SecretStoreUnavailable("offline")
+            return secrets[account]
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(system_secrets, "store", side_effect=store), \
+             mock.patch.object(system_secrets, "load", side_effect=load):
+            path = pathlib.Path(td) / "office"
+            bridge = BridgeDispatcher(path)
+            try:
+                status = bridge.dispatch("security_status")["result"]
+                self.assertEqual(status["automatic"], "active")
+                self.assertTrue(status["encryption"]["configured"])
+                self.assertTrue(status["recovery_pending"])
+                code = bridge.dispatch("auto_recovery_code")["result"]["recovery_code"]
+                self.assertNotIn(code.encode(), (path / "engine.db" / "engine.db").read_bytes())
+                created = bridge.dispatch("create_depot", {"party1": "أحمد", "party2": "", "type_label": "بيع عقار"})
+                self.assertTrue(created["ok"], created)
+                depot_id = created["result"]["depot_id"]
+                backup = bridge.dispatch("backup_create")["result"]
+                self.assertTrue(backup["info"]["encrypted"])
+                restored = bridge.dispatch("backup_restore_check", {"content_b64": backup["content_b64"], "passphrase": code})
+                self.assertTrue(restored["ok"], restored)
+                self.assertTrue(bridge.dispatch("ack_auto_recovery")["ok"])
+                self.assertFalse(bridge.dispatch("auto_recovery_code")["ok"])
+                self.assertFalse(bridge.dispatch("rotate_passphrase", {"current": code, "new": "different-password"})["ok"])
+            finally:
+                bridge.close()
+            reopened = BridgeDispatcher(path)
+            try:
+                self.assertFalse(reopened.engine.locked)
+                self.assertEqual(reopened.engine.depot(depot_id)["party1"], "أحمد")
+            finally:
+                reopened.close()
+            available[0] = False
+            locked = BridgeDispatcher(path)
+            try:
+                self.assertTrue(locked.engine.locked)
+                self.assertFalse(locked.dispatch("create_depot", {"party1": "ب", "party2": "", "type_label": "بيع عقار"})["ok"])
+                unlocked = locked.dispatch("unlock_encryption", {"passphrase": code})
+                self.assertTrue(unlocked["ok"], unlocked)
+                self.assertEqual(locked.engine.depot(depot_id)["party1"], "أحمد")
+            finally:
+                locked.close()
+
+    def test_linux_secret_tool_passes_secret_via_stdin(self) -> None:
+        from ce import system_secrets
+        account = "a" * 32
+        results = [mock.Mock(returncode=0, stdout=""), mock.Mock(returncode=0, stdout="secret-value\n")]
+        with mock.patch.object(system_secrets.sys, "platform", "linux"), \
+             mock.patch.object(system_secrets.shutil, "which", return_value="/usr/bin/secret-tool"), \
+             mock.patch.object(system_secrets.subprocess, "run", side_effect=results) as run:
+            system_secrets.store(account, "secret-value")
+        store_call = run.call_args_list[0]
+        self.assertEqual(store_call.kwargs["input"], "secret-value")
+        self.assertNotIn("secret-value", store_call.args[0])
+        self.assertEqual(run.call_args_list[1].args[0][-1], account)
+
+    def test_interrupted_setup_never_reopens_as_plaintext(self) -> None:
+        from ce import crypto, system_secrets
+        from ce.service import Engine, EngineError
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        def interrupted(engine, recovery):
+            engine.keyring.setup(recovery)
+            raise RuntimeError("simulated interruption")
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(system_secrets, "store"), \
+             mock.patch.object(Engine, "setup_encryption", interrupted):
+            path = pathlib.Path(td) / "office"
+            with self.assertRaises(EngineError):
+                BridgeDispatcher(path)
+            with self.assertRaises(EngineError):
+                BridgeDispatcher(path)
+
+    def test_unavailable_store_warns_without_writing_key(self) -> None:
+        from ce import system_secrets
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            system_secrets, "store", side_effect=system_secrets.SecretStoreUnavailable("offline")
+        ):
+            bridge = BridgeDispatcher(pathlib.Path(td) / "office")
+            try:
+                status = bridge.dispatch("security_status")["result"]
+                self.assertEqual(status["automatic"], "unavailable")
+                self.assertFalse(status["encryption"]["configured"])
+                self.assertFalse(status["recovery_pending"])
+                self.assertTrue(bridge.dispatch("create_depot", {"party1": "أ", "party2": "", "type_label": "بيع عقار"})["ok"])
+            finally:
+                bridge.close()
 
 
 if __name__ == "__main__":

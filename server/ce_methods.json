@@ -86,5 +86,7 @@
   "setup_encryption",
   "unlock_encryption",
   "lock_encryption",
-  "rotate_passphrase"
+  "rotate_passphrase",
+  "auto_recovery_code",
+  "ack_auto_recovery"
 ]
