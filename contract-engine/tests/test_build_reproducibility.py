@@ -117,8 +117,7 @@ def test_tar_and_zip_builds_are_byte_identical_across_runs(tmp_path):
     tar_a = tmp_path / "a.tar.gz"
     tar_b = tmp_path / "b.tar.gz"
     bp.make_tar_gz(stage, tar_a, epoch)
-    tar_a.write_bytes(tar_a.read_bytes())
-    tar_b.write_bytes(tar_b.read_bytes())
+    bp.make_tar_gz(stage, tar_b, epoch)
     assert hashlib.sha256(tar_a.read_bytes()).hexdigest() == \
            hashlib.sha256(tar_b.read_bytes()).hexdigest(), "بناء TAR غير قابل لإعادة الإنتاج"
 
@@ -134,6 +133,7 @@ def test_builds_differ_when_epoch_differs(tmp_path):
     stage = _stage(tmp_path)
     first = tmp_path / "x.zip"
     second = tmp_path / "y.zip"
+    # ZIP يخزّن الوقت بدقة ثانيتين (DOS time) — الفرق هنا يوم كامل
     bp.make_zip(stage, first, 1_700_000_000)
     bp.make_zip(stage, second, 1_700_086_400)
     assert first.read_bytes() != second.read_bytes()
@@ -145,7 +145,7 @@ def test_epoch_defaults_to_commit_time_not_wall_clock(monkeypatch):
     monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
     first = bp.source_date_epoch()
     second = bp.source_date_epoch()
-    assert first == second, "الطابع الزمني لا يتغير بين نداءين — البصمة لن تُعاد"
+    assert first == second, "الطابع الزمني يتغير بين نداءين — البصمة لن تُعاد"
     monkeypatch.setenv("SOURCE_DATE_EPOCH", "1234567890")
     assert bp.source_date_epoch() == 1234567890
 
@@ -157,13 +157,13 @@ def test_manifest_has_no_wall_clock_field():
 
 
 def test_gzip_header_is_fixed_across_platforms():
-    """ترويسة gzip لا تحمل توقيتًا حيًّا ولا بايت نظام تشغيل مختلفًا."""
+    """ترويسة gzip لا تحمل توقيتًا حيًّا ولا بايت نظام تشغيل متغيرًا."""
     payload = b"hello world" * 100
     epoch = 1_700_000_000
     blob = bp.gzip_bytes(payload, epoch)
     assert blob[:3] == b"\x1f\x8b\x08"
-    assert blob[3] == 0, "FLG يجب أن يكون 0 (بلا اسم نظام)"
-    assert blob[4:8] == epoch.to_bytes(4, "little")
+    assert blob[3] == 0, "FLG يجب أن يكون 0 (بلا اسم ملف)"
+    assert blob[4:8] == epoch.to_bytes(4, "little"), "mtime يجب أن يكون epoch"
     assert blob[8] == 0 and blob[9] == 0xFF, "XFL/OS مثبتان (لا os.name)"
     import gzip as gz
     assert gz.decompress(blob) == payload
@@ -171,18 +171,12 @@ def test_gzip_header_is_fixed_across_platforms():
 
 def test_tar_gz_round_trips_with_modes(tmp_path):
     stage = _stage(tmp_path)
-    epoch = 1_700_000_000
-    stage.joinpath("tools/cli.py").chmod(0o755)
+    archive = tmp_path / "pkg.tar.gz"
+    bp.make_tar_gz(stage, archive, 1_700_000_000)
+    import tarfile
 
-    tar_a = tmp_path / "a.tar.gz"
-    tar_b = tmp_path / "b.tar.gz"
-    bp.make_tar_gz(stage, tar_a, epoch)
-    bp.make_tar_gz(stage, tar_b, epoch)
-    assert hashlib.sha256(tar_a.read_bytes()).hexdigest() == \
-           hashlib.sha256(tar_b.read_bytes()).hexdigest(), "بناء TAR غير قابل لإعادة الإنتاج"
-
-    zip_a = tmp_path / "a.zip"
-    zip_b = tmp_path / "b.zip"
-    bp.make_zip(stage, zip_a, epoch)
-    zip_a.write_bytes(zip_a.read_bytes())
-    zip_b.write_bytes(zip_b.read_bytes())
+    with tarfile.open(archive) as tar:
+        entry = tar.getmember("contract-engine/tools/cli.py")
+        assert entry.mode & 0o111, "صلاحية التنفيذ لم تُحفظ"
+        assert entry.mtime == 1_700_000_000
+        assert entry.uid == entry.gid == 0 and entry.uname == ""
