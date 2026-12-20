@@ -11,7 +11,7 @@ deliberate, versioned decision.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -116,34 +116,42 @@ def parse_amount(value) -> Decimal:
     return number.quantize(Decimal("0.01"))
 
 
-def number_to_words(n: int, grammatical_case: str = "nom") -> str:
-    """Arabic cardinal numbers, through 999 trillion."""
+def number_to_words(n: int, grammatical_case: str = "nom", with_numbers: bool = False) -> str:
+    """Arabic cardinal numbers, through 999 trillion.
+
+    ``with_numbers`` appends the digits in parentheses (``مائة وخمسة وعشرون (125)``).
+    """
     if grammatical_case not in {"nom", "gen"}:
         raise ValueError("حالة الإعراب غير مدعومة")
-    n = int(n)
-    if abs(n) > MAX_NUMBER:
+    original = int(n)
+    if abs(original) > MAX_NUMBER:
         raise ValueError("العدد يتجاوز الحد المدعوم للتفقيط")
-    if n < 0:
-        return "سالب " + number_to_words(-n, grammatical_case)
-    if not n:
-        return "صفر"
-    chunks = []
-    for scale, singular, dual, plural in (
-        (10**12, "تريليون", "تريليونان", "تريليونات"),
-        (10**9, "مليار", "ملياران", "مليارات"),
-        (10**6, "مليون", "مليونان", "ملايين"),
-        (1000, "ألف", "ألفان", "آلاف"),
-    ):
-        count, n = divmod(n, scale)
-        if count == 1:
-            chunks.append(singular)
-        elif count == 2:
-            chunks.append(dual[:-2] + "ين" if grammatical_case == "gen" else dual)
-        elif count:
-            chunks.append(_under_1000(count, grammatical_case) + " " + (plural if count <= 10 else singular))
-    if n:
-        chunks.append(_under_1000(n, grammatical_case))
-    return " و".join(chunks)
+    if original < 0:
+        text = "سالب " + number_to_words(-original, grammatical_case)
+    elif not original:
+        text = "صفر"
+    else:
+        rest = original
+        chunks = []
+        for scale, singular, dual, plural in (
+            (10**12, "تريليون", "تريليونان", "تريليونات"),
+            (10**9, "مليار", "ملياران", "مليارات"),
+            (10**6, "مليون", "مليونان", "ملايين"),
+            (1000, "ألف", "ألفان", "آلاف"),
+        ):
+            count, rest = divmod(rest, scale)
+            if count == 1:
+                chunks.append(singular)
+            elif count == 2:
+                chunks.append(dual[:-2] + "ين" if grammatical_case == "gen" else dual)
+            elif count:
+                chunks.append(_under_1000(count, grammatical_case) + " " + (plural if count <= 10 else singular))
+        if rest:
+            chunks.append(_under_1000(rest, grammatical_case))
+        text = " و".join(chunks)
+    if with_numbers:
+        text += f" ({original:,})"
+    return text
 
 
 def _currency_part(n: int, singular: str, dual: str, plural: str, grammatical_case: str = "nom", dual_gen: str | None = None) -> str:
@@ -178,8 +186,11 @@ def amount_to_words(value, currency: str = "دينار جزائري", with_numbe
 
 
 
-def area_to_words(value, grammatical_case: str = "nom") -> str:
-    """Square metres with hundredths expressed as square decimetres (1 m² = 100 dm²)."""
+def area_to_words(value, grammatical_case: str = "nom", with_numbers: bool = False) -> str:
+    """Square metres with hundredths expressed as square decimetres (1 m² = 100 dm²).
+
+    ``with_numbers`` appends the digits in parentheses (``(132.46 م²)``).
+    """
     if grammatical_case not in {"nom", "gen"}:
         raise ValueError("حالة الإعراب غير مدعومة")
     try:
@@ -195,14 +206,26 @@ def area_to_words(value, grammatical_case: str = "nom") -> str:
     if decimetres:
         parts.append(_currency_part(decimetres, "ديسيمتر مربع", "ديسيمتران مربعان", "ديسيمترات مربعة",
                                     grammatical_case, "ديسيمترين مربعين"))
-    return " و".join(parts)
+    text = " و".join(parts)
+    if with_numbers:
+        text += f" ({_fmt_area(area)} م²)"
+    return text
 
 def _fmt_amount(value) -> str:
     return f"{parse_amount(value):,.2f}".rstrip("0").rstrip(".")
 
 
-def date_to_words(value: date | str, day_ordinal: bool = True, grammatical_case: str = "nom") -> str:
-    """``2026-12-18`` → ``الثامن عشر ديسمبر عام ألفان وستة وعشرون``."""
+def _fmt_area(value) -> str:
+    return _fmt_amount(value)
+
+
+def date_to_words(value: date | str, day_ordinal: bool = True, grammatical_case: str = "nom",
+                  with_numbers: bool = False) -> str:
+    """``2026-12-18`` → ``الثامن عشر ديسمبر عام ألفان وستة وعشرون``.
+
+    ``with_numbers`` appends the ISO date in parentheses
+    (``الثامن عشر ديسمبر عام ألفان وستة وعشرون (2026-12-18)``).
+    """
     d = _as_date(value)
     if grammatical_case not in {"nom", "gen"}:
         raise ValueError("حالة الإعراب غير مدعومة")
@@ -211,11 +234,18 @@ def date_to_words(value: date | str, day_ordinal: bool = True, grammatical_case:
         for nominative, genitive in (("العشرون", "العشرين"), ("الثلاثون", "الثلاثين")):
             day = day.replace(nominative, genitive)
     year_words = number_to_words(d.year, grammatical_case)
-    return f"{day} {MONTHS[d.month - 1]} عام {year_words}"
+    text = f"{day} {MONTHS[d.month - 1]} عام {year_words}"
+    if with_numbers:
+        text += f" ({d.isoformat()})"
+    return text
 
 
-def year_to_words(value: date | str) -> str:
-    return number_to_words(_as_date(value).year)
+def year_to_words(value: date | str, with_numbers: bool = False) -> str:
+    d = _as_date(value)
+    text = number_to_words(d.year)
+    if with_numbers:
+        text += f" ({d.year})"
+    return text
 
 
 def day_month_to_words(value: date | str) -> str:
@@ -232,4 +262,17 @@ def day_month_year_with_digits(value: date | str) -> str:
 def _as_date(value: date | str) -> date:
     if isinstance(value, date):
         return value
-    return date.fromisoformat(str(value)[:10])
+    text = re.sub(r"\s+", "", normalize_digits(str(value)))
+    if len(text) > 10 and text[10] in "T ":
+        text = text[:10]  # ISO timestamp → date part
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError("تاريخ غير صالح — استعمل YYYY-MM-DD أو DD/MM/YYYY")
+
+
+def normalize_digits(text: str) -> str:
+    """Arabic-Indic / Persian digits → Western digits (for numeric parsing)."""
+    return str(text).translate(_DIGITS)

@@ -491,11 +491,17 @@ class BridgeDispatcher:
         }
 
     def op_tafqeet(self, kind: str, value: str, grammatical_case: str = "nom") -> dict[str, Any]:
+        from ce import letters
         result = {"text": arabic_linguist.tafqeet(str(kind), str(value), grammatical_case)}
         if kind == "amount":
-            from ce import letters
             result["normalized"] = f"{letters.parse_amount(value):,.2f}"
-            result["words"] = letters.amount_to_words(value, grammatical_case=grammatical_case)
+            result["words"] = letters.amount_to_words(value, with_numbers=True, grammatical_case=grammatical_case)
+        elif kind == "area":
+            result["words"] = letters.area_to_words(value, with_numbers=True, grammatical_case=grammatical_case)
+        elif kind == "date":
+            result["words"] = letters.date_to_words(str(value), with_numbers=True, grammatical_case=grammatical_case)
+        elif kind == "number":
+            result["words"] = arabic_linguist.tafqeet("number", str(value), grammatical_case)
         return result
 
     def op_linguist_analyze(self, depot_id: int) -> dict[str, Any]:

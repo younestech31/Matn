@@ -78,7 +78,7 @@ class Person:
                 "التسمية": self.legal_name,
                 "التسمية_فر": self.legal_name,
                 "المقر": self.legal_address,
-                "رأس_المال": letters.amount_to_words(self.capital),
+                "رأس_المال": letters.amount_to_words(self.capital, with_numbers=True),
                 "رأس_المال_رقم": f"{self.capital:,.2f}",
                 "السجل_رقم": self.rc_number,
                 "السجل_تاريخ": self.rc_date,
@@ -89,7 +89,8 @@ class Person:
                 "التعريف_الاحصائي": "",
                 "المدة": "",
             }
-        birth_words = letters.date_to_words(self.birth_date) if self.birth_date else ""
+        birth_words = (letters.date_to_words(self.birth_date, with_numbers=True)
+                       if self.birth_date else "")
         return {
             "تشريف": "السيد" if self.first_name else "",
             "اللقب": self.last_name,

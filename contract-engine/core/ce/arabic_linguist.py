@@ -136,18 +136,23 @@ def tafqeet(kind: str, raw_value: str, grammatical_case: str = "nom") -> str:
     if kind == "amount":
         return letters.amount_to_words(text, with_numbers=True, grammatical_case=grammatical_case)
     if kind == "area":
-        return letters.area_to_words(text, grammatical_case=grammatical_case)
+        return letters.area_to_words(text, with_numbers=True, grammatical_case=grammatical_case)
     if kind == "date":
         try:
-            return letters.date_to_words(text, grammatical_case=grammatical_case)
+            return letters.date_to_words(text, grammatical_case=grammatical_case, with_numbers=True)
         except ValueError as exc:
-            raise ValueError("تاريخ غير صالح — استعمل YYYY-MM-DD") from exc
+            raise ValueError("تاريخ غير صالح — استعمل YYYY-MM-DD أو DD/MM/YYYY") from exc
+    if kind == "year":
+        try:
+            return letters.year_to_words(text, with_numbers=True)
+        except ValueError as exc:
+            raise ValueError("تاريخ غير صالح — استعمل YYYY-MM-DD أو DD/MM/YYYY") from exc
     if kind == "number":
         val = letters.parse_decimal(text)
         if val != val.to_integral_value():
             raise ValueError("أدخل عددًا صحيحًا")
         val = int(val)
-        return letters.number_to_words(val, grammatical_case)
+        return letters.number_to_words(val, grammatical_case, with_numbers=True)
     raise ValueError(f"نوع تفقيط غير مدعوم: {kind}")
 
 

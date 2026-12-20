@@ -290,7 +290,7 @@
           </div>
           <div id="gtabTafqeet" hidden>
             <div class="ce-form-grid">
-              <label class="formlabel">نوع التحويل<select id="tfKind"><option value="amount">مبلغ مالي (دج)</option><option value="number">عدد</option><option value="area">مساحة (متر مربع)</option><option value="date">تاريخ (YYYY-MM-DD)</option></select></label>
+              <label class="formlabel">نوع التحويل<select id="tfKind"><option value="amount">مبلغ مالي (دج)</option><option value="number">عدد</option><option value="area">مساحة (متر مربع)</option><option value="date">تاريخ (YYYY-MM-DD أو DD/MM/YYYY)</option></select></label>
               <label class="formlabel">القيمة<input id="tfValue" placeholder="مثال: 2500000" dir="ltr" /></label>
               <label class="formlabel">الإعراب<select id="tfCase"><option value="nom">مرفوع (ثلاثون)</option><option value="gen">مجرور أو منصوب (ثلاثين)</option></select></label>
             </div>

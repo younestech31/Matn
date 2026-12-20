@@ -22,6 +22,11 @@ def test_date_parts():
     assert letters.year_to_words("2026-03-04").startswith("ألفان")
     assert "مارس" in letters.day_month_to_words("2026-03-04")
     assert letters.date_to_words("2026-03-04") == "الرابع مارس عام ألفان وستة وعشرون"
+    assert letters.date_to_words("2026-03-04", with_numbers=True) == "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)"
+    assert letters.date_to_words("04/03/2026", with_numbers=True) == "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)"
+    assert letters.date_to_words("٢٠٢٦/٠٣/٠٤", with_numbers=True) == "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)"
+    assert letters.year_to_words("2026-03-04", with_numbers=True) == "ألفان وستة وعشرون (2026)"
+    assert letters.number_to_words(125, with_numbers=True) == "مائة وخمسة وعشرون (125)"
     assert letters.date_to_words("1998-12-12") == "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون"
     assert letters.date_to_words("2026-12-22", grammatical_case="gen") == "الثاني والعشرين ديسمبر عام ألفين وستة وعشرين"
     assert letters.day_month_to_words("2026-03-04") == "الرابع مارس"
@@ -32,6 +37,8 @@ def test_date_parts():
     assert letters.area_to_words("2", "gen") == "مترين مربعين"
     assert letters.area_to_words("3") == "ثلاثة أمتار مربعة"
     assert letters.area_to_words("٠٫٥٠") == "خمسون ديسيمتر مربع"
+    assert letters.area_to_words("132.46", with_numbers=True) == "مائة واثنان وثلاثون متر مربع وستة وأربعون ديسيمتر مربع (132.46 م²)"
+    assert letters.area_to_words("2", "gen", with_numbers=True) == "مترين مربعين (2 م²)"
     assert letters.number_to_words(30, "gen") == "ثلاثين"
     assert letters.number_to_words(2212, "gen") == "ألفين ومائتين واثني عشر"
     assert letters.amount_to_words("2.02", grammatical_case="gen") == "دينارين جزائريين وسنتيمين"
@@ -92,11 +99,12 @@ def test_filter_and_authoring_share_one_variable():
     parsed = authoring.parse(md)
     assert [(v.name, v.occurrences) for v in parsed.variables] == [("الثمن", 4)]
     result = authoring.preview_markdown(md, {"الثمن": "1.50"})
-    assert result.count("1.50") >= 2
-    assert result.count("دينار جزائري واحد وخمسون سنتيم") == 2
+    assert result.count("1.50") == 2  # the two bare [الثمن] occurrences
+    assert result.count("(1.5 دج)") == 2  # every tafqeet filter renders words + digits
+    assert result.count("دينار جزائري واحد وخمسون سنتيم (1.5 دج)") == 2
     assert not authoring.unresolved_in(md, {"الثمن": "1.50"})
-    assert tokens.apply_filter("1,5", "amount_letters") == letters.amount_to_words("1.5")
-    assert tokens.apply_filter("1,5", "amount_words_with_digits").endswith("(1.5 دج)")
+    assert tokens.apply_filter("1,5", "amount_letters") == "دينار جزائري واحد وخمسون سنتيم (1.5 دج)"
+    assert tokens.apply_filter("1,5", "amount_letters") == tokens.apply_filter("1,5", "amount_words_with_digits")
     assert arabic_linguist.tafqeet("amount", "1,5").endswith("(1.5 دج)")
 
     renamed, count = editor_ops.rename_variable(md, "الثمن", "المبلغ")
@@ -104,3 +112,43 @@ def test_filter_and_authoring_share_one_variable():
     assert len(editor_ops.variable_occurrences(renamed, "المبلغ")) == 4
     assert editor_ops.remove_variable(renamed, "المبلغ")[1] == 4
     assert editor_ops.evaluate_rule({"var": "الثمن", "op": "gt", "value": "1,4"}, {"الثمن": "1,5"})
+
+
+@pytest.mark.parametrize("spec,value,expected", [
+    ("letters", "1,5", "دينار جزائري واحد وخمسون سنتيم (1.5 دج)"),
+    ("amount_letters", "1000.75", "ألف دينار جزائري وخمسة وسبعون سنتيم (1,000.75 دج)"),
+    ("amount_words_with_digits", "2 000 000,00", "مليونان دينار جزائري (2,000,000 دج)"),
+    ("date_letters", "1998-12-12", "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون (1998-12-12)"),
+    ("date_ar", "04/03/2026", "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)"),
+    ("date_words_with_digits", "٢٠٢٦/١٢/٢٢", "الثاني والعشرون ديسمبر عام ألفان وستة وعشرون (2026-12-22)"),
+    ("year_letters", "2026-03-04", "ألفان وستة وعشرون (2026)"),
+    ("area_letters", "132.46", "مائة واثنان وثلاثون متر مربع وستة وأربعون ديسيمتر مربع (132.46 م²)"),
+    ("area_words_with_digits", "0.01", "ديسيمتر مربع واحد (0.01 م²)"),
+    ("number_letters", "125", "مائة وخمسة وعشرون (125)"),
+    ("number_words_with_digits", "1,250", "ألف ومائتان وخمسون (1,250)"),
+])
+def test_every_tafqeet_filter_in_body_has_words_and_digits(spec, value, expected):
+    assert tokens.apply_filter(value, spec) == expected
+
+
+def test_tafqeet_filter_case_and_invalid_values():
+    assert tokens.apply_filter("2.02", "amount_letters=gen") == "دينارين جزائريين وسنتيمين (2.02 دج)"
+    assert tokens.apply_filter("2", "area_letters=gen") == "مترين مربعين (2 م²)"
+    for spec, value in (("amount_letters", "0.001"), ("date_letters", "abc"),
+                        ("area_letters", "-1"), ("area_letters", "1.001"),
+                        ("number_letters", "1.5"), ("year_letters", "2026-13-01")):
+        with pytest.raises(ValueError):
+            tokens.apply_filter(value, spec)
+
+
+def test_body_rendering_always_uses_words_with_digits():
+    md = ("# بند\nالمبلغ [الثمن|amount_letters] بتاريخ [التاريخ|date_letters] "
+          "بمساحة [المساحة|area_letters] وعدد [العدد|number_letters] وخامس [الثمن|amount_letters=gen].")
+    out = authoring.preview_markdown(md, {
+        "الثمن": "1,5", "التاريخ": "04/03/2026", "المساحة": "132.46", "العدد": "125",
+    })
+    assert "دينار جزائري واحد وخمسون سنتيم (1.5 دج)" in out
+    assert "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)" in out
+    assert "مائة واثنان وثلاثون متر مربع وستة وأربعون ديسيمتر مربع (132.46 م²)" in out
+    assert "مائة وخمسة وعشرون (125)" in out
+    assert out.count("(1.5 دج)") == 2
