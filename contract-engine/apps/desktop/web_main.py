@@ -35,9 +35,9 @@ if str(HERE) not in sys.path:
 from web_bridge import QtCEBridge  # noqa: E402
 from web_policy import (  # noqa: E402
     apply_web_settings,
+    connect_permission_denial,
     is_allowed_navigation_url,
     should_allow_popup,
-    should_grant_permission,
 )
 
 
@@ -61,6 +61,10 @@ class MatnWebEnginePage(QWebEnginePage):
         super().__init__(parent)
         self._trusted_html = pathlib.Path(trusted_html).resolve()
         apply_web_settings(self.settings(), QWebEngineSettings.WebAttribute)
+        self._permission_guard = connect_permission_denial(
+            self,
+            denied_policy=QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
+        )
 
     def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:  # noqa: N802
         if not is_main_frame:
@@ -69,14 +73,6 @@ class MatnWebEnginePage(QWebEnginePage):
 
     def createWindow(self, _win_type):  # noqa: N802
         return None if not should_allow_popup() else super().createWindow(_win_type)
-
-    def featurePermissionRequested(self, security_origin: QUrl, feature) -> None:  # noqa: N802
-        policy = (
-            QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
-            if should_grant_permission()
-            else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
-        )
-        self.setFeaturePermission(security_origin, feature, policy)
 
 
 class MatnWebWindow(QMainWindow):

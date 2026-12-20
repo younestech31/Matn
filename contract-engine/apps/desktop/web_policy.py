@@ -69,6 +69,37 @@ def should_grant_permission() -> bool:
     return False
 
 
+def connect_permission_denial(page, *, denied_policy=None) -> str:
+    """Connect permission denial to Qt's actual signal (not a virtual override).
+
+    Supports Qt 6.8+ ``permissionRequested`` (QWebEnginePermission.deny) first,
+    with fallback to Qt 6.6–6.7 ``featurePermissionRequested`` + ``setFeaturePermission``.
+    Returns the attached signal name: 'permissionRequested', 'featurePermissionRequested', or 'none'.
+    """
+    perm_sig = getattr(page, "permissionRequested", None)
+    if perm_sig is not None and callable(getattr(perm_sig, "connect", None)):
+        def _on_permission_requested(permission) -> None:
+            if should_grant_permission():
+                if hasattr(permission, "grant"):
+                    permission.grant()
+            elif hasattr(permission, "deny"):
+                permission.deny()
+
+        perm_sig.connect(_on_permission_requested)
+        return "permissionRequested"
+
+    feat_sig = getattr(page, "featurePermissionRequested", None)
+    if feat_sig is not None and callable(getattr(feat_sig, "connect", None)):
+        def _on_feature_permission_requested(security_origin, feature) -> None:
+            if not should_grant_permission() and denied_policy is not None:
+                page.setFeaturePermission(security_origin, feature, denied_policy)
+
+        feat_sig.connect(_on_feature_permission_requested)
+        return "featurePermissionRequested"
+
+    return "none"
+
+
 def apply_web_settings(settings_obj, web_attr_enum) -> list[str]:
     """Disable high-risk QWebEngineSettings flags when supported by the Qt version."""
     applied: list[str] = []

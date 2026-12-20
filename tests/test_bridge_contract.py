@@ -123,6 +123,58 @@ class WebEnginePolicyTest(unittest.TestCase):
             self.assertFalse(web_policy.should_allow_popup())
             self.assertFalse(web_policy.should_grant_permission())
 
+    def test_connect_permission_denial_wires_modern_and_legacy_qt_signals(self) -> None:
+        class FakeSignal:
+            def __init__(self) -> None:
+                self.slots: list = []
+
+            def connect(self, fn) -> None:
+                self.slots.append(fn)
+
+            def emit(self, *args) -> None:
+                for fn in self.slots:
+                    fn(*args)
+
+        class FakePermission:
+            def __init__(self) -> None:
+                self.denied = False
+                self.granted = False
+
+            def deny(self) -> None:
+                self.denied = True
+
+            def grant(self) -> None:
+                self.granted = True
+
+        # Qt 6.8+ modern permissionRequested signal
+        class ModernPage:
+            def __init__(self) -> None:
+                self.permissionRequested = FakeSignal()
+
+        modern = ModernPage()
+        self.assertEqual(web_policy.connect_permission_denial(modern), "permissionRequested")
+        perm = FakePermission()
+        modern.permissionRequested.emit(perm)
+        self.assertTrue(perm.denied)
+        self.assertFalse(perm.granted)
+
+        # Qt 6.6-6.7 legacy featurePermissionRequested signal
+        class LegacyPage:
+            def __init__(self) -> None:
+                self.featurePermissionRequested = FakeSignal()
+                self.decisions: list[tuple] = []
+
+            def setFeaturePermission(self, origin, feature, policy) -> None:  # noqa: N802
+                self.decisions.append((origin, feature, policy))
+
+        legacy = LegacyPage()
+        self.assertEqual(
+            web_policy.connect_permission_denial(legacy, denied_policy="DENIED"),
+            "featurePermissionRequested",
+        )
+        legacy.featurePermissionRequested.emit("file:///app", "camera")
+        self.assertEqual(legacy.decisions, [("file:///app", "camera", "DENIED")])
+
     def test_apply_web_settings_disables_all_supported_high_risk_flags(self) -> None:
         class FakeEnum:
             LocalContentCanAccessRemoteUrls = "local_remote"
