@@ -187,20 +187,38 @@ class MergeContext:
 # filters
 # --------------------------------------------------------------------------- #
 def apply_filter(value: Any, spec: str) -> str:
+    """Apply one filter to a value.
+
+    Every tafqeet filter inside a contract body produces **words + digits**:
+    ``amount_letters`` / ``amount_words_with_digits`` → ``ألف دينار جزائري (1,000 دج)``,
+    ``date_letters`` / ``date_ar`` / ``date_words_with_digits`` →
+    ``الرابع مارس عام ألفان وستة وعشرون (2026-03-04)``,
+    ``area_letters`` / ``area_words_with_digits`` → ``... (132.46 م²)``,
+    ``number_letters`` / ``number_words_with_digits`` → ``مائة وخمسة وعشرون (125)``.
+    ``grammatical_case=gen`` may be passed as the filter argument.
+    """
     kind, _, arg = spec.partition("=")
     kind = kind.strip()
+    case = arg.strip() or "nom"
+    if case not in {"nom", "gen"}:
+        raise ValueError("حالة الإعراب غير مدعومة")
     if kind == "money":
         return f"{letters.parse_amount(value):,.2f}"
     if kind == "int":
         return str(int(float(value)))
-    if kind in {"letters", "amount_letters"}:
-        return letters.amount_to_words(value)
-    if kind == "amount_words_with_digits":
-        return letters.amount_to_words(value, with_numbers=True)
-    if kind in {"date_ar", "date_letters"}:
-        return letters.date_to_words(str(value))
+    if kind in {"letters", "amount_letters", "amount_words_with_digits"}:
+        return letters.amount_to_words(value, with_numbers=True, grammatical_case=case)
+    if kind in {"date_ar", "date_letters", "date_words_with_digits"}:
+        return letters.date_to_words(str(value), grammatical_case=case, with_numbers=True)
     if kind == "year_letters":
-        return letters.year_to_words(str(value))
+        return letters.year_to_words(str(value), with_numbers=True)
+    if kind in {"area", "area_letters", "area_words_with_digits"}:
+        return letters.area_to_words(value, grammatical_case=case, with_numbers=True)
+    if kind in {"number_letters", "number_words_with_digits"}:
+        number = letters.parse_decimal(value)
+        if number != number.to_integral_value():
+            raise ValueError("أدخل عددًا صحيحًا")
+        return letters.number_to_words(int(number), case, with_numbers=True)
     if kind == "upper":
         return str(value).upper()
     if kind == "lower":

@@ -119,11 +119,15 @@ class ArabicLinguistTest(unittest.TestCase):
         self.assertIn("المشتريات", phrase)
         self.assertIn("إليهن", phrase)
 
-        self.assertTrue(arabic_linguist.tafqeet("number", "125"))
-        self.assertTrue(arabic_linguist.tafqeet("amount", "250000"))
-        self.assertEqual(arabic_linguist.tafqeet("date", "1998-12-12"), "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون")
-        self.assertEqual(arabic_linguist.tafqeet("area", "132.46", "gen"), "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع")
-        self.assertEqual(arabic_linguist.tafqeet("number", "30", "gen"), "ثلاثين")
+        self.assertEqual(arabic_linguist.tafqeet("number", "125"), "مائة وخمسة وعشرون (125)")
+        self.assertEqual(arabic_linguist.tafqeet("amount", "250000"), "مائتان وخمسون ألف دينار جزائري (250,000 دج)")
+        self.assertEqual(arabic_linguist.tafqeet("date", "1998-12-12"),
+                         "الثاني عشر ديسمبر عام ألف وتسعمائة وثمانية وتسعون (1998-12-12)")
+        self.assertEqual(arabic_linguist.tafqeet("date", "04/03/2026"),
+                         "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)")
+        self.assertEqual(arabic_linguist.tafqeet("area", "132.46", "gen"),
+                         "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع (132.46 م²)")
+        self.assertEqual(arabic_linguist.tafqeet("number", "30", "gen"), "ثلاثين (30)")
 
     def test_analyze_and_sensitive_confirmation(self) -> None:
         md = "# الدفع\nدفع  [اسم المشتري]  في في  العقد ،وبمبلغ [الثمن]."
@@ -224,8 +228,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         markdown = "# الثمن\n[الثمن] — [الثمن|amount_letters] — [الثمن|amount_words_with_digits]"
         preview = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown,
                              values={"الثمن": "1000.75"})["text"]
-        self.assertIn("1000.75", preview)
-        self.assertEqual(preview.count("ألف دينار جزائري وخمسة وسبعون سنتيم"), 2)
+        self.assertEqual(preview.count("ألف دينار جزائري وخمسة وسبعون سنتيم (1,000.75 دج)"), 2)
         changed = self._call("preview_draft_text", depot_id=depot_id, markdown=markdown,
                              values={"الثمن": "0.50"})["text"]
         self.assertIn("خمسون سنتيم", changed)
@@ -292,7 +295,10 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         t = self._call("tafqeet", kind="amount", value="15000")
         self.assertTrue(t["text"])
         area = self._call("tafqeet", kind="area", value="132.46", grammatical_case="gen")
-        self.assertEqual(area["text"], "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع")
+        self.assertEqual(area["text"], "مائة واثنين وثلاثين متر مربع وستة وأربعين ديسيمتر مربع (132.46 م²)")
+        self.assertTrue(area["words"].endswith("(132.46 م²)"))
+        date_res = self._call("tafqeet", kind="date", value="04/03/2026")
+        self.assertEqual(date_res["text"], "الرابع مارس عام ألفان وستة وعشرون (2026-03-04)")
 
         analysis = self._call("linguist_analyze", depot_id=depot_id)
         applicable = [s["id"] for s in analysis["suggestions"] if s["applicable"]]

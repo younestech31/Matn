@@ -711,9 +711,9 @@
                                 placeholder="أدخل القيمة…"
                                 ${isFrozen ? 'disabled' : ''}
                               />
-                              ${v.vtype === 'amount' ? `<div class="inline-hint" data-amount-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل مبلغًا لعرض التفقيط.'}</div><div class="inline-hint">لإدراج الحروف في نص البند: <code>[${esc(v.name)}|amount_letters]</code>، وللأرقام والحروف: <code>[${esc(v.name)}|amount_words_with_digits]</code></div>` : ''}
-                              ${v.vtype === 'amount' && state.editorMode === 'markdown' && !isFrozen ? `<button type="button" class="btn outline small" data-insert-amount-letters="${esc(v.name)}">إدراج المبلغ بالحروف في النص</button>` : ''}
-                              ${v.vtype === 'area' ? `<div class="inline-hint" data-area-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل المساحة بالمتر المربع لعرض التفقيط.'}</div>` : ''}
+                              ${v.vtype === 'amount' ? `<div class="inline-hint" data-amount-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل مبلغًا لعرض التفقيط.'}</div><div class="inline-hint">للتفقيط في نص البند (بالحروف والأرقام دائمًا): <code>[${esc(v.name)}|amount_words_with_digits]</code></div>` : ''}
+                              ${v.vtype === 'amount' && state.editorMode === 'markdown' && !isFrozen ? `<button type="button" class="btn outline small" data-insert-amount-letters="${esc(v.name)}">إدراج المبلغ بالحروف والأرقام في النص</button>` : ''}
+                              ${v.vtype === 'area' ? `<div class="inline-hint" data-area-preview="${esc(v.name)}">${v.value ? 'جارٍ التفقيط…' : 'أدخل المساحة بالمتر المربع لعرض التفقيط.'}</div><div class="inline-hint">للتفقيط في نص البند (بالحروف والأرقام دائمًا): <code>[${esc(v.name)}|area_words_with_digits]</code></div>` : ''}
                               ${hasErr ? `<div class="inline-hint">${esc(hasErr.message)}</div>` : ''}
                             </div>
                           `;
@@ -889,6 +889,19 @@
     `;
   }
 
+  // Every tafqeet filter in a contract body is rendered by Python as words + digits.
+  // The UI only asks the engine (`tafqeet`) — it never re-implements the wording.
+  function tafqeetKindForFilter(filter) {
+    const name = String(filter || '').split('=')[0].trim();
+    if (['letters', 'amount_letters', 'amount_words_with_digits'].includes(name)) return 'amount';
+    if (['date_ar', 'date_letters', 'date_words_with_digits', 'year_letters'].includes(name)) return 'date';
+    if (['area', 'area_letters', 'area_words_with_digits'].includes(name)) return 'area';
+    if (['number_letters', 'number_words_with_digits'].includes(name)) return 'number';
+    return '';
+  }
+  const TAFQEET_FILTERS = ['amount_letters', 'amount_words_with_digits', 'area_letters', 'area_words_with_digits',
+    'date_letters', 'date_words_with_digits', 'number_letters', 'number_words_with_digits'];
+
   function renderClauseBodyWithChips(body, varValueMap) {
     // Safe escaping + **bold** + interactive [variable] chips matching Matn's signature style
     const re = /(\[[^\[\]\n]{1,60}\]|\*\*[^*\n]+\*\*)/g;
@@ -905,11 +918,12 @@
         if (rawName.startsWith('وسم:')) {
           out += `<span class="chip refchip">${esc(rawName)}</span>`;
         } else {
-          const [name, filter] = rawName.split('|').map((x) => x.trim());
+          const [name, ...filterParts] = rawName.split('|').map((x) => x.trim());
+          const filter = (filterParts[0] || '').split('=')[0].trim();
           const val = String(varValueMap[name] || '').trim();
           const cls = val ? 'chip' : 'chip blank';
-          const monetary = ['amount_letters', 'amount_words_with_digits'].includes(filter);
-          out += `<button type="button" class="${cls}" data-chip-var="${esc(name)}" ${monetary ? `data-amount-chip="${esc(name)}" data-amount-filter="${esc(filter)}"` : ''} title="${esc(rawName)}">${esc(monetary && val ? 'جارٍ التفقيط…' : (val || rawName))}</button>`;
+          const filterKind = tafqeetKindForFilter(filter);
+          out += `<button type="button" class="${cls}" data-chip-var="${esc(name)}" ${filterKind ? `data-amount-chip="${esc(name)}" data-amount-filter="${esc(rawName)}" data-tafqeet-kind="${filterKind}"` : ''} title="${esc(rawName)}">${esc(filterKind && val ? 'جارٍ التفقيط…' : (val || rawName))}</button>`;
         }
       }
       last = re.lastIndex;
@@ -1202,7 +1216,7 @@
     root.querySelectorAll('[data-insert-amount-letters]').forEach((button) => {
       button.onclick = () => {
         if (!liveMd || isFrozen) return;
-        const token = `[${button.dataset.insertAmountLetters}|amount_letters]`;
+        const token = `[${button.dataset.insertAmountLetters}|amount_words_with_digits]`;
         liveMd.setRangeText(token, liveMd.selectionStart, liveMd.selectionEnd, 'end');
         liveMd.dispatchEvent(new Event('input', { bubbles: true }));
         liveMd.focus();
@@ -1224,9 +1238,9 @@
           try {
             const result = await CE.call('tafqeet', { kind: 'amount', value });
             if (current !== sequence) return;
-            preview.textContent = `القيمة المدخلة: ${value} — المنسقة: ${result.normalized} — بالحروف: ${result.words} (صالح)`;
+            preview.textContent = `القيمة المدخلة: ${value} — المنسقة: ${result.normalized} — بالحروف: ${result.text} (صالح)`;
             root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
-              if (chip.dataset.amountChip === inp.dataset.varInput) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
+              if (chip.dataset.amountChip === inp.dataset.varInput) chip.textContent = result.text;
             });
           } catch (err) {
             if (current !== sequence) return;
@@ -1250,18 +1264,22 @@
       const saved = (detail.variables || []).find((v) => v.name === name);
       const value = String(input ? input.value : (saved && saved.value) || '').trim();
       if (!value) return;
-      try {
-        const result = await CE.call('tafqeet', { kind: 'amount', value });
-        if (input && input.value.trim() !== value) return;
-        root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
-          if (chip.isConnected && chip.dataset.amountChip === name) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
-        });
-      } catch (_err) {
-        if (input && input.value.trim() !== value) return;
-        root.querySelectorAll('[data-amount-chip]').forEach((chip) => {
-          if (chip.isConnected && chip.dataset.amountChip === name) chip.textContent = 'مبلغ غير صالح';
-        });
+      const chips = Array.from(root.querySelectorAll('[data-amount-chip]')).filter((chip) => chip.dataset.amountChip === name);
+      const kinds = new Set(chips.map((chip) => chip.dataset.tafqeetKind || 'amount'));
+      const texts = new Map();
+      for (const kind of kinds) {
+        try {
+          const result = await CE.call('tafqeet', { kind, value });
+          texts.set(kind, result.text);
+        } catch (_err) {
+          texts.set(kind, null);
+        }
       }
+      if (input && input.value.trim() !== value) return;
+      chips.forEach((chip) => {
+        if (!chip.isConnected) return;
+        chip.textContent = texts.get(chip.dataset.tafqeetKind || 'amount') || 'قيمة غير صالحة';
+      });
     });
     root.querySelectorAll('[data-area-preview]').forEach((preview) => {
       const inp = Array.from(root.querySelectorAll('[data-var-input]')).find((el) => el.dataset.varInput === preview.dataset.areaPreview);
@@ -1274,7 +1292,7 @@
         timer = setTimeout(async () => {
           try {
             const result = await CE.call('tafqeet', { kind: 'area', value });
-            if (current === sequence) preview.textContent = `بالحروف: ${result.text}`;
+            if (current === sequence) preview.textContent = `بالحروف والأرقام: ${result.text}`;
           } catch (err) {
             if (current === sequence) preview.textContent = `قيمة غير صالحة: ${err.message}`;
           }
@@ -1294,14 +1312,22 @@
           const chips = Array.from(root.querySelectorAll('[data-amount-chip]')).filter((chip) => chip.dataset.amountChip === name);
           chips.forEach((chip) => { chip.textContent = value ? 'جارٍ التفقيط…' : name; });
           if (value) legacyTimer = setTimeout(async () => {
-            try {
-              const result = await CE.call('tafqeet', { kind: 'amount', value });
-              if (sequence === legacySequence) chips.forEach((chip) => {
-                if (chip.isConnected) chip.textContent = chip.dataset.amountFilter === 'amount_letters' ? result.words : result.text;
-              });
-            } catch (_err) {
-              if (sequence === legacySequence) chips.forEach((chip) => { if (chip.isConnected) chip.textContent = 'مبلغ غير صالح'; });
+            const kinds = new Set(chips.map((chip) => chip.dataset.tafqeetKind || 'amount'));
+            const texts = new Map();
+            for (const kind of kinds) {
+              try {
+                const result = await CE.call('tafqeet', { kind, value });
+                texts.set(kind, result.text);
+              } catch (_err) {
+                texts.set(kind, null);
+              }
             }
+            if (sequence !== legacySequence) return;
+            chips.forEach((chip) => {
+              if (!chip.isConnected) return;
+              const text = texts.get(chip.dataset.tafqeetKind || 'amount');
+              chip.textContent = text || 'قيمة غير صالحة';
+            });
           }, 300);
         }
         root.querySelectorAll('[data-chip-var]').forEach((chip) => {

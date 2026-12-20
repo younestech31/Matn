@@ -938,12 +938,13 @@ class Engine:
             "parties": f"بين {depot['party1']} و {depot['party2']}".strip(),
             "act_value": f"{declared_val:,.2f}",
             "declared_value": f"{declared_val:,.2f}",
-            "act_value_letters": letters.amount_to_words(declared_val),
+            "act_value_letters": letters.amount_to_words(declared_val, with_numbers=True),
             "prix_vente": letters.amount_to_words(declared_val, with_numbers=True),
-            "khoms_value": letters.amount_to_words(khoms),
-            "valeur_khoms": letters.amount_to_words(khoms),
+            "khoms_value": letters.amount_to_words(khoms, with_numbers=True),
+            "valeur_khoms": letters.amount_to_words(khoms, with_numbers=True),
             "total": f"{declared_val:,.2f} دج",
             "total_chiffre": f"{declared_val:,.2f}",
+            "numtolettre": letters.amount_to_words(declared_val, with_numbers=True),
             "totalLettre": letters.amount_to_words(declared_val, with_numbers=True),
             "today_date": today.strftime("%Y/%m/%d"),
             "today_iso": today.isoformat(),
@@ -961,8 +962,8 @@ class Engine:
                 "date_acte": _fmt_date(act_date),
                 "act_date": _fmt_date(act_date),
                 "date2lettre_acte": letters.day_month_year_with_digits(act_date),
-                "date2lettre_acte_only": letters.date_to_words(act_date),
-                "anne2lettre_acte": letters.year_to_words(act_date),
+                "date2lettre_acte_only": letters.date_to_words(act_date, with_numbers=True),
+                "anne2lettre_acte": letters.year_to_words(act_date, with_numbers=True),
                 "jourmois2lettre_acte": f"{letters.day_month_to_words(act_date)} "
                                         f"({_fmt_date(act_date)})",
             })
@@ -3183,17 +3184,27 @@ class Engine:
             if reason:
                 errors.append({"name": name, "vtype": vtype, "reason": reason,
                                "field": name, "message": VARIABLE_REASON_AR.get(reason, reason)})
-        # A monetary filter must be valid even when a legacy variable is typed text.
+        # A tafqeet filter must be valid even when a legacy variable is typed text.
+        filter_kinds = {
+            "letters": "amount", "amount_letters": "amount", "amount_words_with_digits": "amount",
+            "area": "area", "area_letters": "area", "area_words_with_digits": "area",
+            "date_ar": "date", "date_letters": "date", "date_words_with_digits": "date", "year_letters": "year",
+            "number_letters": "number", "number_words_with_digits": "number",
+        }
         for token in tokens.scan(draft["markdown"], syntaxes=("bracket",)).tokens:
-            if not any(f in {"letters", "amount_letters", "amount_words_with_digits"} for f in token.filters):
+            kinds = [filter_kinds[f.split("=", 1)[0].strip()] for f in token.filters
+                     if f.split("=", 1)[0].strip() in filter_kinds]
+            if not kinds:
                 continue
-            row = next ( (r for r in rows if r["name"] == token.name), None)
+            row = next((r for r in rows if r["name"] == token.name), None)
             if row and row["value"] and not any(e["name"] == token.name for e in errors):
                 try:
-                    letters.amount_to_words(row["value"])
+                    for spec in token.filters:
+                        if spec.split("=", 1)[0].strip() in filter_kinds:
+                            tokens.apply_filter(row["value"], spec)
                 except ValueError as exc:
                     errors.append({"name": token.name, "field": token.name, "vtype": row["vtype"],
-                                   "reason": "amount-filter", "message": str(exc)})
+                                   "reason": f"{kinds[0]}-filter", "message": str(exc)})
         return {"errors": errors, "warnings": warnings, "ok": not errors}
 
     def draft_readiness(self, depot_id: int) -> dict:
@@ -3428,6 +3439,11 @@ VARIABLE_REASON_AR = {
     "not-a-number": "ليست رقمًا صالحًا",
     "amount-precision": "المبلغ يتجاوز خانتين عشريتين",
     "amount-range": "المبلغ يتجاوز الحد المدعوم للتفقيط",
+    "amount-filter": "المبلغ غير صالح للتفقيط",
+    "area-filter": "المساحة غير صالحة للتفقيط",
+    "date-filter": "التاريخ غير صالح للتفقيط — استعمل YYYY-MM-DD أو DD/MM/YYYY",
+    "year-filter": "السنة غير صالحة للتفقيط",
+    "number-filter": "العدد غير صالح للتفقيط",
     "negative-amount": "المبلغ لا يكون سالبًا",
     "not-positive": "يجب أن تكون القيمة أكبر من صفر",
     "not-a-date": "تاريخ غير صالح — استعمل 2026-03-04 أو 04/03/2026",
