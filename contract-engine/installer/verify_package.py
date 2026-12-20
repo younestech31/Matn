@@ -29,7 +29,7 @@ import zipfile
 
 #: نقاط الدخول التي يجب أن تكون قابلة للتنفيذ في الحزمة
 ENTRY_POINTS = (
-    "apps/desktop/main.py",
+    "apps/desktop/web_main.py",
     "installer/install.sh",
     "installer/build_package.py",
     "installer/verify_package.py",

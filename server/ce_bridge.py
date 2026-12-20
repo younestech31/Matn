@@ -19,8 +19,11 @@ import tempfile
 import zipfile
 from typing import Any
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-CE_CORE = ROOT / "contract-engine" / "core"
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+_MONO_CORE = ROOT / "contract-engine" / "core"
+_PKG_CORE = ROOT.parent / "core"
+CE_CORE = _MONO_CORE if _MONO_CORE.is_dir() else _PKG_CORE
 if str(CE_CORE) not in sys.path:
     sys.path.insert(0, str(CE_CORE))
 
@@ -37,7 +40,7 @@ from ce import (  # noqa: E402
 from ce.service import Engine, EngineError  # noqa: E402
 
 # One explicit allowlist shared by HTTP and the local QWebChannel dispatcher.
-ALLOWED_CE_METHODS = frozenset(json.loads((ROOT / "server" / "ce_methods.json").read_text("utf-8")))
+ALLOWED_CE_METHODS = frozenset(json.loads((HERE / "ce_methods.json").read_text("utf-8")))
 
 
 def _plain(obj: Any) -> Any:
@@ -500,6 +503,8 @@ class BridgeDispatcher:
             result["words"] = letters.area_to_words(value, with_numbers=True, grammatical_case=grammatical_case)
         elif kind == "date":
             result["words"] = letters.date_to_words(str(value), with_numbers=True, grammatical_case=grammatical_case)
+        elif kind == "year":
+            result["words"] = letters.year_to_words(str(value), with_numbers=True)
         elif kind == "number":
             result["words"] = arabic_linguist.tafqeet("number", str(value), grammatical_case)
         return result

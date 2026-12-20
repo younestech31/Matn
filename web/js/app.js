@@ -894,13 +894,14 @@
   function tafqeetKindForFilter(filter) {
     const name = String(filter || '').split('=')[0].trim();
     if (['letters', 'amount_letters', 'amount_words_with_digits'].includes(name)) return 'amount';
-    if (['date_ar', 'date_letters', 'date_words_with_digits', 'year_letters'].includes(name)) return 'date';
+    if (['date_ar', 'date_letters', 'date_words_with_digits'].includes(name)) return 'date';
+    if (name === 'year_letters') return 'year';
     if (['area', 'area_letters', 'area_words_with_digits'].includes(name)) return 'area';
     if (['number_letters', 'number_words_with_digits'].includes(name)) return 'number';
     return '';
   }
   const TAFQEET_FILTERS = ['amount_letters', 'amount_words_with_digits', 'area_letters', 'area_words_with_digits',
-    'date_letters', 'date_words_with_digits', 'number_letters', 'number_words_with_digits'];
+    'date_letters', 'date_words_with_digits', 'year_letters', 'number_letters', 'number_words_with_digits'];
 
   function renderClauseBodyWithChips(body, varValueMap) {
     // Safe escaping + **bold** + interactive [variable] chips matching Matn's signature style

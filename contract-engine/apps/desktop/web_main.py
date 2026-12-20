@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Native PySide6 desktop window hosting Matn's HTML/CSS/JS shell over QWebChannel.
 
 Usage (requires PySide6 + PySide6-WebEngine + requirements.txt installed locally):
@@ -16,8 +17,12 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-WEB_DIST = ROOT / "web" / "dist" / "index.html"
+ENGINE_ROOT = HERE.parents[1]
+REPO_ROOT = HERE.parents[2]
+_MONO_WEB_DIST = REPO_ROOT / "web" / "dist" / "index.html"
+_PKG_WEB_DIST = ENGINE_ROOT / "desktop_runtime" / "web" / "dist" / "index.html"
+ROOT = REPO_ROOT if _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file() else ENGINE_ROOT
+WEB_DIST = _MONO_WEB_DIST if _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file() else _PKG_WEB_DIST
 
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))

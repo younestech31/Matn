@@ -587,7 +587,7 @@ def test_backup_without_encryption_is_explicitly_flagged(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_shipped_entry_points_are_executable():
     root = pathlib.Path(__file__).resolve().parents[1]
-    for rel in ("installer/install.sh", "apps/desktop/main.py", "tools/cli.py",
+    for rel in ("installer/install.sh", "apps/desktop/web_main.py", "tools/cli.py",
                 "tools/verify_library.py", "tools/screenshot_ui.py",
                 "tools/extract_library.py"):
         path = root / rel

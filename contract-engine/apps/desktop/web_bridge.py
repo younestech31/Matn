@@ -11,8 +11,11 @@ import sys
 
 from PySide6.QtCore import QObject, Slot
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]
-SERVER_DIR = ROOT / "server"
+ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+_MONO_SERVER = REPO_ROOT / "server"
+_PKG_SERVER = ENGINE_ROOT / "desktop_runtime" / "server"
+SERVER_DIR = _MONO_SERVER if (_MONO_SERVER / "ce_bridge.py").is_file() else _PKG_SERVER
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 

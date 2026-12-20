@@ -78,25 +78,85 @@ def source_date_epoch() -> int:
     return int(stamp or 0)
 
 
+def _extract_git_tar(repo_root: pathlib.Path, treeish: str, dest: pathlib.Path,
+                     paths: tuple[str, ...] = ()) -> None:
+    cmd = ["git", "archive", "--format=tar", treeish, *paths]
+    archive = subprocess.run(cmd, cwd=repo_root, check=True, capture_output=True).stdout
+    with tempfile.NamedTemporaryFile(suffix=".tar") as tmp:
+        tmp.write(archive)
+        tmp.flush()
+        with tarfile.open(tmp.name) as tar:
+            base = dest.resolve()
+            for member in tar.getmembers():
+                rel = pathlib.PurePosixPath(member.name)
+                if rel.is_absolute() or ".." in rel.parts:
+                    raise SystemExit("مسار غير آمن في الأرشيف")
+                if not (member.isfile() or member.isdir()):
+                    raise SystemExit("عنصر غير عادي في الأرشيف")
+                out = (base / member.name).resolve()
+                if out != base and base not in out.parents:
+                    raise SystemExit("مسار يخرج عن مجلد الاستخراج")
+                if hasattr(tarfile, "data_filter"):
+                    tar.extract(member, dest, filter="data")
+                elif member.isdir():
+                    out.mkdir(parents=True, exist_ok=True)
+                else:
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    src = tar.extractfile(member)
+                    out.write_bytes(src.read() if src else b"")
+                    out.chmod(member.mode & 0o777)
+
+
+def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> bool:
+    """Build and bundle unified web UI + bridge from HEAD into desktop_runtime/."""
+    tracked = subprocess.run(
+        ["git", "ls-tree", "--name-only", "HEAD"],
+        cwd=repo_root, check=True, capture_output=True, text=True,
+    ).stdout.splitlines()
+    if not {"web", "server", "src"}.issubset(set(tracked)):
+        return False
+
+    with tempfile.TemporaryDirectory() as td:
+        work = pathlib.Path(td)
+        _extract_git_tar(repo_root, "HEAD", work, ("web", "server", "src"))
+        build_script = work / "web" / "build_web.py"
+        if not build_script.is_file():
+            return False
+        built_html = work / "web" / "dist" / "index.html"
+        subprocess.run(
+            [sys.executable, str(build_script), str(built_html)],
+            cwd=work, check=True, capture_output=True, text=True,
+        )
+
+        runtime_web_dist = stage_dir / "desktop_runtime" / "web" / "dist"
+        runtime_server = stage_dir / "desktop_runtime" / "server"
+        runtime_web_dist.mkdir(parents=True, exist_ok=True)
+        runtime_server.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built_html, runtime_web_dist / "index.html")
+        for fname in ("ce_bridge.py", "ce_methods.json"):
+            src = work / "server" / fname
+            if src.is_file():
+                shutil.copy2(src, runtime_server / fname)
+    return True
+
+
 def stage(out: pathlib.Path) -> pathlib.Path:
-    """نسخة HEAD في مجلد مؤقت + مكتبة القوالب + الـmanifest."""
+    """نسخة HEAD في مجلد مؤقت + مكتبة القوالب + حزمة الواجهة الموحّدة + الـmanifest."""
     stage_dir = out / "stage" / PREFIX
     if stage_dir.parent.exists():
         shutil.rmtree(stage_dir.parent)
     stage_dir.parent.mkdir(parents=True, exist_ok=True)
     stage_dir.mkdir(parents=True)
 
-    archive = subprocess.run(["git", "archive", "--format=tar", "HEAD"],
-                             cwd=ROOT, check=True, capture_output=True).stdout
-    with tempfile.NamedTemporaryFile(suffix=".tar") as tmp:
-        tmp.write(archive)
-        tmp.flush()
-        with tarfile.open(tmp.name) as tar:
-            for member in tar.getmembers():
-                rel = pathlib.PurePosixPath(member.name)
-                if rel.is_absolute() or ".." in rel.parts:
-                    raise SystemExit("مسار غير آمن في الأرشيف")
-                tar.extract(member, stage_dir, filter="data")
+    repo_root = pathlib.Path(git("rev-parse", "--show-toplevel")).resolve()
+    root_resolved = ROOT.resolve()
+    if root_resolved != repo_root:
+        rel_root = root_resolved.relative_to(repo_root).as_posix()
+        _extract_git_tar(repo_root, f"HEAD:{rel_root}", stage_dir)
+        runtime_included = _stage_desktop_runtime(repo_root, stage_dir)
+    else:
+        _extract_git_tar(repo_root, "HEAD", stage_dir)
+        runtime_included = False
 
     templates = vp.template_manifest(TEMPLATES_DIR)
     if templates["files"] != EXPECTED_TEMPLATES:
@@ -119,6 +179,8 @@ def stage(out: pathlib.Path) -> pathlib.Path:
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     manifest = {
         "product": "contract-engine",
+        "entrypoint": "apps/desktop/web_main.py",
+        "runtime_included": runtime_included,
         "commit": git("rev-parse", "HEAD"),
         "commit_subject": git("log", "-1", "--pretty=%s"),
         "source_date_epoch": source_date_epoch(),
@@ -216,8 +278,12 @@ def build(out_dir: pathlib.Path) -> dict:
             "non_executable_entry_points": info["non_executable_entry_points"],
             "missing_entry_points": info["missing_entry_points"]}
         if not info["ok"]:
-            raise SystemExit(f"حزمة غير صالحة: {path.name} → "
-                             f"{info['non_executable_entry_points']}")
+            raise SystemExit(
+                f"حزمة غير صالحة: {path.name} → "
+                f"missing={info['missing_entry_points']} "
+                f"non_exec={info['non_executable_entry_points']} "
+                f"unsafe={info['unsafe_entries']}"
+            )
     shutil.rmtree(stage_dir.parent, ignore_errors=True)
     return report
 

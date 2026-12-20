@@ -67,15 +67,18 @@
 
 ```bash
 # متطلبات: Python 3.11+ (اختُبر على 3.13)
-python3 -m pip install -r requirements.txt      # PySide6 (+ خيارات PDF)
-python3 apps/desktop/main.py --data-dir ~/.local/share/contract-engine
+python3 -m pip install -r requirements.txt      # PySide6 + PySide6-Addons (+ خيارات PDF)
+python3 ../web/build_web.py                     # بناء الواجهة الموحّدة web/dist/index.html
+python3 apps/desktop/web_main.py --data-dir ~/.local/share/contract-engine
 ```
 
 بيانات تجريبية وهمية للتجربة:
 
 ```bash
-python3 apps/desktop/main.py --demo --data-dir /tmp/ce-demo
+MATN_DEMO_MODE=1 python3 apps/desktop/web_main.py --data-dir /tmp/ce-demo
 ```
+
+> ملاحظة: نقطة الدخول الرسمية هي `apps/desktop/web_main.py` مع الواجهة الموحّدة (`web/` عبر `QWebChannel` دون خادم HTTP — انظر `ADR-017`). الملف `apps/desktop/main.py` يبقى مرجعًا قديمًا (`legacy Qt widgets`) وليس مسار الإطلاق التجاري.
 
 سطر الأوامر (بلا واجهة):
 

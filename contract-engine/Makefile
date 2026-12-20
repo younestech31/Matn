@@ -1,14 +1,15 @@
 PY ?= python3
 DATA ?= /tmp/ce-dev
 
-.PHONY: help test deps-test check-env acceptance run demo cli library parity screenshots samples clean backup check dist
+.PHONY: help test deps-test check-env acceptance run demo run-legacy demo-legacy cli library parity screenshots samples clean backup check dist
 
 help:
 	@echo "make deps-test   - تثبيت متطلبات الاختبار (requirements-test.txt)"
 	@echo "make check-env   - فحص بيئة الاختبار (PySide6/pytest/cryptography)"
 	@echo "make test        - 477 اختبارًا (يفشل إن كانت البيئة ناقصة)"
-	@echo "make run         - تشغيل الواجهة"
-	@echo "make demo        - واجهة مع بيانات وهمية"
+	@echo "make run         - تشغيل الواجهة الموحّدة (web_main.py + web/dist)"
+	@echo "make demo        - الواجهة الموحّدة مع بيانات تجريبية"
+	@echo "make run-legacy  - الواجهة القديمة (Qt widgets للمراجعة فقط)"
 	@echo "make library     - تثبيت المكتبة والتحقق"
 	@echo "make parity      - تقرير المطابقة الحرفية"
 	@echo "make screenshots - لقطات الواجهة إلى docs/screenshots"
@@ -28,9 +29,15 @@ test: check-env
 	CE_STRICT_ENV=1 $(PY) -m pytest -q
 
 run:
-	$(PY) apps/desktop/main.py --data-dir $(DATA)
+	$(PY) apps/desktop/web_main.py --data-dir $(DATA)
 
 demo:
+	MATN_DEMO_MODE=1 $(PY) apps/desktop/web_main.py --data-dir $(DATA)
+
+run-legacy:
+	$(PY) apps/desktop/main.py --data-dir $(DATA)
+
+demo-legacy:
 	$(PY) apps/desktop/main.py --demo --data-dir $(DATA)
 
 library:

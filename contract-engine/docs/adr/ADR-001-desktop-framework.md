@@ -24,4 +24,6 @@
   في `docs/screenshots/` مُولَّدة آليًا.
 
 ## الأدلة
-`apps/desktop/main.py`، `apps/desktop/widgets.py`، `Makefile` (هدف `screenshots`).
+`apps/desktop/web_main.py`، `apps/desktop/web_bridge.py`، `Makefile` (هدفا `run` و`demo`)؛ أما `apps/desktop/main.py` و`apps/desktop/widgets.py` فتبقيان كواجهة مرجعية قديمة.
+
+> **تحديث (2026-12-19 — انظر [ADR-017](ADR-017-unified-web-shell-and-server-security.md)):** أصبحت نافذة **PySide6 `QWebEngineView` + `QWebChannel`** (`apps/desktop/web_main.py`) التي تعرض الحزمة المحلية `web/dist/index.html` دون خادم HTTP هي نقطة الدخول الرسمية الوحيدة لسطح المكتب.

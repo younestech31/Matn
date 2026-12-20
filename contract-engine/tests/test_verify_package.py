@@ -205,13 +205,13 @@ def test_repair_does_not_follow_symlink_or_touch_outside_file(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n")
         path.chmod(0o755)
-    target = root / "apps" / "desktop" / "main.py"
+    target = root / "apps" / "desktop" / "web_main.py"
     target.unlink()
     target.symlink_to(outside)
 
     report = vp.repair(root)
     assert report["ok"] is False, "الإصلاح ادّعى النجاح على رابط رمزي"
-    assert {item["path"] for item in report["refused"]} == {"apps/desktop/main.py"}
+    assert {item["path"] for item in report["refused"]} == {"apps/desktop/web_main.py"}
     assert outside.stat().st_mode & 0o777 == 0o644, "غُيّرت صلاحية ملف خارج الجذر"
     assert target.is_symlink(), "استُبدل الرابط الرمزي"
 
@@ -219,7 +219,7 @@ def test_repair_does_not_follow_symlink_or_touch_outside_file(tmp_path):
 def test_repair_refuses_symlinked_parent_directory(tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    victim = elsewhere / "main.py"
+    victim = elsewhere / "web_main.py"
     victim.write_text("#!/bin/sh\n")
     victim.chmod(0o644)
     root = tmp_path / "pkg"
@@ -462,13 +462,13 @@ def test_repair_refuses_hardlink_and_leaves_outside_file_untouched(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n")
         path.chmod(0o755)
-    target = root / "apps" / "desktop" / "main.py"
+    target = root / "apps" / "desktop" / "web_main.py"
     target.unlink()
     os.link(outside, target)
 
     report = vp.repair(root)
     assert report["ok"] is False, "الإصلاح قبل رابطًا صلبًا وادّعى النجاح"
-    assert {"path": "apps/desktop/main.py", "reason": "hardlink"} in report["refused"]
+    assert {"path": "apps/desktop/web_main.py", "reason": "hardlink"} in report["refused"]
     assert outside.stat().st_mode & 0o777 == 0o600, "غُيّرت صلاحية ملف خارج الحزمة"
     assert outside.stat().st_nlink == 2
     # بقية نقاط الدخول السليمة لا تتأثر بالرفض

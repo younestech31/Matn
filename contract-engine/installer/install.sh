@@ -25,9 +25,14 @@ echo "==> تثبيت المكتبة (17 قالبًا) والتحقق الحرف�
   echo "   تحذير: بعض القوالب غير موجودة في assets/templates/source"; }
 "$VENV/bin/python" "$SRC_DIR/tools/cli.py" --data-dir "$DATA_DIR" library >/dev/null
 
-echo "==> بناء حزمة الواجهة الموحّدة (web/dist/index.html)"
+echo "==> بناء أو التحقق من حزمة الواجهة الموحّدة (web/dist/index.html)"
 if [ -f "$ROOT_DIR/web/build_web.py" ]; then
   "$VENV/bin/python" "$ROOT_DIR/web/build_web.py" >/dev/null
+elif [ -f "$SRC_DIR/desktop_runtime/web/dist/index.html" ]; then
+  echo "   استخدام الحزمة المضمّنة: $SRC_DIR/desktop_runtime/web/dist/index.html"
+else
+  echo "خطأ: حزمة الواجهة الموحّدة غير موجودة (web/build_web.py أو desktop_runtime/web/dist/index.html)" >&2
+  exit 1
 fi
 
 echo "==> التحقق من توفر Qt WebEngine للواجهة الموحّدة"

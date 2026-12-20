@@ -1,5 +1,6 @@
 """Run Matn's independent local checks (legacy, unified web shell, bridge security, and parity)."""
 
+import os
 from pathlib import Path
 import argparse
 import hashlib
@@ -21,7 +22,9 @@ def sha(p: Path) -> str:
 
 def run(*args, cwd: Path = BASE) -> None:
     print(">", " ".join(map(str, args)), flush=True)
-    subprocess.run([str(x) for x in args], check=True, cwd=cwd)
+    env = os.environ.copy()
+    env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
+    subprocess.run([str(x) for x in args], check=True, cwd=cwd, env=env)
 
 
 def main() -> None:
@@ -70,6 +73,8 @@ def main() -> None:
         )
         run(sys.executable, "tests/test_engine.py")
         run(sys.executable, "tests/test_ce_parity.py")
+        run(sys.executable, "tests/test_web_e2e.py")
+        run(sys.executable, "contract-engine/tests/test_build_package_integration.py")
         run(sys.executable, "tests/ooxml_check.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if importlib.util.find_spec("pytest") is not None:
