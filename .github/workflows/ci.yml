@@ -28,7 +28,7 @@ jobs:
       - name: Install Qt runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1
+          sudo apt-get install -y libegl1 libgl1
 
       - name: Install Python test dependencies
         run: |

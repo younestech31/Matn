@@ -81,8 +81,8 @@ class AppLock:
         return self.settings.get(LOCK_ENABLED, "0") == "1"
 
     def set_password(self, password: str) -> None:
-        if len(password) < 6:
-            raise ValueError("كلمة المرور يجب أن تكون 6 أحرف على الأقل")
+        if len(password) < 8:  # يوافق حد عبارة مرور الخزنة في crypto.py
+            raise ValueError("كلمة المرور يجب أن تكون 8 أحرف على الأقل")
         if password.strip() != password:
             raise ValueError("لا تُقبل مسافات في بداية/نهاية كلمة المرور")
         self.settings.set(LOCK_KEY, hash_password(password))

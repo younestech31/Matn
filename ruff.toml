@@ -1,0 +1,8 @@
+# Ruff: مرحلة أولى تدريجية. تُفرض فقط قواعد الأخطاء الحقيقية:
+# أخطاء الصياغة (E9)، وأسماء غير معرّفة/استخدام خاطئ (F63, F7, F82).
+# قواعد النظافة (F401, F841, F811) تُفرض لاحقاً بعد تنظيف تدريجي.
+target-version = "py311"
+extend-exclude = ["matn-comparison", "study", "specs", "node_modules", "web/dist", "build", "dist"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]

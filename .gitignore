@@ -25,3 +25,6 @@ web/dist/
 .playwright-cli/
 check-output/
 sale-demo.docx
+
+# Lint cache
+.ruff_cache/
