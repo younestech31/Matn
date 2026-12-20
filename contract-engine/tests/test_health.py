@@ -9,10 +9,8 @@ from __future__ import annotations
 import json
 import pathlib
 
-import pytest
 
-from ce import lifecycle
-from ce.service import Engine, EngineError
+from ce.service import Engine
 
 PASS = "عبارة-مرور-قوية-777"
 
@@ -63,7 +61,7 @@ def test_health_check_names_the_broken_archive(tmp_path):
     engine.download_working_copy(depot)
     engine.approve(depot)
     engine.index_acte(depot, act_date="2026-03-04")
-    package = engine.archive_package(depot)
+    engine.archive_package(depot)
     # العبث بملف داخل الحزمة بعد الختم — عبر مسار مسجَّل في الأرشيف نفسه
     acte = engine.actes.by_depot(depot)
     victim = engine.archives.for_acte(acte["id"])[0]["rel_path"]

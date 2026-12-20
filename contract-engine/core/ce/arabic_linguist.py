@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import authoring, editor_ops, letters
+from . import editor_ops, letters
 
 ROLE_FORMS: dict[str, dict[str, dict[str, str]]] = {
     "seller": {

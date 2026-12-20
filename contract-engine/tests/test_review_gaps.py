@@ -119,7 +119,7 @@ def test_encrypted_backup_restores_byte_for_byte(engine, tmp_path):
     depot = prepared(engine)
     _approve_and_index(engine, depot)
     exported = engine.export_document(depot, "acte")
-    payload = engine.open_file_bytes(exported["id"])
+    engine.open_file_bytes(exported["id"])
     out = engine.backup(tmp_path / "snapshot.ceb")
     assert out["encrypted"] is True
     blob = pathlib.Path(out["path"]).read_bytes()

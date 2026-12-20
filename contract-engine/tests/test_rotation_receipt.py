@@ -15,7 +15,6 @@ import pathlib
 
 import pytest
 
-from ce import lifecycle
 from ce.service import Engine, EngineError
 
 PASS_OLD = "عبارة-قديمة-قوية-111"

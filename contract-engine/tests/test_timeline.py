@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import pytest
 
 from ce import lifecycle
 from ce.service import Engine

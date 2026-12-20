@@ -4,7 +4,6 @@ Uses Python standard library only (zipfile + xml.etree.ElementTree)."""
 from pathlib import Path
 import json
 import subprocess
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile

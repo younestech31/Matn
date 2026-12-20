@@ -6,7 +6,7 @@ import pytest
 from ce import library
 from ce.docx_engine import (MergeContext, MergeError, normalize_template, paragraph_text,
                             render, template_tokens)
-from ce.docx_engine import W_NS, w
+from ce.docx_engine import w
 from xml.etree import ElementTree as ET
 import io
 import zipfile

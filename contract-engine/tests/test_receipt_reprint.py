@@ -10,7 +10,6 @@ import pathlib
 
 import pytest
 
-from ce import lifecycle
 from ce.service import Engine, EngineError
 
 DRAFT = """# موضوع العقد

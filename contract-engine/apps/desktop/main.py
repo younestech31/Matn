@@ -19,11 +19,10 @@ from datetime import date, datetime
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 import time
-from PySide6.QtGui import QAction, QColor, QFont, QTextOption
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox,
                                QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QSizePolicy,
-                               QFormLayout, QFrame, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
                                QSpinBox, QSplitter, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout,
@@ -42,8 +41,8 @@ from ce.crypto import NO_PII_TABLES, PII_COLUMNS
 #: كل جدول مصنَّف: إمّا مختوم الأعمدة أو مُعلن خاليًا من البيانات الشخصية
 PII_LABELS = frozenset(PII_COLUMNS) | frozenset(NO_PII_TABLES)
 from startup import idle_should_lock, should_offer_wizard, unlock_at_launch  # noqa: E402
-from widgets import (Badge, Card, KpiTile, STATE_COLORS, button, mono, muted, row,  # noqa: E402
-                     set_rows, table, title)
+from widgets import (Badge, Card, KpiTile, STATE_COLORS, button, mono, muted,  # noqa: E402
+                     set_rows, table)
 
 QSS = """
 * { font-family: 'DejaVu Sans'; font-size: 12px; }
@@ -1711,7 +1710,6 @@ class LibraryPage(QWidget):
                          labels.get(row["status"], row["status"]),
                          f"{row['bytes']:,}", (row["file_sha256"] or "")[:16]])
         set_rows(self.tbl, rows)
-        header = self.tbl.horizontalHeader()
         for col in range(5):
             self.tbl.resizeColumnToContents(col)
 

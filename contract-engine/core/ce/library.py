@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import pathlib
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from .db import sha256_hex, utcnow
 

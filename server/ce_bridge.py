@@ -16,7 +16,6 @@ import os
 import pathlib
 import sys
 import tempfile
-import zipfile
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
