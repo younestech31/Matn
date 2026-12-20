@@ -4,15 +4,28 @@
   /**
    * Dual-transport client for contract-engine's BridgeDispatcher:
    *  - Desktop (PySide6 QWebEngineView): uses QWebChannel (zero HTTP server).
+   *    Prefers non-blocking invokeAsync + responseReady signal when available,
+   *    with automatic fallback to invoke().
    *  - Local/LAN HTTP server (Express): uses POST /api/ce with server-issued
    *    Bearer session token held strictly in JS memory (never localStorage/sessionStorage).
    */
   let qtBridgePromise = null;
+  let qtAsyncListenerAttached = false;
+  let qtRequestSeq = 0;
+  const qtPending = new Map();
   let sessionToken = '';
   let onUnauthorizedCb = null;
 
   function isQt() {
     return Boolean(g.qt && g.qt.webChannelTransport && typeof g.QWebChannel === 'function');
+  }
+
+  function makeBridgeError(data, fallbackMsg) {
+    const err = new Error((data && data.error) || fallbackMsg);
+    if (data && data.code) err.code = data.code;
+    if (data && data.kind) err.kind = data.kind;
+    if (data && data.api_version) err.apiVersion = data.api_version;
+    return err;
   }
 
   function detectQtBridge() {
@@ -23,7 +36,17 @@
       qtBridgePromise = new Promise((resolve) => {
         try {
           new g.QWebChannel(g.qt.webChannelTransport, (channel) => {
-            resolve(channel.objects && channel.objects.ceBridge ? channel.objects.ceBridge : null);
+            const obj = channel.objects && channel.objects.ceBridge ? channel.objects.ceBridge : null;
+            if (obj && !qtAsyncListenerAttached && obj.responseReady && typeof obj.responseReady.connect === 'function') {
+              obj.responseReady.connect((reqId, rawJson) => {
+                const entry = qtPending.get(String(reqId));
+                if (!entry) return;
+                qtPending.delete(String(reqId));
+                entry.resolve(rawJson);
+              });
+              qtAsyncListenerAttached = true;
+            }
+            resolve(obj);
           });
         } catch (_err) {
           resolve(null);
@@ -64,7 +87,7 @@
     });
     const data = await res.json();
     if (!res.ok || !data.ok) {
-      throw new Error((data && data.error) || 'تعذّر حفظ كلمة المرور المحلية');
+      throw makeBridgeError(data, 'تعذّر حفظ كلمة المرور المحلية');
     }
     sessionToken = String(data.token || '');
     return data;
@@ -78,7 +101,7 @@
     });
     const data = await res.json();
     if (!res.ok || !data.ok) {
-      throw new Error((data && data.error) || 'كلمة المرور غير صحيحة');
+      throw makeBridgeError(data, 'كلمة المرور غير صحيحة');
     }
     sessionToken = String(data.token || '');
     return data;
@@ -98,10 +121,22 @@
   }
 
   async function call(method, params) {
-    const payload = { method, params: params || {} };
+    const reqId = `matn-${++qtRequestSeq}`;
+    const payload = { id: reqId, method, params: params || {} };
     const qtObj = await detectQtBridge();
     let data;
-    if (qtObj && typeof qtObj.invoke === 'function') {
+    if (qtObj && qtAsyncListenerAttached && typeof qtObj.invokeAsync === 'function') {
+      const raw = await new Promise((resolve, reject) => {
+        qtPending.set(reqId, { resolve, reject });
+        try {
+          qtObj.invokeAsync(reqId, JSON.stringify(payload));
+        } catch (err) {
+          qtPending.delete(reqId);
+          reject(err);
+        }
+      });
+      data = JSON.parse(raw);
+    } else if (qtObj && typeof qtObj.invoke === 'function') {
       const raw = await new Promise((resolve, reject) => {
         try {
           qtObj.invoke(JSON.stringify(payload), resolve);
@@ -126,15 +161,15 @@
       if (res.status === 401) {
         sessionToken = '';
         if (onUnauthorizedCb) onUnauthorizedCb();
-        throw new Error((parsed && parsed.error) || 'انتهت الجلسة — أدخل كلمة المرور للمتابعة');
+        throw makeBridgeError(parsed, 'انتهت الجلسة — أدخل كلمة المرور للمتابعة');
       }
       if (!res.ok) {
-        throw new Error((parsed && parsed.error) || text || 'تعذّر الاتصال بمحرك Python');
+        throw makeBridgeError(parsed, text || 'تعذّر الاتصال بمحرك Python');
       }
       data = parsed;
     }
     if (!data || !data.ok) {
-      throw new Error((data && data.error) || 'رفض المحرك تنفيذ العملية');
+      throw makeBridgeError(data, 'رفض المحرك تنفيذ العملية');
     }
     return data.result;
   }

@@ -127,7 +127,7 @@ contract-engine/
 │   └── service.py           الواجهة الوحيدة: Engine
 ├── apps/desktop/            PySide6: 5 شاشات عربية RTL
 ├── tools/                   extract_library · cli · verify_library · screenshot
-├── tests/                   477 اختبارًا (بيانات وهمية فقط) + goldens
+├── tests/                   478 اختبارًا (بيانات وهمية فقط) + goldens
 ├── docs/                    ADRs · تتبّع · مطابقة المكتبة · أسئلة مفتوحة · لقطات
 ├── installer/               تثبيت محلي + قائمة .desktop
 └── assets/templates/        القوالب المستخرجة (خارج git) + manifest بالبصمات
@@ -171,7 +171,7 @@ contract-engine/
 python3 -m pip install -r requirements-test.txt   # بيئة الاختبار الموحّدة (مرة واحدة)
 python3 tools/check_env.py --strict                # هل يمكن جمع المجموعة كلها؟
 make test                                          # = الفحص أعلاه + CE_STRICT_ENV=1 + المجموعة
-python3 -m pytest -q                    # 477 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
+python3 -m pytest -q                    # 478 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
 python3 tools/verify_library.py         # 17/17 مطابقة حرفية
 python3 tools/cli.py --data-dir /tmp/ce check   # فحص تشغيلي (يفشل بلا تشفير)
 CE_PASSPHRASE=… python3 tools/cli.py --data-dir /tmp/ce check

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Native PySide6 desktop window hosting Matn's HTML/CSS/JS shell over QWebChannel.
 
-Usage (requires PySide6 + PySide6-WebEngine + requirements.txt installed locally):
+Enforces strict QWebEnginePage isolation via web_policy:
+  - Only loads the exact resolved local HTML bundle (blocks external URLs & other files).
+  - Blocks popups/new windows and denies all browser feature permissions.
+  - Disables remote access from local content, insecure content, and plugins.
+
+Usage (requires PySide6 + PySide6-Addons + requirements.txt installed locally):
     python contract-engine/apps/desktop/web_main.py
 """
 from __future__ import annotations
@@ -12,7 +17,7 @@ import sys
 
 from PySide6.QtCore import QFile, QIODevice, QUrl
 from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow
 
@@ -28,6 +33,12 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from web_bridge import QtCEBridge  # noqa: E402
+from web_policy import (  # noqa: E402
+    apply_web_settings,
+    is_allowed_navigation_url,
+    should_allow_popup,
+    should_grant_permission,
+)
 
 
 def _qwebchannel_script() -> QWebEngineScript:
@@ -43,23 +54,52 @@ def _qwebchannel_script() -> QWebEngineScript:
     return script
 
 
+class MatnWebEnginePage(QWebEnginePage):
+    """Restricted QWebEnginePage dedicated strictly to Matn's local desktop shell."""
+
+    def __init__(self, trusted_html: pathlib.Path, parent=None) -> None:
+        super().__init__(parent)
+        self._trusted_html = pathlib.Path(trusted_html).resolve()
+        apply_web_settings(self.settings(), QWebEngineSettings.WebAttribute)
+
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:  # noqa: N802
+        if not is_main_frame:
+            return False
+        return is_allowed_navigation_url(url.toString(), self._trusted_html)
+
+    def createWindow(self, _win_type):  # noqa: N802
+        return None if not should_allow_popup() else super().createWindow(_win_type)
+
+    def featurePermissionRequested(self, security_origin: QUrl, feature) -> None:  # noqa: N802
+        policy = (
+            QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+            if should_grant_permission()
+            else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
+        )
+        self.setFeaturePermission(security_origin, feature, policy)
+
+
 class MatnWebWindow(QMainWindow):
     def __init__(self, data_dir: pathlib.Path, html_path: pathlib.Path) -> None:
         super().__init__()
         self.setWindowTitle("مَتْن — محرّر العقود")
         self.resize(1380, 860)
 
+        resolved_html = pathlib.Path(html_path).resolve()
+        self.html_path = resolved_html
+        self.data_dir = pathlib.Path(data_dir)
+
         self.view = QWebEngineView(self)
-        self.page = QWebEnginePage(self.view)
+        self.page = MatnWebEnginePage(resolved_html, self.view)
         self.page.scripts().insert(_qwebchannel_script())
         self.view.setPage(self.page)
 
         self.channel = QWebChannel(self.page)
-        self.bridge = QtCEBridge(data_dir, self)
+        self.bridge = QtCEBridge(self.data_dir, self)
         self.channel.registerObject("ceBridge", self.bridge)
         self.page.setWebChannel(self.channel)
 
-        self.view.load(QUrl.fromLocalFile(str(html_path.resolve())))
+        self.view.load(QUrl.fromLocalFile(str(resolved_html)))
         self.setCentralWidget(self.view)
 
     def closeEvent(self, event) -> None:  # noqa: N802

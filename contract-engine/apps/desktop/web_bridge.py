@@ -1,44 +1,65 @@
 """PySide6 QWebChannel adapter exposing Matn's BridgeDispatcher with zero HTTP server.
 
-Honors ADR-001: offline single-user Qt 6 desktop application — no FastAPI,
-no Flask, no open localhost port, no external network access.
+Uses a dedicated single-thread worker (SerialBridgeWorker) so:
+  - SQLite/Engine connections stay strictly thread-local.
+  - Heavy DOCX/backup/restore calls do not freeze the Qt UI thread when called
+    via ``invokeAsync(request_id, raw_json)`` + ``responseReady`` signal.
+  - ``invoke(raw_json)`` remains available for synchronous compatibility.
 """
 from __future__ import annotations
 
-import json
 import pathlib
 import sys
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, Signal, Slot
 
+HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 _MONO_SERVER = REPO_ROOT / "server"
 _PKG_SERVER = ENGINE_ROOT / "desktop_runtime" / "server"
 SERVER_DIR = _MONO_SERVER if (_MONO_SERVER / "ce_bridge.py").is_file() else _PKG_SERVER
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from ce_bridge import BridgeDispatcher  # noqa: E402
+from bridge_worker import SerialBridgeWorker  # noqa: E402
+from ce_bridge import (  # noqa: E402
+    ERROR_INTERNAL,
+    ERROR_INVALID_REQUEST,
+    BridgeDispatcher,
+    error_envelope,
+    parse_and_validate_request,
+)
 
 
 class QtCEBridge(QObject):
     """Exposed to JavaScript as ``channel.objects.ceBridge``."""
 
+    responseReady = Signal(str, str)
+
     def __init__(self, data_dir: pathlib.Path | str, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.dispatcher = BridgeDispatcher(data_dir)
+        self._data_dir = pathlib.Path(data_dir)
+        self._worker = SerialBridgeWorker(
+            factory=lambda: BridgeDispatcher(self._data_dir),
+            parse_request=parse_and_validate_request,
+            error_envelope=error_envelope,
+            error_codes={
+                "invalid_request": ERROR_INVALID_REQUEST,
+                "internal": ERROR_INTERNAL,
+            },
+        )
+
+    @Slot(str, str)
+    def invokeAsync(self, request_id: str, raw_json: str) -> None:  # noqa: N802
+        req_id = str(request_id or "")
+        self._worker.submit(raw_json, lambda payload: self.responseReady.emit(req_id, payload))
 
     @Slot(str, result=str)
     def invoke(self, raw_json: str) -> str:
-        try:
-            req = json.loads(raw_json)
-            method = str(req.get("method", ""))
-            params = req.get("params") or {}
-            resp = self.dispatcher.dispatch(method, params)
-        except Exception as exc:
-            resp = {"ok": False, "error": f"خطأ جسر سطح المكتب: {exc}"}
-        return json.dumps(resp, ensure_ascii=False)
+        return self._worker.call_sync(raw_json)
 
     def close(self) -> None:
-        self.dispatcher.close()
+        self._worker.close()

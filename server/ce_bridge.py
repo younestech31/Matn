@@ -42,6 +42,80 @@ from ce.service import Engine, EngineError  # noqa: E402
 # One explicit allowlist shared by HTTP and the local QWebChannel dispatcher.
 ALLOWED_CE_METHODS = frozenset(json.loads((HERE / "ce_methods.json").read_text("utf-8")))
 
+API_VERSION = "1.0"
+MAX_REQUEST_BYTES = 16 * 1024 * 1024  # 16 MiB cap for JSON-RPC payloads (incl. base64 DOCX/backup)
+
+ERROR_INVALID_REQUEST = "INVALID_REQUEST"
+ERROR_PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
+ERROR_UNKNOWN_METHOD = "UNKNOWN_METHOD"
+ERROR_INVALID_PARAMS = "INVALID_PARAMS"
+ERROR_LOCKED = "LOCKED"
+ERROR_ENGINE_ERROR = "ENGINE_ERROR"
+ERROR_INTERNAL = "INTERNAL_ERROR"
+
+ERROR_CODES = (
+    ERROR_INVALID_REQUEST,
+    ERROR_PAYLOAD_TOO_LARGE,
+    ERROR_UNKNOWN_METHOD,
+    ERROR_INVALID_PARAMS,
+    ERROR_LOCKED,
+    ERROR_ENGINE_ERROR,
+    ERROR_INTERNAL,
+)
+
+# Methods allowed when the vault is locked so the user can inspect status or unlock.
+_UNLOCK_ALLOWED_METHODS = frozenset({
+    "meta",
+    "security_status",
+    "unlock_encryption",
+    "lock_encryption",
+})
+
+
+class RequestValidationError(ValueError):
+    """Raised when a raw JSON-RPC request violates the Matn bridge contract."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def error_envelope(code: str, message: str, kind: str = "protocol", req_id: Any = None) -> dict[str, Any]:
+    env: dict[str, Any] = {
+        "ok": False,
+        "api_version": API_VERSION,
+        "code": code,
+        "kind": kind,
+        "error": message,
+    }
+    if req_id is not None:
+        env["id"] = req_id
+    return env
+
+
+def parse_and_validate_request(raw_json: str, max_bytes: int = MAX_REQUEST_BYTES) -> tuple[str, dict[str, Any], Any]:
+    """Validate raw JSON text against the typed bridge envelope before dispatch."""
+    if not isinstance(raw_json, str):
+        raise RequestValidationError(ERROR_INVALID_REQUEST, "طلب غير صالح: النص المتوقع JSON")
+    if len(raw_json.encode("utf-8")) > max_bytes:
+        raise RequestValidationError(ERROR_PAYLOAD_TOO_LARGE, "حجم الطلب يتجاوز الحد الأقصى المسموح")
+    try:
+        req = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise RequestValidationError(ERROR_INVALID_REQUEST, f"تنسيق JSON غير صالح: {exc.msg}") from exc
+    if not isinstance(req, dict):
+        raise RequestValidationError(ERROR_INVALID_REQUEST, "يجب أن يكون الطلب كائن JSON")
+    method = req.get("method")
+    if not isinstance(method, str) or not method.strip():
+        raise RequestValidationError(ERROR_INVALID_REQUEST, "اسم العملية (method) مفقود أو غير صالح")
+    params = req.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise RequestValidationError(ERROR_INVALID_PARAMS, "معاملات العملية (params) يجب أن تكون كائن JSON")
+    return method.strip(), params, req.get("id")
+
 
 def _plain(obj: Any) -> Any:
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
@@ -117,21 +191,32 @@ class BridgeDispatcher:
         return hidden_by_rule
 
     def dispatch(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        params = params or {}
+        if not isinstance(method, str) or not method.strip():
+            return error_envelope(ERROR_INVALID_REQUEST, "اسم العملية غير صالح", kind="protocol")
+        method = method.strip()
+        if params is None:
+            params = {}
         if not isinstance(params, dict):
-            return {"ok": False, "error": "معاملات غير صالحة"}
+            return error_envelope(ERROR_INVALID_PARAMS, "معاملات غير صالحة", kind="params")
         handler = getattr(self, f"op_{method}", None) if method in ALLOWED_CE_METHODS else None
         if handler is None:
-            return {"ok": False, "error": f"عملية غير مدعومة: {method}"}
+            return error_envelope(ERROR_UNKNOWN_METHOD, f"عملية غير مدعومة: {method}", kind="protocol")
+        if self.engine.locked and method not in _UNLOCK_ALLOWED_METHODS:
+            return error_envelope(
+                ERROR_LOCKED,
+                "الخزنة مقفلة — أدخل عبارة المرور للمتابعة",
+                kind="engine",
+            )
         try:
             result = handler(**params)
-            return {"ok": True, "result": _plain(result)}
+            return {"ok": True, "api_version": API_VERSION, "result": _plain(result)}
         except (EngineError, ValueError) as exc:
-            return {"ok": False, "error": str(exc), "kind": "engine"}
+            code = ERROR_LOCKED if "مقفلة" in str(exc) else ERROR_ENGINE_ERROR
+            return error_envelope(code, str(exc), kind="engine")
         except TypeError as exc:
-            return {"ok": False, "error": f"خطأ في المعاملات: {exc}", "kind": "params"}
+            return error_envelope(ERROR_INVALID_PARAMS, f"خطأ في المعاملات: {exc}", kind="params")
         except Exception as exc:  # pragma: no cover
-            return {"ok": False, "error": str(exc), "kind": "internal"}
+            return error_envelope(ERROR_INTERNAL, str(exc), kind="internal")
 
     # ------------------------------------------------------------ metadata
     def op_meta(self) -> dict[str, Any]:
@@ -172,6 +257,12 @@ class BridgeDispatcher:
                 "role": actor.role,
                 "users_enabled": actor.users_enabled,
                 "label": actor.label,
+            },
+            "contract": {
+                "api_version": API_VERSION,
+                "max_request_bytes": MAX_REQUEST_BYTES,
+                "methods_count": len(ALLOWED_CE_METHODS),
+                "error_codes": list(ERROR_CODES),
             },
             "doc_types": [
                 {
@@ -901,7 +992,12 @@ class BridgeDispatcher:
 
 def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:
     dispatcher = BridgeDispatcher(data_dir, demo_mode=demo_mode)
-    sys.stdout.write(json.dumps({"ready": True, "data_dir": str(data_dir), "demo_mode": dispatcher.demo_mode}) + "\n")
+    sys.stdout.write(json.dumps({
+        "ready": True,
+        "api_version": API_VERSION,
+        "data_dir": str(data_dir),
+        "demo_mode": dispatcher.demo_mode,
+    }) + "\n")
     sys.stdout.flush()
     try:
         for line in sys.stdin:
@@ -909,11 +1005,15 @@ def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:
             if not raw:
                 continue
             try:
-                req = json.loads(raw)
-                resp = dispatcher.dispatch(str(req.get("method", "")), req.get("params") or {})
-                resp["id"] = req.get("id")
+                method, params, req_id = parse_and_validate_request(raw)
+                resp = dispatcher.dispatch(method, params)
+                resp["id"] = req_id
+            except RequestValidationError as exc:
+                resp = error_envelope(exc.code, exc.message, kind="protocol")
+                resp["id"] = None
             except Exception as exc:
-                resp = {"id": None, "ok": False, "error": f"خطأ بروتوكول: {exc}"}
+                resp = error_envelope(ERROR_INTERNAL, f"خطأ بروتوكول: {exc}", kind="internal")
+                resp["id"] = None
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()
     finally:
