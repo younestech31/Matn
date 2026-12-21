@@ -12,8 +12,7 @@ import json
 import os
 import pathlib
 import re
-import shutil
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Iterable
 
@@ -25,7 +24,7 @@ from .db import Database, app_data_dir, sha256_hex, utcnow
 from .docx_engine import (MergeContext, RenderReport, normalize_template, render,
                           template_token_stream, template_tokens)
 from .crypto import CryptoError
-from .export import Vault, docx_text, generated_name_is_opaque, safe_human_name, to_pdf
+from .export import Vault, generated_name_is_opaque, safe_human_name, to_pdf
 from .lifecycle import Actor, GateResult
 from .persons import Person, entity_tags, from_row
 from .repos import (ArchiveSealRepo, NumberingHeadRepo, ActeRepo, ArchiveRepo, AttestationRepo, AuditRepo, BrouillonRepo,
@@ -35,8 +34,7 @@ from .repos import (ArchiveSealRepo, NumberingHeadRepo, ActeRepo, ArchiveRepo, A
                     ModeleRepo, OfficeRepo, RevisionRepo, RolePermissionRepo,
                     SettingsRepo, SigningDateRepo, TemplateRepo, TypeActeRepo, UserRepo)
 from .tokens import MergeContext as _Ctx  # noqa: F401  (re-export for typing users)
-from . import validation
-from .validation import ValidationResult, validate_draft, validate_render
+from .validation import validate_render
 
 #: افتراضيات متابعة النواقص — قابلة للضبط من «الإعدادات» (تُخزَّن في settings)
 DEFAULT_STALE_DAYS = 3          # بعدها يُعدّ الملف «متأخرًا»
@@ -2190,7 +2188,7 @@ class Engine:
                      channel: str = "", actor: str | None = None) -> int:
         """يسجّل محاولة اتصال/إشعار. السجل إضافة فقط: لا تعديل ولا حذف بعده."""
         who = self._require("deposit.create")
-        depot = self.depot(depot_id)
+        self.depot(depot_id)  # يتحقق من وجود الوحدة (يرفع خطأ إن غابت)
         kind = (kind or "note").strip()
         if kind not in FOLLOWUP_KINDS:
             raise EngineError(f"نوع متابعة غير معروف: {kind}")

@@ -15,8 +15,7 @@ import sqlite3
 
 import pytest
 
-from ce import lifecycle
-from ce.service import Engine, EngineError
+from ce.service import Engine
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PASS = "عبارة-قوية-للغاية-777"

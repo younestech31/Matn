@@ -30,6 +30,8 @@ class SerialBridgeWorker:
         self._error_envelope = error_envelope
         self._error_codes = error_codes
         self._tasks: queue.Queue[tuple[str, Callable[[str], None]] | None] = queue.Queue()
+        self._async_results: dict[str, str] = {}
+        self._async_callbacks: dict[str, list[Callable[[str], None]]] = {}
         self._closed = False
         self._lock = threading.Lock()
         self._init_error: BaseException | None = None
@@ -102,6 +104,51 @@ class SerialBridgeWorker:
                 on_done(json.dumps(env, ensure_ascii=False))
                 return
             self._tasks.put((raw_json, on_done))
+
+    def submit_once(self, request_id: str, raw_json: str, on_done: Callable[[str], None]) -> None:
+        """Execute an asynchronous request once and share its result by request ID."""
+        key = str(request_id or "")
+        if not key:
+            self.submit(raw_json, on_done)
+            return
+
+        with self._lock:
+            if self._closed:
+                env = self._error_envelope(
+                    self._error_codes["internal"],
+                    "جسر سطح المكتب مغلق",
+                    kind="internal",
+                )
+                cached = json.dumps(env, ensure_ascii=False)
+                on_done(cached)
+                return
+
+            cached = self._async_results.get(key)
+            if cached is not None:
+                pass
+            elif key in self._async_callbacks:
+                self._async_callbacks[key].append(on_done)
+                return
+            else:
+                def capture(payload: str) -> None:
+                    with self._lock:
+                        self._async_results[key] = payload
+                        callbacks = self._async_callbacks.pop(key, [])
+                    for callback in callbacks:
+                        try:
+                            callback(payload)
+                        except Exception:
+                            pass
+
+                self._async_callbacks[key] = [on_done]
+                self._tasks.put((raw_json, capture))
+                return
+
+        on_done(cached)
+
+    def get_async_result(self, request_id: str) -> str:
+        with self._lock:
+            return self._async_results.get(str(request_id or ""), "")
 
     def call_sync(self, raw_json: str, timeout: float = 120.0) -> str:
         done = threading.Event()

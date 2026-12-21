@@ -5,7 +5,6 @@ import time
 import pytest
 
 from ce.ai import AssistantDisabled
-from ce.service import Engine
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 

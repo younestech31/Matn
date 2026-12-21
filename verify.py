@@ -22,8 +22,8 @@ def sha(p: Path) -> str:
 
 def run(*args, cwd: Path = BASE) -> None:
     print(">", " ".join(map(str, args)), flush=True)
+    # Strict by default: no fallback crypto unless the developer opts in explicitly.
     env = os.environ.copy()
-    env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
     subprocess.run([str(x) for x in args], check=True, cwd=cwd, env=env)
 
 
@@ -39,7 +39,15 @@ def main() -> None:
         action="store_true",
         help="validate packaged release checksums against SHA256SUMS (release builds only; skip on modified checkouts)",
     )
+    cli.add_argument(
+        "--dev-fallback",
+        action="store_true",
+        help="development only: allow the non-AEAD fallback cipher when cryptography is missing (sets CE_ALLOW_FALLBACK_CRYPTO=1)",
+    )
     args = cli.parse_args()
+    if args.dev_fallback:
+        os.environ["CE_ALLOW_FALLBACK_CRYPTO"] = "1"
+        print("WARNING: --dev-fallback enabled; not a release configuration.", flush=True)
     if args.manifest:
         entries = (BASE / "SHA256SUMS").read_text("utf-8").splitlines()
         for entry in entries:
@@ -79,6 +87,10 @@ def main() -> None:
         run(sys.executable, "contract-engine/tests/test_build_package_integration.py")
         run(sys.executable, "tests/ooxml_check.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
+        if importlib.util.find_spec("ruff") is not None:
+            run(sys.executable, "-m", "ruff", "check", ".", cwd=BASE)
+        else:
+            print("SKIP: ruff not installed (pip install -r contract-engine/requirements-test.txt)", flush=True)
         if importlib.util.find_spec("pytest") is not None:
             run(sys.executable, "-m", "pytest", cwd=BASE / "contract-engine")
 

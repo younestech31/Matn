@@ -10,7 +10,6 @@ import time
 
 import pytest
 
-from ce import lifecycle
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -56,7 +55,7 @@ def _with_draft(engine, demo):
 
 
 def test_readiness_speaks_arabic_and_names_the_empty_fields(engine, app, demo):
-    depot = _with_draft(engine, demo)
+    _with_draft(engine, demo)
     window, page = _file_page(engine, app, demo)
     try:
         assert "تحتاج إكمالًا" in page.readiness_label.text()

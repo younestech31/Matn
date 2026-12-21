@@ -22,7 +22,7 @@ npm ci
 python3 web/build_web.py
 
 # 2. تشغيل كافة الفحوصات (الواجهة، أمان الخادم، التكافؤ، محرك Python، وOOXML)
-python3 verify.py
+python3 verify.py                        # يتضمن مدقق Ruff للأخطاء الحقيقية عند تثبيت requirements-test.txt
 
 # 3. تشغيل تطبيق سطح المكتب الموحّد (يتطلب requirements.txt)
 python3 contract-engine/apps/desktop/web_main.py

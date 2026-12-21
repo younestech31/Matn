@@ -1,12 +1,10 @@
 """End-to-end lifecycle, gates, immutability and the Phase-1 KPI."""
-import pathlib
 import re
 
 import pytest
 
 from ce import lifecycle
 from ce.service import EngineError
-from ce.validation import validate_render
 
 MD = """# حضر
 حضر السيد [الطرف الأول] و السيد [الطرف الثاني] بخصوص [موضوع العقد].

@@ -20,7 +20,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "core"))
 
-from ce import lifecycle  # noqa: E402
 from ce.crypto import CryptoError, LockedError  # noqa: E402
 from ce import limits
 from ce.service import Engine, EngineError  # noqa: E402
@@ -95,7 +94,7 @@ def main(argv=None) -> int:
     crypto.add_argument("--rotate", nargs=2, metavar=("OLD", "NEW"), default=None,
                         help="تغيير عبارة المرور بعد التحقق من القديمة")
 
-    chain = sub.add_parser("chain")
+    sub.add_parser("chain")
 
     tpl = sub.add_parser("template-check")
     tpl.add_argument("path")

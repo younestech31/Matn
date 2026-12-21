@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import pathlib
 
-import pytest
 
-from ce.service import Engine, EngineError
+from ce.service import Engine
 
 PASS = "عبارة-نسخ-قوية-555"
 

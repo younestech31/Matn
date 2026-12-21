@@ -11,7 +11,7 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, Signal, Slot
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -55,7 +55,25 @@ class QtCEBridge(QObject):
     @Slot(str, str)
     def invokeAsync(self, request_id: str, raw_json: str) -> None:  # noqa: N802
         req_id = str(request_id or "")
-        self._worker.submit(raw_json, lambda payload: self.responseReady.emit(req_id, payload))
+        self._worker.submit_once(
+            req_id,
+            raw_json,
+            lambda payload: QMetaObject.invokeMethod(
+                self,
+                "_emitAsyncResponse",
+                Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, req_id),
+                Q_ARG(str, payload),
+            ),
+        )
+
+    @Slot(str, result=str)
+    def pollAsyncResponse(self, request_id: str) -> str:  # noqa: N802
+        return self._worker.get_async_result(request_id)
+
+    @Slot(str, str)
+    def _emitAsyncResponse(self, request_id: str, payload: str) -> None:  # noqa: N802
+        self.responseReady.emit(request_id, payload)
 
     @Slot(str, result=str)
     def invoke(self, raw_json: str) -> str:

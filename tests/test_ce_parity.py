@@ -25,7 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "contract-engine" / "core"))
 sys.path.insert(0, str(ROOT))
 
-from ce import arabic_linguist, docx_import, editor_ops, party_registry  # noqa: E402
+from ce import arabic_linguist, docx_import, editor_ops  # noqa: E402
 from server.ce_bridge import BridgeDispatcher  # noqa: E402
 
 

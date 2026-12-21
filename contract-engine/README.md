@@ -68,6 +68,7 @@
 ```bash
 # متطلبات: Python 3.11+ (اختُبر على 3.13)
 python3 -m pip install -r requirements.txt      # PySide6 + PySide6-Addons (+ خيارات PDF)
+# للتثبيت القابل للتكرار (إصدارات مُثبَّتة): python3 -m pip install -r requirements.lock.txt
 python3 ../web/build_web.py                     # بناء الواجهة الموحّدة web/dist/index.html
 python3 apps/desktop/web_main.py --data-dir ~/.local/share/contract-engine
 ```
@@ -169,8 +170,14 @@ contract-engine/
 
 ```bash
 python3 -m pip install -r requirements-test.txt   # بيئة الاختبار الموحّدة (مرة واحدة)
+# Linux فقط: اختبارات الواجهة تحتاج مكتبات OpenGL/EGL للنظام:
+#   sudo apt-get install -y libegl1 libgl1        (وQT_QPA_PLATFORM=offscreen للتشغيل بلا شاشة)
+# «المجموعة الكاملة» تتطلب حزم PDF الواردة في requirements-test.txt (fpdf2 وarabic-reshaper وpython-bidi)؛
+# بدونها يفشل جمع الاختبارات برسالة تسمّي الحزمة الناقصة.
 python3 tools/check_env.py --strict                # هل يمكن جمع المجموعة كلها؟
 make test                                          # = الفحص أعلاه + CE_STRICT_ENV=1 + المجموعة
+# verify.py صارم افتراضيًا (بلا تشفير احتياطي). للتطوير فقط، وبصراحة:
+#   python3 verify.py --dev-fallback              # يسمح بـ CE_ALLOW_FALLBACK_CRYPTO=1 — ليس إعداد إصدار
 python3 -m pytest -q                    # 478 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
 python3 tools/verify_library.py         # 17/17 مطابقة حرفية
 python3 tools/cli.py --data-dir /tmp/ce check   # فحص تشغيلي (يفشل بلا تشفير)

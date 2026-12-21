@@ -13,6 +13,7 @@ import pathlib
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -204,6 +205,64 @@ class WebEnginePolicyTest(unittest.TestCase):
 
 
 class SerialBridgeWorkerTest(unittest.TestCase):
+    def test_submit_once_deduplicates_delayed_mutating_request(self) -> None:
+        executions = {"count": 0}
+
+        class FakeDispatcher:
+            def __init__(self) -> None:
+                pass
+
+            def dispatch(self, method: str, params: dict) -> dict:
+                executions["count"] += 1
+                time.sleep(0.15)
+                return {"ok": True, "api_version": ce_bridge.API_VERSION, "result": params}
+
+            def close(self) -> None:
+                pass
+
+        worker = SerialBridgeWorker(
+            factory=FakeDispatcher,
+            parse_request=ce_bridge.parse_and_validate_request,
+            error_envelope=ce_bridge.error_envelope,
+            error_codes={
+                "invalid_request": ce_bridge.ERROR_INVALID_REQUEST,
+                "internal": ce_bridge.ERROR_INTERNAL,
+            },
+        )
+        try:
+            results: list[str] = []
+            done = threading.Event()
+
+            def collect(payload: str) -> None:
+                results.append(payload)
+                if len(results) == 2:
+                    done.set()
+
+            raw = json.dumps({"id": "mutate-1", "method": "echo", "params": {"n": 1}})
+            worker.submit_once("mutate-1", raw, collect)
+            worker.submit_once("mutate-1", raw, collect)
+
+            self.assertTrue(done.wait(timeout=5.0))
+            self.assertEqual(executions["count"], 1)
+            self.assertEqual(results[0], results[1])
+            self.assertEqual(json.loads(results[0])["result"], {"n": 1})
+            self.assertEqual(
+                json.loads(worker.get_async_result("mutate-1"))["result"],
+                {"n": 1},
+            )
+
+            cached_callbacks = 0
+
+            def cached_collect(_payload: str) -> None:
+                nonlocal cached_callbacks
+                cached_callbacks += 1
+
+            worker.submit_once("mutate-1", raw, cached_collect)
+            self.assertEqual(cached_callbacks, 1)
+            self.assertEqual(executions["count"], 1)
+        finally:
+            worker.close()
+
     def test_worker_runs_sequentially_on_single_background_thread_and_matches_contract(self) -> None:
         seen_threads: set[int | None] = set()
         caller_thread = threading.get_ident()

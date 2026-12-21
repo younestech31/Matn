@@ -1,6 +1,6 @@
 """فحص البيئة وأداة البناء: إصدارات مثبتة، وبناء قابل لإعادة الإنتاج.
 
-الجولة السادسة كشفت أن `check_env.py` كان يقبل أي إصدار ما دامت الحزمة موجودة،
+الجولة السادسة كشفت أن `check_env.py` كان يقبل أي إصدار ما دامت الحزمة موجودة,
 وأن بناءين من الالتزام نفسه يخرجان ببصمتين مختلفتين. الاختبارات هنا تثبّت الشرطين.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import check_env  # noqa: E402
 def test_requirements_file_pins_exact_versions():
     wanted = check_env.required_versions()
     assert wanted, "requirements-test.txt بلا سطور =="
-    for name in ("pytest", "PySide6", "cryptography"):
+    for name in ("pytest", "PySide6-Essentials", "cryptography"):
         assert name in wanted, f"{name} غير مثبّت بإصدار"
         assert wanted[name].count(".") >= 1
 
@@ -46,31 +46,31 @@ def _simulate(monkeypatch, versions: dict[str, str]) -> None:
 
 
 def test_env_probe_flags_version_mismatch(monkeypatch):
-    _simulate(monkeypatch, {"pytest": "9.0.2", "PySide6": "6.10.0",
+    _simulate(monkeypatch, {"pytest": "9.0.2", "PySide6-Essentials": "6.10.0",
                             "cryptography": "46.0.4"})
-    report = check_env.probe({"pytest": "9.0.3", "PySide6": "6.12.1",
+    report = check_env.probe({"pytest": "9.0.3", "PySide6-Essentials": "6.12.1",
                               "cryptography": "51.0.1"})
     assert report["ok"] is False
     assert {item["package"] for item in report["mismatched"]} == {
-        "pytest", "PySide6", "cryptography"}
+        "pytest", "PySide6-Essentials", "cryptography"}
     entry = next(i for i in report["mismatched"] if i["package"] == "pytest")
     assert entry["installed"] == "9.0.2" and entry["required"] == "9.0.3"
 
 
 def test_env_probe_accepts_exact_versions(monkeypatch):
-    _simulate(monkeypatch, {"pytest": "9.0.3", "PySide6": "6.12.1",
+    _simulate(monkeypatch, {"pytest": "9.0.3", "PySide6-Essentials": "6.12.1",
                             "cryptography": "51.0.1"})
-    report = check_env.probe({"pytest": "9.0.3", "PySide6": "6.12.1",
+    report = check_env.probe({"pytest": "9.0.3", "PySide6-Essentials": "6.12.1",
                               "cryptography": "51.0.1"})
     assert report["ok"] is True, report
 
 
 def test_env_probe_reports_missing_pyside_as_missing_not_mismatched(monkeypatch):
-    """غياب PySide6 = `missing`، لا `mismatched` — ويتوقع الاختبار السلوك الفعلي."""
+    """غياب PySide6-Essentials = `missing`، لا `mismatched` — ويتوقع الاختبار السلوك الفعلي."""
     _simulate(monkeypatch, {"pytest": "9.0.3", "cryptography": "51.0.1"})
-    report = check_env.probe({"pytest": "9.0.3", "PySide6": "6.12.1",
+    report = check_env.probe({"pytest": "9.0.3", "PySide6-Essentials": "6.12.1",
                               "cryptography": "51.0.1"})
-    assert report["missing"] == ["PySide6"]
+    assert report["missing"] == ["PySide6-Essentials"]
     assert report["mismatched"] == []
     assert report["ok"] is False
 

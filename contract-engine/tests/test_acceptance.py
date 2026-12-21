@@ -13,7 +13,7 @@ import sqlite3
 
 import pytest
 
-from ce import crypto, lifecycle
+from ce import crypto
 import ce.db as db_module
 from ce.db import Database, MIGRATIONS_DIR, sha256_hex
 from ce.service import DEMO_PDF, Engine, EngineError
@@ -55,7 +55,7 @@ def test_backup_snapshot_includes_rows_that_only_exist_in_the_wal(tmp_path):
     لأن كل شيء كان ما زال في ملف WAL.
     """
     eng = _engine(tmp_path)
-    depot = eng.seed_demo_full()
+    eng.seed_demo_full()
     db_path = tmp_path / "data" / "engine.db"
 
     # اتصال ثانٍ يمنع الـcheckpoint ويُبقي الصفوف الجديدة في WAL فقط
@@ -409,7 +409,6 @@ def test_archive_manifest_tampering_is_detected_by_the_independent_seal(tmp_path
     folder = package["folder"]
 
     # تعديل ملف عادي داخل الحزمة
-    target = pathlib.Path(eng.vault.root) / "archive" / folder / "records.json"
     payload = json.loads(eng.vault.read(f"archive/{folder}/records.json"))
     payload["acte"]["num"] = 999
     eng.vault.put(f"archive/{folder}/records.json",

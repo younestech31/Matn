@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
 from xml.etree import ElementTree as ET
 
-from .tokens import (MISSING, EACH_RE, IF_RE, IFNOT_RE, REQ_RE, MergeContext, Token,
+from .tokens import (EACH_RE, IF_RE, IFNOT_RE, REQ_RE, MergeContext, Token,
                      scan)
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

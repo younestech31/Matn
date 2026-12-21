@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import pathlib
 import subprocess, time, hashlib, zipfile
 
 # ملفات الجلسة تبقى خارج المستودع دائمًا: المسار يُقرأ من البيئة،

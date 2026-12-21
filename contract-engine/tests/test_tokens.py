@@ -1,5 +1,4 @@
 """Token layer: 4 syntaxes, filters, aliases, entity tags, diagnostics (REQ-VAR-02)."""
-import pytest
 
 from ce.tokens import MergeContext, scan
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pathlib
 
-from ce import lifecycle
 from ce.service import Engine
 
 DRAFT = """# موضوع العقد
@@ -98,7 +97,6 @@ def test_pdf_receipt_bytes_are_deterministic_in_shape(tmp_path):
 def _cli(tmp_path, *args):
     import contextlib
     import io
-    import json
     import sys
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))

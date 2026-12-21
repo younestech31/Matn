@@ -127,23 +127,63 @@
     let data;
     if (qtObj && qtAsyncListenerAttached && typeof qtObj.invokeAsync === 'function') {
       const raw = await new Promise((resolve, reject) => {
-        qtPending.set(reqId, { resolve, reject });
+        let fallbackTimer = null;
+        let settled = false;
+        const finish = (fn, value) => {
+          if (settled) return;
+          settled = true;
+          if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+          qtPending.delete(reqId);
+          fn(value);
+        };
+        qtPending.set(reqId, {
+          resolve: (value) => finish(resolve, value),
+          reject: (value) => finish(reject, value),
+        });
+        fallbackTimer = setTimeout(() => {
+          if (settled) return;
+          let elapsed = 0;
+          const pollResponse = () => {
+            if (settled) return;
+            try {
+              if (typeof qtObj.pollAsyncResponse !== 'function') {
+                throw new Error('QWebChannel async response polling is unavailable');
+              }
+              qtObj.pollAsyncResponse(reqId, (raw) => {
+                if (typeof raw === 'string' && raw) {
+                  finish(resolve, raw);
+                  return;
+                }
+                elapsed += 100;
+                if (elapsed >= 15000) {
+                  finish(reject, new Error(`QWebChannel async response timed out: ${method}`));
+                  return;
+                }
+                fallbackTimer = setTimeout(pollResponse, 100);
+              });
+            } catch (err) {
+              finish(reject, err);
+              return;
+            }
+          };
+          pollResponse();
+        }, 5000);
         try {
           qtObj.invokeAsync(reqId, JSON.stringify(payload));
         } catch (err) {
-          qtPending.delete(reqId);
-          reject(err);
+          finish(reject, err);
         }
       });
       data = JSON.parse(raw);
     } else if (qtObj && typeof qtObj.invoke === 'function') {
       const raw = await new Promise((resolve, reject) => {
         try {
-          qtObj.invoke(JSON.stringify(payload), resolve);
+          qtObj.invoke(JSON.stringify(payload), (value) => resolve(value));
         } catch (err) {
           reject(err);
         }
       });
+      if (typeof raw !== 'string') throw new Error('QWebChannel synchronous bridge returned an invalid response');
       data = JSON.parse(raw);
     } else {
       const res = await fetch('/api/ce', {

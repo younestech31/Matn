@@ -219,7 +219,6 @@ def structured_diff(before_md: str, after_md: str) -> dict[str, Any]:
     before_clauses = parse_clauses(before_md)
     after_clauses = parse_clauses(after_md)
     before_map = {c["title"]: c for c in before_clauses}
-    after_map = {c["title"]: c for c in after_clauses}
 
     items: list[dict[str, Any]] = []
     seen: set[str] = set()

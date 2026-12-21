@@ -188,7 +188,7 @@ def docx_text(docx_bytes: bytes) -> list[str]:
     """Plain paragraphs of a DOCX (used by the fallback PDF renderer)."""
     import zipfile
     from xml.etree import ElementTree as ET
-    from .docx_engine import W_NS, w
+    from .docx_engine import w
 
     out: list[str] = []
     zin = zipfile.ZipFile(io.BytesIO(docx_bytes))
