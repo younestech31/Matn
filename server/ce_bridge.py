@@ -29,6 +29,7 @@ if str(CE_CORE) not in sys.path:
 from ce import (  # noqa: E402
     arabic_linguist,
     authoring,
+    crypto,
     docx_import,
     editor_ops,
     lifecycle,
@@ -272,6 +273,7 @@ class BridgeDispatcher:
                 }
                 for d in library.DOC_TYPES
             ],
+            "license": self.engine.license_status(),
         }
 
     # ------------------------------------------------------------ dashboard
@@ -347,6 +349,26 @@ class BridgeDispatcher:
     def op_set_docs_complete(self, depot_id: int, complete: bool = True) -> dict[str, Any]:
         self.engine.confirm_docs_complete(int(depot_id), bool(complete))
         return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_docs_policy_list(self) -> dict[str, Any]:
+        return {"rows": self.engine.docs_policy_list()}
+
+    def op_set_type_docs_policy(self, type_label: str, enforce_before_index: bool) -> dict[str, Any]:
+        rows = self.engine.set_type_docs_policy(str(type_label), bool(enforce_before_index))
+        return {"rows": rows}
+
+    def op_save_required_document(
+        self, type_label: str, label: str, mandatory: bool = True, doc_id: int | None = None
+    ) -> dict[str, Any]:
+        did = int(doc_id) if doc_id not in (None, "", 0) else None
+        rows = self.engine.save_required_document(
+            str(type_label), str(label), mandatory=bool(mandatory), doc_id=did
+        )
+        return {"rows": rows}
+
+    def op_delete_required_document(self, doc_id: int) -> dict[str, Any]:
+        rows = self.engine.delete_required_document(int(doc_id))
+        return {"rows": rows}
 
     def op_log_followup(
         self, depot_id: int, kind: str = "call", contact: str = "", outcome: str = "",
@@ -902,6 +924,7 @@ class BridgeDispatcher:
             "limits": self.engine.limits(),
             "modeles": self.op_meta()["modeles"],
             "license": self.engine.license_status(),
+            "docs_policies": self.engine.docs_policy_list(),
         }
 
     def op_save_office_identity(self, fields: dict[str, Any]) -> dict[str, Any]:
@@ -945,6 +968,9 @@ class BridgeDispatcher:
             "automatic": self.engine.auto_vault_status,
             "auto_managed": bool(self.engine.settings.get("security.auto_vault.id")),
             "recovery_pending": self.engine.settings.get("security.auto_vault.recovery_pending") == "1",
+            "allow_plaintext": bool(self.demo_mode or os.environ.get("CE_ALLOW_PLAINTEXT") == "1"),
+            "can_setup_encryption": bool(crypto.HAVE_AESGCM or crypto.ALLOW_FALLBACK),
+            "strong_crypto": bool(crypto.HAVE_AESGCM),
         }
 
     def op_auto_recovery_code(self) -> dict[str, Any]:

@@ -903,6 +903,137 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
             # Verify Engine.restore_backup works as both classmethod and instance method
             self.assertTrue(callable(Engine.restore_backup))
 
+    def test_p1_p3_idle_default_license_gate_and_docs_policy(self) -> None:
+        from ce import licensing
+        from ce.service import Engine, EngineError
+
+        self.assertEqual(licensing.DEFAULT_PUBLIC_KEY_B64, "pnKppEYX8lWEG+rSsaG91n3JF/6ME3ghhrrqfqGUpPE=")
+
+        with tempfile.TemporaryDirectory() as td:
+            office_dir = pathlib.Path(td) / "OfficeData" / "ce"
+            bridge = BridgeDispatcher(office_dir, demo_mode=False)
+            try:
+                sec = bridge.dispatch("security_status")["result"]
+                self.assertEqual(sec["idle_lock_minutes"], 15)
+                self.assertFalse(sec["allow_plaintext"])
+                self.assertEqual(bridge.dispatch("set_idle_lock", {"minutes": 0})["result"]["idle_lock_minutes"], 0)
+                self.assertEqual(bridge.dispatch("security_status")["result"]["idle_lock_minutes"], 0)
+
+                # Per-type required document policy: optional by default, blocking when enabled
+                policies = bridge.dispatch("docs_policy_list")["result"]["rows"]
+                sale = next(r for r in policies if r["type_label"] == "بيع عقار")
+                self.assertFalse(sale["enforce_before_index"])
+
+                saved_pols = bridge.dispatch(
+                    "save_required_document",
+                    {"type_label": "بيع عقار", "label": "وثيقة إثبات هوية اختبارية", "mandatory": True},
+                )["result"]["rows"]
+                added_doc = next(
+                    d for r in saved_pols if r["type_label"] == "بيع عقار"
+                    for d in r["required_docs"] if d["label"] == "وثيقة إثبات هوية اختبارية"
+                )
+
+                # Save office identity so approval gate passes
+                id_res = bridge.dispatch("save_office_identity", {
+                    "fields": {"name_ar": "مكتب الاختبار", "addr_ar": "العنوان", "wilaya": "الجزائر"}
+                })
+                self.assertTrue(id_res["ok"], id_res)
+
+                # Depot 1: policy disabled -> indexing succeeds without attachments
+                d1 = bridge.dispatch("create_depot", {"party1": "أحمد", "party2": "بدر", "type_label": "بيع عقار"})["result"]["depot_id"]
+                bridge.dispatch("start_draft", {"depot_id": d1, "markdown": "# البند\nبين [أ] و[ب]."})
+                bridge.dispatch("set_variable", {"depot_id": d1, "name": "أ", "value": "أحمد"})
+                bridge.dispatch("set_variable", {"depot_id": d1, "name": "ب", "value": "بدر"})
+                bridge.dispatch("set_signing_dates", {"depot_id": d1, "items": [{"signed_at": "2026-12-01", "party_label": "الطرفان"}]})
+                wc1 = bridge.dispatch("download_working_copy", {"depot_id": d1})
+                self.assertTrue(wc1["ok"], wc1)
+                app1 = bridge.dispatch("approve", {"depot_id": d1, "signer": "موثق"})
+                self.assertTrue(app1["ok"], app1)
+                idx1 = bridge.dispatch("index_acte", {"depot_id": d1, "pages": 1, "copies": 1})
+                self.assertTrue(idx1["ok"], idx1)
+
+                # Enable enforcement for بيع عقار
+                toggled = bridge.dispatch("set_type_docs_policy", {"type_label": "بيع عقار", "enforce_before_index": True})
+                self.assertTrue(toggled["ok"], toggled)
+
+                # Depot 2: drafting and approval still succeed, but indexing blocks until required doc is attached
+                d2 = bridge.dispatch("create_depot", {"party1": "كريم", "party2": "سعيد", "type_label": "بيع عقار"})["result"]["depot_id"]
+                bridge.dispatch("start_draft", {"depot_id": d2, "markdown": "# البند\nبين [أ] و[ب]."})
+                bridge.dispatch("set_variable", {"depot_id": d2, "name": "أ", "value": "كريم"})
+                bridge.dispatch("set_variable", {"depot_id": d2, "name": "ب", "value": "سعيد"})
+                bridge.dispatch("set_signing_dates", {"depot_id": d2, "items": [{"signed_at": "2026-12-02", "party_label": "الطرفان"}]})
+                wc2 = bridge.dispatch("download_working_copy", {"depot_id": d2})
+                self.assertTrue(wc2["ok"], wc2)
+                app2 = bridge.dispatch("approve", {"depot_id": d2, "signer": "موثق"})
+                self.assertTrue(app2["ok"], app2)
+
+                detail_blocked = bridge.dispatch("depot_detail", {"depot_id": d2})["result"]
+                self.assertTrue(detail_blocked["docs_completeness"]["docs_enforced"])
+                self.assertTrue(detail_blocked["docs_completeness"]["blocking"])
+
+                idx_blocked = bridge.dispatch("index_acte", {"depot_id": d2, "pages": 1, "copies": 1})
+                self.assertFalse(idx_blocked["ok"])
+
+                pdf_b64 = base64.b64encode(b"%PDF-1.4\n%ok\n").decode("ascii")
+                bridge.dispatch("attach_document", {
+                    "depot_id": d2, "label": "وثيقة إثبات هوية اختبارية",
+                    "filename": "id.pdf", "content_b64": pdf_b64, "mime": "application/pdf",
+                })
+                # Attach remaining mandatory defaults if any exist in baseline
+                for lbl in bridge.dispatch("depot_detail", {"depot_id": d2})["result"]["missing_documents"]:
+                    bridge.dispatch("attach_document", {
+                        "depot_id": d2, "label": lbl, "filename": "doc.pdf", "content_b64": pdf_b64, "mime": "application/pdf",
+                    })
+                idx2 = bridge.dispatch("index_acte", {"depot_id": d2, "pages": 1, "copies": 1})
+                self.assertTrue(idx2["ok"], idx2)
+
+                del_res = bridge.dispatch("delete_required_document", {"doc_id": added_doc["id"]})
+                self.assertTrue(del_res["ok"], del_res)
+            finally:
+                bridge.close()
+
+            # Enforced licensing gate blocks official export, PDF, delivery, receipt, and archive when unlicensed
+            eng = Engine(pathlib.Path(td) / "lic_engine.db", enforce_license=True)
+            try:
+                eng.seed_baseline()
+                eng.install_library()
+                eng.save_office_identity({"name_ar": "مكتب الاختبار", "addr_ar": "العنوان", "wilaya": "الجزائر"})
+                did = eng.create_depot("أحمد", "بدر", "بيع عقار")
+                eng.start_draft(did, markdown="# البند\n[أ] و[ب].")
+                eng.set_variable(did, "أ", "أحمد")
+                eng.set_variable(did, "ب", "بدر")
+                eng.set_signing_dates(did, [{"signed_at": "2026-12-01", "party_label": "الطرفان"}])
+                # Working copy remains usable before license activation
+                eng.download_working_copy(did)
+                eng.approve(did, signer="موثق")
+                eng.index_acte(did, pages=1, copies=1)
+
+                for fn in (
+                    lambda: eng.export_document(did, "acte"),
+                    lambda: eng.export_pdf(did, 999),
+                    lambda: eng.deliver(did, "نسخة أصلية", "أحمد"),
+                    lambda: eng.delivery_receipt(did, 999),
+                    lambda: eng.archive_package(did),
+                ):
+                    with self.assertRaises(EngineError):
+                        fn()
+
+                blocked_logs = [e for e in eng.audit_entries(limit=30) if e["action"] == "license.blocked"]
+                self.assertGreaterEqual(len(blocked_logs), 5)
+
+                # Once licensed, the commercial gates unlock
+                with mock.patch.object(eng, "license_status", return_value={"licensed": True, "status": "active", "enforced": True}):
+                    res = eng.export_document(did, "acte")
+                    self.assertTrue(res["id"])
+                    eng.deliver(did, "نسخة أصلية", "أحمد")
+                    deliv_id = eng.depot_view(did)["deliveries"][0]["id"]
+                    rc = eng.delivery_receipt(did, deliv_id, as_pdf=False)
+                    self.assertEqual(rc["print_no"], 1)
+                    arch = eng.archive_package(did)
+                    self.assertIn("manifest_sha256", arch)
+            finally:
+                eng.close()
+
 
 if __name__ == "__main__":
     unittest.main()

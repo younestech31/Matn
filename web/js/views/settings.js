@@ -34,8 +34,15 @@
     const o = data.office || {};
     const fs = data.followup_settings || {};
     const enc = data.encryption || {};
+    const idleMins = data.idle_lock_minutes != null ? data.idle_lock_minutes : 15;
     const lic = data.license || { status: 'unlicensed', device_code: '' };
     const licBadge = licenseBadge(lic.status);
+    const docsPolicies = data.docs_policies || [];
+    if (!M.state.selectedPolicyType || !docsPolicies.some((dp) => dp.type_label === M.state.selectedPolicyType)) {
+      M.state.selectedPolicyType = docsPolicies.length ? docsPolicies[0].type_label : '';
+    }
+    const activePolicy = docsPolicies.find((dp) => dp.type_label === M.state.selectedPolicyType) || docsPolicies[0] || null;
+
     const audit = data.audit || {};
     const num = data.numbering || {};
     const p = (libData && libData.parity) || {};
@@ -47,7 +54,7 @@
           <div class="ce-head">
             <div>
               <h1>الإعدادات والتدقيق</h1>
-              <p>هوية المكتب الرسمية، ترخيص الجهاز، سياسة متابعة النواقص، وسلامة سلاسل الترقيم والتدقيق</p>
+              <p>هوية المكتب الرسمية، ترخيص الجهاز، سياسة الوثائق والمتابعة، والأمن والتدقيق</p>
             </div>
           </div>
 
@@ -76,9 +83,19 @@
           <div class="ce-card" id="settingsLicenseSection" style="margin-top:14px;">
             <div class="ce-card-head">
               <h2>${ic('scales', 18)}<span>ترخيص الجهاز (بدون اتصال)</span></h2>
-              <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
+              <div class="inline" style="gap:6px;">
+                <span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'بوابة تجارية مفروضة' : 'بوابة التطوير'}</span>
+                <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
+              </div>
             </div>
             <p class="explain">يُربط الترخيص ببصمة هذا الجهاز فقط باستخدام توقيع Ed25519 دون اتصال بالإنترنت، ويُحفظ خارج مجلد قاعدة البيانات.</p>
+            ${
+              lic.enforced
+                ? `<div class="notice ${lic.licensed ? '' : 'warm'}" style="margin-bottom:10px;">
+                    ${lic.licensed ? 'الترخيص نشط ومفعل: التصدير الرسمي وإصدار PDF ووصولات التسليم وحزم الأرشيف متاحة.' : 'البوابة التجارية مفعّلة: التصدير الرسمي وPDF ووصولات التسليم والأرشفة مقيّدة حتى تفعيل ترخيص هذا الجهاز.'}
+                  </div>`
+                : ''
+            }
             <div class="ce-doc-row">
               <div>
                 <strong>رمز بصمة هذا الجهاز</strong>
@@ -108,6 +125,56 @@
             </form>
           </div>
 
+          <div class="ce-card" id="settingsDocsPolicySection" style="margin-top:14px;">
+            <div class="ce-card-head">
+              <h2>${ic('folder', 18)}<span>سياسة الوثائق الإلزامية حسب نوع العقد</span></h2>
+              ${activePolicy ? `<span class="ce-tag ${activePolicy.enforce_before_index ? 'warn' : 'ok'}">${activePolicy.enforce_before_index ? 'إلزامية قبل الفهرسة' : 'اختيارية افتراضيًا'}</span>` : ''}
+            </div>
+            <p class="explain">افتراضيًا تبقى المرفقات اختيارية ولا تمنع التحرير أو الفهرسة. يمكنك تفعيل إلزامية استكمال الوثائق قبل <strong>فهرسة العقد</strong> لنوع عقد محدد مع إدارة قائمة وثائقه.</p>
+            ${
+              activePolicy
+                ? `
+                  <div class="ce-form-grid" style="margin-top:10px;align-items:end;">
+                    <label class="formlabel">نوع العقد
+                      <select id="docsPolicyTypeSel">
+                        ${docsPolicies.map((dp) => `<option value="${esc(dp.type_label)}" ${dp.type_label === activePolicy.type_label ? 'selected' : ''}>${esc(dp.type_label)} (${dp.required_docs.length})</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="checkbox" style="padding-bottom:10px;">
+                      <input type="checkbox" id="docsPolicyEnforceChk" ${activePolicy.enforce_before_index ? 'checked' : ''} />
+                      <span>إلزام إرفاق الوثائق الإلزامية قبل الفهرسة لهذا النوع</span>
+                    </label>
+                  </div>
+                  <div style="margin-top:12px;">
+                    ${
+                      activePolicy.required_docs.length
+                        ? activePolicy.required_docs.map((doc) => `
+                            <div class="ce-doc-row">
+                              <div>
+                                <strong>${esc(doc.label)}</strong>
+                                <span class="ce-tag ${doc.mandatory ? 'warn' : ''}" style="margin-inline-start:6px;">${doc.mandatory ? 'إلزامية عند التفعيل' : 'اختيارية'}</span>
+                              </div>
+                              <button class="btn outline small redText" type="button" data-del-req-doc="${doc.id}">حذف</button>
+                            </div>
+                          `).join('')
+                        : `<div class="muted" style="padding:8px 0;">لا توجد وثائق مسجّلة لهذا النوع حاليًا.</div>`
+                    }
+                  </div>
+                  <form id="docsPolicyAddForm" class="inline" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px;">
+                    <label class="formlabel" style="margin:0;flex:1;min-width:220px;">إضافة وثيقة لهذا النوع *
+                      <input name="label" required placeholder="مثال: نسخة من بطاقة التعريف الوطنية" />
+                    </label>
+                    <label class="checkbox" style="padding-bottom:8px;">
+                      <input type="checkbox" name="mandatory" checked />
+                      <span>وثيقة إلزامية</span>
+                    </label>
+                    <button class="btn primary small" type="submit">${ic('plus', 15)}<span>إضافة الوثيقة</span></button>
+                  </form>
+                `
+                : `<div class="muted">لا توجد أنواع عقود معرفة بعد.</div>`
+            }
+          </div>
+
           <div class="ce-grid-2" style="margin-top:14px;">
             <div class="ce-card">
               <div class="ce-card-head">
@@ -134,27 +201,32 @@
               </form>
             </div>
 
-            ${enc.configured && !data.auto_managed ? `<div class="ce-card">
+            <div class="ce-card" id="settingsSecuritySection">
               <div class="ce-card-head">
-                <h2>${ic('scales', 18)}<span>الوصول إلى البيانات المشفّرة سابقًا</span></h2>
-                <span class="ce-tag ${!enc.unlocked ? 'warn' : 'ok'}">${!enc.unlocked ? 'مقفول بعبارة مرور' : 'مفتوح'}</span>
+                <h2>${ic('scales', 18)}<span>قفل الخمول والوصول المشفّر</span></h2>
+                <span class="ce-tag ${!enc.configured ? 'warn' : !enc.unlocked ? 'warn' : 'ok'}">${!enc.configured ? 'غير مشفّر' : !enc.unlocked ? 'مقفول' : data.auto_managed ? 'مفتوح بمفتاح النظام' : 'مفتوح بعبارة مرور'}</span>
               </div>
-              <p class="muted" style="font-size:12.5px;margin-bottom:10px;">برنامج مخصّص لمستخدم واحد على حاسوب واحد — لا توجد حسابات متعددة أو أدوار.</p>
+              <p class="muted" style="font-size:12.5px;margin-bottom:10px;">برنامج مخصّص لمستخدم واحد على حاسوب واحد — تُقفل الجلسة تلقائيًا عند انتهاء مهلة عدم النشاط (الافتراضي: 15 دقيقة).</p>
               <form id="idleLockForm" class="inline" style="gap:8px;margin-bottom:12px;">
                 <label class="formlabel" style="margin:0;flex:1;">القفل التلقائي عند عدم الاستخدام (دقائق، 0 = معطّل)
-                  <input type="number" min="0" max="240" name="minutes" value="${esc(data.idle_lock_minutes || 0)}" />
+                  <input type="number" min="0" max="240" name="minutes" value="${esc(idleMins)}" />
                 </label>
                 <button class="btn outline small" type="submit" style="align-self:flex-end;">حفظ</button>
               </form>
-              <div class="inline" style="gap:8px;flex-wrap:wrap;">
-                ${!enc.unlocked
-                    ? `<button class="btn primary small" type="button" id="secUnlockEncBtn">فتح الخزنة بعبارة المرور</button>`
-                    : `<button class="btn outline small" type="button" id="secLockEncBtn">قفل الآن</button>
-                       <button class="btn outline small" type="button" id="secRotateEncBtn">تغيير عبارة المرور</button>`
-                }
-              </div>
-              <div class="notice" style="margin-top:12px;">هذه البيانات كانت مشفّرة مسبقًا؛ احتفظ بعبارة المرور لفتحها واستعادة نسخها الاحتياطية.</div>
-            </div>` : ''}
+              ${
+                enc.configured && !data.auto_managed
+                  ? `<div class="inline" style="gap:8px;flex-wrap:wrap;">
+                      ${!enc.unlocked
+                        ? `<button class="btn primary small" type="button" id="secUnlockEncBtn">فتح الخزنة بعبارة المرور</button>`
+                        : `<button class="btn outline small" type="button" id="secLockEncBtn">قفل الآن</button>
+                           <button class="btn outline small" type="button" id="secRotateEncBtn">تغيير عبارة المرور</button>`}
+                    </div>
+                    <div class="notice" style="margin-top:12px;">هذه البيانات محمية بعبارة مرور محلية؛ احتفظ بها لفتحها واستعادة نسخها الاحتياطية.</div>`
+                  : enc.configured
+                    ? `<div class="notice" style="margin-top:12px;">الخزنة محمية بمفتاح النظام التلقائي وتُقفل الجلسة تلقائيًا بعد انتهاء مهلة الخمول.</div>`
+                    : `<div class="notice warm" style="margin-top:12px;">التشفير غير مهيّأ على قاعدة البيانات الحالية (وضع تطوير/نص واضح).</div>`
+              }
+            </div>
           </div>
 
           <div class="ce-grid-2" style="margin-top:14px;">
@@ -315,7 +387,8 @@
           return;
         }
         try {
-          await CE.call('activate_license', { content });
+          const res = await CE.call('activate_license', { content });
+          if (M.state.meta) M.state.meta.license = res;
           toast('تم تفعيل ترخيص الجهاز بنجاح');
           await M.views.settings(root);
         } catch (err) {
@@ -337,7 +410,69 @@
             bytes.forEach((b) => { bin += String.fromCharCode(b); });
             downloadBase64(btoa(bin), `matn-transfer-receipt-${res.transfer_receipt.license_id || 'device'}.json`, 'application/json');
           }
+          if (M.state.meta) M.state.meta.license = await CE.call('license_status').catch(() => M.state.meta.license);
           toast('تم إلغاء تفعيل الترخيص وتنزيل وصل النقل');
+          await M.views.settings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    const dpSel = root.querySelector('#docsPolicyTypeSel');
+    if (dpSel) {
+      dpSel.onchange = async () => {
+        M.state.selectedPolicyType = dpSel.value;
+        M.state.settingsAnchor = 'docsPolicy';
+        await M.views.settings(root);
+      };
+    }
+
+    const dpEnforce = root.querySelector('#docsPolicyEnforceChk');
+    if (dpEnforce && activePolicy) {
+      dpEnforce.onchange = async () => {
+        try {
+          await CE.call('set_type_docs_policy', {
+            type_label: activePolicy.type_label,
+            enforce_before_index: dpEnforce.checked,
+          });
+          M.state.settingsAnchor = 'docsPolicy';
+          toast(dpEnforce.checked ? `فُعّلت إلزامية الوثائق قبل الفهرسة لـ «${activePolicy.type_label}»` : `أُعيدت الوثائق إلى الوضع الاختياري لـ «${activePolicy.type_label}»`);
+          await M.views.settings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
+    root.querySelectorAll('[data-del-req-doc]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await CE.call('delete_required_document', { doc_id: Number(btn.dataset.delReqDoc) });
+          M.state.settingsAnchor = 'docsPolicy';
+          toast('حُذفت الوثيقة من قائمة النوع');
+          await M.views.settings(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    const dpAddForm = root.querySelector('#docsPolicyAddForm');
+    if (dpAddForm && activePolicy) {
+      dpAddForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.currentTarget);
+        const label = String(fd.get('label') || '').trim();
+        const mandatory = fd.get('mandatory') === 'on';
+        try {
+          await CE.call('save_required_document', {
+            type_label: activePolicy.type_label,
+            label,
+            mandatory,
+          });
+          M.state.settingsAnchor = 'docsPolicy';
+          toast(`أُضيفت الوثيقة «${label}»`);
           await M.views.settings(root);
         } catch (err) {
           toast(err.message, 'error');
@@ -382,7 +517,8 @@
         ev.preventDefault();
         try {
           const mins = Number(new FormData(ev.currentTarget).get('minutes') || 0);
-          await CE.call('set_idle_lock', { minutes: mins });
+          const res = await CE.call('set_idle_lock', { minutes: mins });
+          if (res && res.security) M.notifySecurity(res.security);
           toast(mins ? `تم ضبط القفل التلقائي على ${mins} دقيقة` : 'تم تعطيل القفل التلقائي');
           await M.views.settings(root);
         } catch (err) {
@@ -405,6 +541,7 @@
               try {
                 const res = await CE.call('unlock_encryption', { passphrase: String(new FormData(ev.currentTarget).get('pass') || '') });
                 if (!res.unlocked) throw new Error('عبارة المرور غير صحيحة');
+                if (res.security) M.notifySecurity(res.security);
                 toast('تم فتح الخزنة');
                 close();
                 await M.views.settings(root);
@@ -421,7 +558,8 @@
     if (lockBtn) {
       lockBtn.onclick = async () => {
         try {
-          await CE.call('lock_encryption');
+          const res = await CE.call('lock_encryption');
+          if (res && res.security) M.notifySecurity(res.security);
           toast('تم قفل الخزنة');
           await M.views.settings(root);
         } catch (err) {
@@ -506,11 +644,12 @@
       };
     });
 
-    if (M.state.settingsAnchor === 'library') {
+    if (M.state.settingsAnchor === 'library' || M.state.settingsAnchor === 'docsPolicy') {
+      const targetId = M.state.settingsAnchor === 'library' ? '#settingsLibrarySection' : '#settingsDocsPolicySection';
       M.state.settingsAnchor = null;
-      const libEl = root.querySelector('#settingsLibrarySection');
-      if (libEl && typeof libEl.scrollIntoView === 'function') {
-        libEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const anchorEl = root.querySelector(targetId);
+      if (anchorEl && typeof anchorEl.scrollIntoView === 'function') {
+        anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
   };

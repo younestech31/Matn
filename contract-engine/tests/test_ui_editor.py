@@ -443,6 +443,7 @@ def test_window_locks_the_vault_after_the_idle_limit(monkeypatch, engine, app):
 
 def test_idle_lock_is_off_when_the_office_has_not_set_it(engine, app):
     engine.setup_encryption("عبارة-ترك-قوية-654")
+    engine.set_idle_lock_minutes(0)
     window = ui.MainWindow(engine)
     try:
         window._last_activity = time.monotonic() - 24 * 3600
@@ -458,7 +459,7 @@ def test_settings_saves_the_idle_limit(engine, app):
     try:
         page = window.settings_page
         page.refresh()
-        assert page.idle_minutes.value() == 0
+        assert page.idle_minutes.value() == 15
         page.idle_minutes.setValue(20)
         page.save_idle_lock()
         assert engine.idle_lock_minutes() == 20

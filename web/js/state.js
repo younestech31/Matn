@@ -22,9 +22,12 @@
     settingsAnchor: null,
     attachTarget: null,
     alignOptions: ['right', 'justify', 'center', 'left'],
+    security: null,
+    selectedPolicyType: '',
   };
 
   let featuresRef = null;
+  let securityListener = null;
 
   function stateTagClass(key) {
     if (['APPROVED', 'EXPORTED', 'REGISTERED', 'PUBLISHED', 'DELIVERED', 'ARCHIVED'].includes(key)) return 'ok';
@@ -111,5 +114,10 @@
     modals,
     setFeatures(f) { featuresRef = f; },
     getFeatures() { return featuresRef; },
+    setSecurityListener(fn) { securityListener = fn; },
+    notifySecurity(sec) {
+      state.security = sec || null;
+      if (typeof securityListener === 'function') securityListener(sec);
+    },
   };
 })();

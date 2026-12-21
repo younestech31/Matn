@@ -24,7 +24,10 @@ from .common import (
 from .depot_service import DepotServiceMixin
 from .document_service import DocumentServiceMixin
 from .draft_service import DraftServiceMixin
+from .export_service import ExportServiceMixin
 from .numbering_service import NumberingServiceMixin
+from .post_acte_service import PostActeServiceMixin
+from .rendering_service import RenderingServiceMixin
 from .security_service import SecurityServiceMixin
 
 __all__ = [
@@ -37,6 +40,7 @@ __all__ = [
     "DocumentServiceMixin",
     "DraftServiceMixin",
     "EngineError",
+    "ExportServiceMixin",
     "FOLLOWUP_KINDS",
     "FOLLOWUP_LABELS_AR",
     "FOLLOWUP_OUTCOME_LABELS_AR",
@@ -44,6 +48,8 @@ __all__ = [
     "IDENTITY_LABELS",
     "IDENTITY_REQUIRED",
     "NumberingServiceMixin",
+    "PostActeServiceMixin",
+    "RenderingServiceMixin",
     "SIGNING_DATE_RULE_LABELS_AR",
     "SIGNING_DATE_RULES",
     "SecurityServiceMixin",

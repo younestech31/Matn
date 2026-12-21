@@ -123,13 +123,17 @@ class Gates:
         self.ctx = ctx
 
     def docs_complete(self) -> GateResult:
-        """Missing attachments are informational only and never block transitions.
-        Only corrupted/tampered files that were actually attached fail integrity check."""
+        """Missing attachments are optional by default; when docs_enforced is enabled
+        for the contract type, missing mandatory docs block indexing."""
         missing = self.ctx.get("missing_documents", [])
+        enforced = bool(self.ctx.get("docs_enforced"))
         warnings = []
-        if missing:
-            warnings.append(f"مرفقات غير مرفوعة (اختياري): {', '.join(missing)}")
         reasons = []
+        if missing:
+            if enforced:
+                reasons.append(f"وثائق إلزامية ناقصة قبل الفهرسة: {', '.join(missing)}")
+            else:
+                warnings.append(f"مرفقات غير مرفوعة (اختياري): {', '.join(missing)}")
         bad = self.ctx.get("attachments_bad", [])
         if bad:
             reasons.append("مرفقات مفقودة أو بصمتها مختلفة: " + ", ".join(bad))

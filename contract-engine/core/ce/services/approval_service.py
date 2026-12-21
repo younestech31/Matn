@@ -206,6 +206,7 @@ class ApprovalServiceMixin:
         )
         return {
             "missing_documents": self.missing_documents(depot_id),
+            "docs_enforced": self.type_docs_enforced(depot["type_acte_id"]),
             "typed_errors": [
                 f"{e['name']}: {e['message']}" for e in typed["errors"] if e["reason"] != "empty"
             ],
@@ -605,9 +606,14 @@ class ApprovalServiceMixin:
         if not depot.get("is_indexed"):
             missing = self.missing_documents(depot_id)
             if missing:
+                prefix = (
+                    "وثائق إلزامية ناقصة قبل الفهرسة: "
+                    if self.type_docs_enforced(depot["type_acte_id"])
+                    else "مرفقات اختيارية غير مرفوعة: "
+                )
                 remaining.append({
                     "code": "documents",
-                    "label": "مرفقات اختيارية غير مرفوعة: " + "، ".join(missing),
+                    "label": prefix + "، ".join(missing),
                 })
         draft = self.brouillons.by_depot(depot_id)
         if state in (lifecycle.DEPOSIT, lifecycle.READY, lifecycle.DRAFTED) and draft:

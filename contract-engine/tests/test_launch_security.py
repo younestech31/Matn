@@ -129,8 +129,10 @@ def test_idle_lock_triggers_after_the_configured_minutes(tmp_path, ui):
 
 def test_idle_lock_can_be_read_from_the_office_settings(tmp_path, ui):
     engine = _office(tmp_path)
-    assert engine.idle_lock_minutes() == 0, "الافتراضي: معطّل — لا قفل مفاجئ"
-    engine.set_idle_lock_minutes(15)
-    assert engine.idle_lock_minutes() == 15
+    assert engine.idle_lock_minutes() == 15, "الافتراضي: 15 دقيقة لحماية الجلسة عند الترك"
+    engine.set_idle_lock_minutes(0)
+    assert engine.idle_lock_minutes() == 0
+    engine.set_idle_lock_minutes(20)
+    assert engine.idle_lock_minutes() == 20
     with pytest.raises(EngineError):
         engine.set_idle_lock_minutes(10_000)

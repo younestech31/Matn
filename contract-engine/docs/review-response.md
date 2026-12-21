@@ -530,7 +530,7 @@ PySide6 6.12.1، cryptography 51.0.1)، ويُفحص بـ`python3 tools/check_en
 |---|---|---|
 | محاولة فتح فاشلة لم تترك أثرًا في التدقيق | `crypto.unlock_failed` تُسجَّل بلا كتابة العبارة، والسلسلة تبقى سليمة بعد ثلاث محاولات | `test_a_wrong_passphrase_is_audited_as_a_failed_attempt`, `test_failed_attempts_do_not_break_the_audit_chain` |
 | تشغيل آلي (لقطات/فحوص) على قاعدة مشفّرة يتوقّف على حوار لا يجيبه أحد | `unlock_at_launch`: `CE_PASSPHRASE` أولًا، ثم حوار؛ وعبارة خاطئة في البيئة تُرفض بلا حوار صامت | `test_launch_uses_the_passphrase_from_the_environment`, `test_launch_reports_a_bad_environment_passphrase_without_hanging` |
-| الجهاز يبقى مفتوحًا بعد انسحاب الموظّف | قفل عند الترك: معطّل افتراضيًا، مدى 0..240 دقيقة، يُحفظ بتدقيق `security.idle_lock`، ويقفل الخزنة فعلًا وتُقال الرسالة | `test_idle_lock_triggers_after_the_configured_minutes`, `test_ui_editor.py::test_window_locks_the_vault_after_the_idle_limit` |
+| الجهاز يبقى مفتوحًا بعد انسحاب الموظّف | قفل عند الترك: 15 دقيقة افتراضيًا (0 للتعطيل)، مدى 0..240 دقيقة، يُحفظ بتدقيق `security.idle_lock`، ويقفل الخزنة فعلًا وتُقال الرسالة | `test_idle_lock_triggers_after_the_configured_minutes`, `test_ui_editor.py::test_window_locks_the_vault_after_the_idle_limit` |
 | منطق الإقلاع كان محبوسًا داخل ملف PySide6 فلا يُختبر في بيئتك | نُقل إلى `apps/desktop/startup.py` بلا واجهة، فتُشغَّل اختباراته دون PySide6 أيضًا | عدد الاختبارات في البيئتين أعلاه |
 
 ## المجاميع

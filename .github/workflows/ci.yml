@@ -60,3 +60,66 @@ jobs:
             python3 -c 'import pathlib; text=pathlib.Path("/tmp/matn-engine.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-25:]); print("::error title=Engine tests failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
             exit "$status"
           fi
+
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install Node & Python desktop build dependencies
+        run: |
+          npm ci
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: -r contract-engine/requirements-test.txt
+          python -m pip install --only-binary=:all: "PySide6-Addons==6.12.1" "pyinstaller>=6.10"
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup -y
+
+      - name: Run strict verification & WebEngine suite on Windows
+        env:
+          CE_STRICT_ENV: '1'
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python web/build_web.py
+          python verify.py --strict --require-webengine
+          python -m pytest contract-engine/tests
+
+      - name: Build Windows portable app & setup installer
+        shell: pwsh
+        env:
+          MATN_SIGN_PFX_B64: ${{ secrets.MATN_SIGN_PFX_B64 }}
+          MATN_SIGN_CERT_PASSWORD: ${{ secrets.MATN_SIGN_CERT_PASSWORD }}
+        run: |
+          $argsList = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:MATN_SIGN_PFX_B64)) {
+            $certPath = Join-Path $env:RUNNER_TEMP "matn-signing.pfx"
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:MATN_SIGN_PFX_B64))
+            $argsList["SignCertPath"] = $certPath
+            $argsList["RequireSignature"] = $true
+          }
+          try {
+            & .\contract-engine\installer\windows\build_windows.ps1 @argsList
+          } finally {
+            if ($certPath -and (Test-Path $certPath)) { Remove-Item -Force $certPath }
+          }
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: matn-windows-build
+          path: |
+            contract-engine/dist/Matn/**
+            contract-engine/dist/SHA256SUMS.txt
+            contract-engine/build/windows/Matn-Setup-*.exe

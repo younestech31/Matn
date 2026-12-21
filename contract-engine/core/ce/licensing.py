@@ -39,9 +39,21 @@ LICENSE_FILENAME = "license.dat"
 TRANSFERRED_FILENAME = "transferred.json"
 FORMAT_VERSION = 1
 
-#: Embedded Matn vendor public key (Ed25519 SPKI/raw base64) — never holds private signing key.
+#: Embedded Matn vendor verifying public key (Ed25519 raw base64) — never holds private signing key.
 #: Overridable via `MATN_LICENSE_PUBLIC_KEY` or explicit argument in tests/deployments.
-DEFAULT_PUBLIC_KEY_B64 = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+DEFAULT_PUBLIC_KEY_B64 = "pnKppEYX8lWEG+rSsaG91n3JF/6ME3ghhrrqfqGUpPE="
+
+
+def license_enforcement_enabled(explicit: bool | None = None) -> bool:
+    """Enable strict license gating in packaged desktop builds or when MATN_ENFORCE_LICENSE=1."""
+    if explicit is not None:
+        return bool(explicit)
+    raw = os.environ.get("MATN_ENFORCE_LICENSE", "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return bool(getattr(sys, "frozen", False))
 
 
 def resolve_license_dir(data_dir: pathlib.Path | str) -> pathlib.Path:

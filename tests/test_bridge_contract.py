@@ -428,6 +428,15 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         ps_build = (ROOT / "contract-engine" / "installer" / "windows" / "build_windows.ps1").read_text("utf-8")
         self.assertIn("matn_desktop.spec", ps_build)
         self.assertIn("web\\build_web.py", ps_build)
+        self.assertIn("-SignCertPath", ps_build)
+        self.assertIn("-RequireSignature", ps_build)
+        self.assertIn("signtool.exe", ps_build)
+        self.assertIn("SHA256SUMS.txt", ps_build)
+
+        ci_yml = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
+        self.assertIn("windows-build:", ci_yml)
+        self.assertIn("windows-latest", ci_yml)
+        self.assertIn("build_windows.ps1", ci_yml)
 
     def test_web_build_and_package_builder_are_decoupled_from_legacy_src(self) -> None:
         build_web_src = (ROOT / "web" / "build_web.py").read_text("utf-8")
@@ -435,6 +444,23 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertTrue((ROOT / "web" / "assets" / "base.css").is_file())
         self.assertTrue((ROOT / "web" / "assets" / "icons.js").is_file())
         self.assertTrue((ROOT / "web" / "assets" / "fonts" / "amiri.css").is_file())
+
+        for rel in (
+            "web/js/features/drafting.js",
+            "web/js/features/linguistics.js",
+            "web/js/features/parties.js",
+            "web/js/features/models_backup.js",
+            "web/js/views/editor_lifecycle.js",
+            "web/js/views/editor_workspace.js",
+            "web/js/views/editor_events.js",
+            "contract-engine/core/ce/services/rendering_service.py",
+            "contract-engine/core/ce/services/export_service.py",
+            "contract-engine/core/ce/services/post_acte_service.py",
+        ):
+            self.assertTrue((ROOT / rel).is_file(), f"Missing split module: {rel}")
+
+        self.assertFalse((ROOT / "app").exists())
+        self.assertFalse((ROOT / "Matn-Blueprint-AR.pdf").exists())
 
         bp_src = (ROOT / "contract-engine" / "installer" / "build_package.py").read_text("utf-8")
         self.assertNotIn('"src"', bp_src)

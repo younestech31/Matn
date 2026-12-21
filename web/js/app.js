@@ -7,8 +7,63 @@
   const M = globalThis.MatnUI;
 
   let plaintextWarningAccepted = false;
+  let idleMinutes = 15;
+  let lastActivityAt = Date.now();
+  let isUnlocked = false;
+  let lockingIdle = false;
+
+  function syncSecurityState(security) {
+    M.state.security = security || null;
+    if (security && security.idle_lock_minutes != null) {
+      const parsed = Number(security.idle_lock_minutes);
+      idleMinutes = Number.isFinite(parsed) && parsed >= 0 ? parsed : 15;
+    } else {
+      idleMinutes = 15;
+    }
+    lastActivityAt = Date.now();
+  }
+
+  M.setSecurityListener(syncSecurityState);
+
+  function markActivity() {
+    lastActivityAt = Date.now();
+  }
+
+  async function performIdleLock() {
+    if (!isUnlocked || lockingIdle || idleMinutes <= 0) return;
+    if (Date.now() - lastActivityAt < idleMinutes * 60 * 1000) return;
+    lockingIdle = true;
+    isUnlocked = false;
+    try {
+      const sec = M.state.security;
+      if (sec && sec.encryption && sec.encryption.configured) {
+        try { await CE.call('lock_encryption'); } catch (_e) { /* ignore if already locked */ }
+      }
+      if (!CE.isQt()) {
+        try { await CE.logoutAuth(); } catch (_e) { /* ignore */ }
+      }
+      M.state.depotDetail = null;
+      toast('تم قفل الجلسة تلقائيًا لانتهاء مهلة الخمول');
+      if (!CE.isQt()) {
+        const st = await CE.authStatus().catch(() => ({ needsSetup: false }));
+        renderAuthGate(st);
+      } else {
+        await startUnlockedApp();
+      }
+    } finally {
+      lockingIdle = false;
+    }
+  }
+
+  ['mousemove', 'keydown', 'click', 'input'].forEach((evName) => {
+    document.addEventListener(evName, markActivity, { passive: true });
+  });
+  setInterval(() => {
+    performIdleLock();
+  }, 15000);
 
   function renderAuthGate(st) {
+    isUnlocked = false;
     M.setChromeLocked(true);
     const root = document.getElementById('screenRoot');
     const needsSetup = !!(st && st.needsSetup);
@@ -78,11 +133,13 @@
 
   async function startUnlockedApp() {
     const security = await CE.call('security_status');
+    syncSecurityState(security);
     if (security.locked) {
+      isUnlocked = false;
       M.setChromeLocked(true);
       const root = document.getElementById('screenRoot');
       root.innerHTML = `
-        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
+        <div class="ce-screen"><div class="ce-screen-inner" style="max-width:520px;margin:40px auto;"><div class="ce-card">
           <h1>فتح البيانات المشفّرة</h1>
           <p class="explain">${security.auto_managed ? 'تعذّر فتح مفتاح النظام تلقائيًا. أدخل رمز الاسترداد الذي حفظته لفتح البيانات؛ لن تُحوّل إلى بيانات غير مشفّرة.' : 'هذه البيانات محمية بعبارة مرور أُعدّت مسبقًا. أدخلها للوصول إلى ملفاتك.'}</p>
           <form id="legacyVaultUnlock" style="display:flex;flex-direction:column;gap:12px;">
@@ -108,11 +165,12 @@
       return;
     }
     if (security.recovery_pending) {
+      isUnlocked = false;
       M.setChromeLocked(true);
       const result = await CE.call('auto_recovery_code');
       const root = document.getElementById('screenRoot');
       root.innerHTML = `
-        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
+        <div class="ce-screen"><div class="ce-screen-inner" style="max-width:560px;margin:40px auto;"><div class="ce-card">
           <h1>احفظ رمز الاسترداد</h1>
           <p class="explain">يُفتح المكتب تلقائيًا بمفتاح النظام. لاستعادة النسخ المشفّرة عند فقدان الجهاز، احفظ هذا الرمز خارج الجهاز في مكان آمن. لا يمكن استعادة البيانات المشفّرة دونه إذا فُقد مفتاح النظام.</p>
           <p class="notice" dir="ltr" style="overflow-wrap:anywhere;user-select:all">${esc(result.recovery_code)}</p>
@@ -127,20 +185,77 @@
       return;
     }
     if (!security.encryption.configured && !plaintextWarningAccepted) {
+      isUnlocked = false;
       M.setChromeLocked(true);
       const root = document.getElementById('screenRoot');
-      root.innerHTML = `
-        <div class="ce-screen"><div class="ce-screen-inner"><div class="ce-card">
-          <h1>تنبيه: البيانات غير مشفّرة</h1>
-          <p class="explain">لم يتوفر مفتاح تلقائي في مخزن النظام أو أن المكتب أُنشئ سابقًا دون تشفير. ستُحفظ الملفات والبيانات والنسخ الاحتياطية دون تشفير. احمِ الجهاز والنسخ، وفَعّل تشفير القرص.</p>
-          <button class="btn primary" type="button" id="continuePlain">فهمت، متابعة دون تشفير</button>
-        </div></div></div>`;
-      root.querySelector('#continuePlain').onclick = async () => {
-        plaintextWarningAccepted = true;
-        try { await startUnlockedApp(); } catch (err) { toast(err.message || String(err), 'error'); }
-      };
+      if (security.allow_plaintext) {
+        root.innerHTML = `
+          <div class="ce-screen"><div class="ce-screen-inner" style="max-width:540px;margin:40px auto;"><div class="ce-card">
+            <h1>تنبيه: وضع التشغيل غير المشفّر</h1>
+            <p class="explain">لم يتوفر مفتاح تلقائي في مخزن النظام. تم السماح بالمتابعة دون تشفير صراحةً في وضع المعاينة أو التطوير فقط. احمِ الجهاز والنسخ الاحتياطية.</p>
+            <button class="btn primary" type="button" id="continuePlain">فهمت، متابعة في الوضع غير المشفّر</button>
+          </div></div></div>`;
+        root.querySelector('#continuePlain').onclick = async () => {
+          plaintextWarningAccepted = true;
+          try { await startUnlockedApp(); } catch (err) { toast(err.message || String(err), 'error'); }
+        };
+      } else if (security.can_setup_encryption) {
+        root.innerHTML = `
+          <div class="ce-screen"><div class="ce-screen-inner" style="max-width:540px;margin:40px auto;"><div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('scales', 20)}<span>تشفير بيانات المكتب (إلزامي)</span></h2>
+              <span class="ce-tag warn">حماية مطلوبة</span>
+            </div>
+            <p class="explain">لم يتوفر مفتاح نظام تلقائي، ووضع النص الواضح غير مسموح به افتراضيًا. عيّن عبارة مرور محلية لتشفير قاعدة البيانات وخزنة المستندات قبل المتابعة.</p>
+            <form id="vaultSetupForm" style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
+              <label class="formlabel">عبارة مرور التشفير (8 محارف على الأقل) *
+                <input type="password" name="passphrase" minlength="8" autocomplete="new-password" required placeholder="أدخل عبارة مرور قوية" />
+              </label>
+              <label class="formlabel">تأكيد عبارة المرور *
+                <input type="password" name="confirm" minlength="8" autocomplete="new-password" required placeholder="أعد إدخال عبارة المرور" />
+              </label>
+              <div class="dialogError" id="vaultSetupErr" hidden></div>
+              <button class="btn primary" type="submit">تفعيل التشفير والمتابعة</button>
+            </form>
+          </div></div></div>`;
+        const vForm = root.querySelector('#vaultSetupForm');
+        const vErr = root.querySelector('#vaultSetupErr');
+        vForm.onsubmit = async (ev) => {
+          ev.preventDefault();
+          vErr.hidden = true;
+          const fd = new FormData(vForm);
+          const p1 = String(fd.get('passphrase') || '');
+          const p2 = String(fd.get('confirm') || '');
+          if (p1 !== p2) {
+            vErr.hidden = false;
+            vErr.textContent = 'عبارتا المرور غير متطابقتين';
+            return;
+          }
+          try {
+            await CE.call('setup_encryption', { passphrase: p1 });
+            toast('تم تفعيل التشفير لبيانات المكتب');
+            await startUnlockedApp();
+          } catch (err) {
+            vErr.hidden = false;
+            vErr.textContent = err.message || String(err);
+          }
+        };
+        vForm.querySelector('input').focus();
+      } else {
+        root.innerHTML = `
+          <div class="ce-screen"><div class="ce-screen-inner" style="max-width:560px;margin:40px auto;"><div class="ce-card">
+            <div class="ce-card-head">
+              <h2>${ic('warn', 20)}<span>تعذّر بدء التشغيل: التشفير الإلزامي غير متاح</span></h2>
+              <span class="ce-tag bad">محجوب أمنيًا</span>
+            </div>
+            <p class="explain">مكتبة التشفير القوي (<code>cryptography</code> AES-256-GCM) غير متوفرة في بيئة Python الحالية، ولذلك لا يمكن تهيئة الخزنة المشفّرة أو العمل بنص واضح افتراضيًا.</p>
+            <div class="notice warm">ثبّت حزمة <code>cryptography</code> لبيئة التشغيل الإنتاجية، أو شغّل المعاينة عبر <code>verify.py --dev-fallback</code> أو وضع التطوير المصرح به فقط.</div>
+          </div></div></div>`;
+      }
       return;
     }
+    isUnlocked = true;
+    lastActivityAt = Date.now();
     M.setChromeLocked(false);
     M.state.meta = await CE.call('meta');
     M.renderNav();
@@ -163,6 +278,7 @@
     const lockBtn = document.getElementById('topLockBtn');
     if (lockBtn) {
       lockBtn.onclick = async () => {
+        isUnlocked = false;
         await CE.logoutAuth();
         M.state.depotDetail = null;
         toast('تم قفل الجلسة');
@@ -172,6 +288,7 @@
     }
 
     CE.setOnUnauthorized(async () => {
+      isUnlocked = false;
       try {
         const st = await CE.authStatus();
         renderAuthGate(st);

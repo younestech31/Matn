@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pathlib
 
-from . import crypto, db as db_module, lifecycle
+from . import crypto, db as db_module, licensing, lifecycle
 from .ai import Assistant
 from .db import Database, app_data_dir, sha256_hex, utcnow
 from .export import Vault
@@ -125,9 +125,11 @@ class Engine(
         data_dir: pathlib.Path | str | None = None,
         source_dir: pathlib.Path | str | None = None,
         auto_vault: bool = False,
+        enforce_license: bool | None = None,
     ) -> None:
         self.data_dir = pathlib.Path(data_dir) if data_dir else app_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.enforce_license = licensing.license_enforcement_enabled(enforce_license)
         self.source_dir = (
             pathlib.Path(source_dir)
             if source_dir

@@ -91,5 +91,9 @@
   "ack_auto_recovery",
   "license_status",
   "activate_license",
-  "deactivate_license"
+  "deactivate_license",
+  "docs_policy_list",
+  "set_type_docs_policy",
+  "save_required_document",
+  "delete_required_document"
 ]

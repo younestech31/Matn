@@ -24,14 +24,114 @@ class DepotServiceMixin:
     def create_type(self, label: str, group_code: str = "") -> int:
         return self.types.ensure(label, group_code)
 
+    DOCS_POLICY_PREFIX = "docs.enforce_type."
+
     def add_required_document(self, type_label: str, label: str, mandatory: bool = True) -> None:
         type_row = self.types.by_label(type_label)
+        if not type_row:
+            raise EngineError(f"نوع العقد غير موجود: {type_label}")
         self.docs_required.create(
             type_acte_id=type_row["id"],
             label=label,
             mandatory=1 if mandatory else 0,
             position=self.docs_required.count(),
         )
+
+    def type_docs_enforced(self, type_acte_id: int | None) -> bool:
+        if not type_acte_id:
+            return False
+        return self.settings.get(f"{self.DOCS_POLICY_PREFIX}{int(type_acte_id)}", "0") == "1"
+
+    def docs_policy_list(self) -> list[dict]:
+        rows: list[dict] = []
+        for item in self.types.all():
+            tid = int(item["id"])
+            rows.append({
+                "type_id": tid,
+                "type_label": item["label_ar"],
+                "group_code": item.get("group_code") or "",
+                "enforce_before_index": self.type_docs_enforced(tid),
+                "required_docs": self.docs_required.for_type(tid),
+            })
+        return rows
+
+    def set_type_docs_policy(
+        self, type_label: str, enforce_before_index: bool, actor: str = "local"
+    ) -> list[dict]:
+        self._require("deposit.edit")
+        type_row = self.types.by_label(type_label)
+        if not type_row:
+            raise EngineError(f"نوع العقد غير موجود: {type_label}")
+        flag = "1" if enforce_before_index else "0"
+        self.settings.set(f"{self.DOCS_POLICY_PREFIX}{int(type_row['id'])}", flag)
+        self.audit.append(
+            actor,
+            "docs.policy",
+            "type_acte",
+            type_row["id"],
+            f"type={type_label} enforce_before_index={flag}",
+            "REQ-VAL-01",
+        )
+        return self.docs_policy_list()
+
+    def save_required_document(
+        self,
+        type_label: str,
+        label: str,
+        mandatory: bool = True,
+        doc_id: int | None = None,
+        actor: str = "local",
+    ) -> list[dict]:
+        self._require("deposit.edit")
+        type_row = self.types.by_label(type_label)
+        if not type_row:
+            raise EngineError(f"نوع العقد غير موجود: {type_label}")
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise EngineError("اسم الوثيقة المطلوبة فارغ")
+        if doc_id is not None:
+            existing = self.docs_required.get(int(doc_id))
+            if not existing:
+                raise EngineError("الوثيقة المطلوبة غير موجودة")
+            self.docs_required.update(
+                int(doc_id),
+                type_acte_id=type_row["id"],
+                label=clean_label,
+                mandatory=1 if mandatory else 0,
+            )
+            target_id = int(doc_id)
+        else:
+            target_id = self.docs_required.create(
+                type_acte_id=type_row["id"],
+                label=clean_label,
+                mandatory=1 if mandatory else 0,
+                position=self.docs_required.count(),
+            )
+        self.audit.append(
+            actor,
+            "docs.required.save",
+            "doc_required",
+            target_id,
+            f"type={type_label} label={clean_label} mandatory={int(bool(mandatory))}",
+            "REQ-VAL-01",
+        )
+        return self.docs_policy_list()
+
+    def delete_required_document(self, doc_id: int, actor: str = "local") -> list[dict]:
+        self._require("deposit.edit")
+        existing = self.docs_required.get(int(doc_id))
+        if not existing:
+            raise EngineError("الوثيقة المطلوبة غير موجودة")
+        self.docs_required.delete(int(doc_id))
+        self.audit.append(
+            actor,
+            "docs.required.delete",
+            "doc_required",
+            int(doc_id),
+            f"label={existing['label']}",
+            "REQ-VAL-01",
+        )
+        return self.docs_policy_list()
 
     # --------------------------------------------------------------- persons
     def create_person(self, **fields: Any) -> int:
@@ -166,11 +266,13 @@ class DepotServiceMixin:
         ]
 
     def docs_completeness(self, depot_id: int) -> dict:
-        """مؤشر معلوماتي فقط لاكتمال ملف الوثائق — لا يمنع أي انتقال في دورة الحياة."""
+        """حالة اكتمال ملف الوثائق: اختياري افتراضيًا، وإلزامي قبل الفهرسة إذا فُعّل لنوع العقد."""
         depot = self.depot(depot_id)
         docs = self.depot_docs.for_depot(depot_id)
         attached = [d for d in docs if d.get("stored_uuid") and d.get("sha256")]
         expected = self.docs_required.for_type(depot["type_acte_id"])
+        missing = self.missing_documents(depot_id)
+        enforced = self.type_docs_enforced(depot["type_acte_id"])
         user_confirmed = bool(depot.get("complete"))
         if user_confirmed:
             status = "user_confirmed"
@@ -187,7 +289,9 @@ class DepotServiceMixin:
             "user_confirmed": user_confirmed,
             "attached_count": len(attached),
             "total_expected": len(expected),
-            "blocking": False,
+            "docs_enforced": enforced,
+            "missing_documents": missing,
+            "blocking": bool(enforced and missing),
         }
 
     def confirm_docs_complete(

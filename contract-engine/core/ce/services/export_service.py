@@ -1,0 +1,184 @@
+"""Official DOCX/PDF export and vault file access."""
+from __future__ import annotations
+
+from .. import library, lifecycle
+from ..db import sha256_hex, utcnow
+from ..export import generated_name_is_opaque, safe_human_name, to_pdf
+from ..validation import validate_render
+from .common import EngineError
+
+
+class ExportServiceMixin:
+    def export_document(
+        self,
+        depot_id: int,
+        template_key: str,
+        doc_type: str | None = None,
+        idem_key: str = "",
+    ) -> dict:
+        self._require("export")
+        self.require_active_license("تصدير الوثائق الرسمية")
+        depot = self.depot(depot_id)
+        if not depot.get("is_approved") or not self._current_revision_attested(depot_id):
+            revision = self._current_revision(depot_id)
+            raise EngineError(
+                f"التصدير ممنوع: الإصدار {revision} غير معتمد "
+                "(اعتماد إصدار سابق لا يجيز تصدير إصدار أحدث) — REQ-VER-01"
+            )
+        acte = self.actes.by_depot(depot_id)
+        if not depot.get("is_indexed") or not acte:
+            raise EngineError("يجب فهرسة العقد المعتمد في السجل قبل تصدير الوثائق الرسمية")
+        payload, report = self.render_preview(depot_id, template_key, mode="official")
+        result = validate_render(report, payload, require_index=True, require_signing_date=True)
+        if not result.ok:
+            raise EngineError(
+                "الوثيقة تحتوي مشاكل تمنع التصدير: "
+                + " | ".join(i.message for i in result.errors)
+            )
+        key = doc_type or (
+            library.BY_KEY.get(template_key).doc_type
+            if template_key in library.BY_KEY
+            else template_key
+        )
+        if idem_key:
+            existing = self.files.find_one(
+                "depot_id=? AND idem_key=?", (depot_id, idem_key)
+            )
+            if existing is not None:
+                self.audit.append(
+                    "local",
+                    "file.export.idem_key",
+                    "acte",
+                    acte["id"],
+                    f"key={idem_key} reuse uuid={existing['uuid']}",
+                    "REQ-OPS-01",
+                )
+                return {
+                    "id": existing["id"],
+                    "uuid": existing["uuid"],
+                    "rel_path": existing["rel_path"],
+                    "bytes": existing["bytes"],
+                    "sha256": existing["sha256"],
+                    "doc_type": existing["doc_type"],
+                    "report": report.summary(),
+                    "idempotent": True,
+                    "idem_key": idem_key,
+                }
+
+        digest = sha256_hex(payload)
+        for existing in ([] if idem_key else self.files.for_depot(depot_id, mode="official")):
+            if existing["sha256"] == digest and existing["doc_type"] == key:
+                self.audit.append(
+                    "local",
+                    "file.export.idempotent",
+                    "acte",
+                    acte["id"],
+                    f"{template_key} reuse uuid={existing['uuid']}",
+                    "REQ-OPS-01",
+                )
+                if self.depot(depot_id)["state"] in (lifecycle.APPROVED, lifecycle.INDEXED):
+                    self._set_state(depot_id, lifecycle.EXPORTED, reason="تصدير")
+                return {
+                    "id": existing["id"],
+                    "uuid": existing["uuid"],
+                    "rel_path": existing["rel_path"],
+                    "bytes": existing["bytes"],
+                    "sha256": existing["sha256"],
+                    "doc_type": key,
+                    "report": report.summary(),
+                    "idempotent": True,
+                }
+        stored = self.vault.store(payload, "docx")
+        file_id = self.files.create(
+            depot_id=depot_id,
+            acte_id=acte["id"],
+            doc_type=key,
+            mode="official",
+            uuid=stored.uuid,
+            rel_path=stored.rel_path,
+            original_name=safe_human_name(
+                depot["party1"], key, acte["num"], acte["year"]
+            ),
+            bytes=stored.bytes,
+            sha256=stored.sha256,
+            template_key=template_key,
+            unresolved=len(report.unresolved),
+            attested=1 if template_key == "acte" else 0,
+            created_at=utcnow(),
+            created_by="local",
+            idem_key=idem_key,
+        )
+        self.audit.append(
+            "local",
+            "file.export",
+            "acte",
+            acte["id"],
+            f"{template_key} uuid={stored.uuid} sha256={stored.sha256[:16]}…",
+            "REQ-SEC-01",
+        )
+        if self.depot(depot_id)["state"] in (lifecycle.APPROVED, lifecycle.INDEXED):
+            self._set_state(depot_id, lifecycle.EXPORTED, reason="تصدير")
+        return {
+            "id": file_id,
+            **stored.as_dict(),
+            "doc_type": key,
+            "report": report.summary(),
+            "idem_key": idem_key,
+            "idempotent": False,
+        }
+
+    def export_pdf(self, depot_id: int, generated_id: int) -> dict:
+        self._require("export")
+        self.require_active_license("تصدير ملف PDF")
+        acte = self.actes.by_depot(depot_id)
+        row = self.files.get(generated_id)
+        if not row or int(row["depot_id"]) != int(depot_id):
+            raise EngineError("ملف غير موجود لهذا العقد")
+        pdf, renderer = to_pdf(self.vault.read(row["rel_path"]))
+        stored = self.vault.store(pdf, "pdf")
+        file_id = self.files.create(
+            depot_id=depot_id,
+            acte_id=acte["id"] if acte else None,
+            doc_type=row["doc_type"] + "_pdf",
+            mode=row.get("mode") or "official",
+            uuid=stored.uuid,
+            rel_path=stored.rel_path,
+            original_name=row["original_name"].replace(".docx", ".pdf"),
+            bytes=stored.bytes,
+            sha256=stored.sha256,
+            template_key=row["template_key"],
+            unresolved=0,
+            attested=row["attested"],
+            created_at=utcnow(),
+            created_by="local",
+        )
+        faithful = renderer == "libreoffice"
+        entity = "acte" if acte else "depot"
+        entity_id = acte["id"] if acte else depot_id
+        self.audit.append(
+            "local",
+            "file.pdf",
+            entity,
+            entity_id,
+            f"renderer={renderer} faithful={int(faithful)} uuid={stored.uuid}",
+            "REQ-SEC-01",
+        )
+        return {
+            "id": file_id,
+            "renderer": renderer,
+            "faithful": faithful,
+            "note": (
+                "PDF مطابق للقالب (LibreOffice)"
+                if faithful
+                else "PDF بنسخة نصية بديلة — التنسيق ليس مطابقًا للقالب، لا تُسلّمه كأصل رسمي بلا تنبيه"
+            ),
+            **stored.as_dict(),
+        }
+
+    def open_file_bytes(self, generated_id: int) -> bytes:
+        row = self.files.get(generated_id)
+        if not row:
+            raise EngineError("ملف غير موجود")
+        if not generated_name_is_opaque(row["rel_path"]):
+            raise EngineError("مسار غير مطابق لسياسة التخزين (SEC-01)")
+        return self.vault.read(row["rel_path"])

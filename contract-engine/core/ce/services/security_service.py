@@ -12,6 +12,8 @@ from ..db import sha256_hex, utcnow
 from ..lifecycle import Actor
 from .common import IDENTITY_LABELS, IDENTITY_REQUIRED, EngineError
 
+DEFAULT_IDLE_LOCK_MINUTES = 15
+
 
 class SecurityServiceMixin:
     def _setup_auto_vault(self) -> None:
@@ -83,12 +85,14 @@ class SecurityServiceMixin:
         return True
 
     def idle_lock_minutes(self) -> int:
-        """دقائق الترك قبل القفل التلقائي؛ 0 = معطّل (افتراض المكتب)."""
-        raw = self.settings.get("security.idle_lock_minutes") or "0"
+        """دقائق الترك قبل القفل التلقائي؛ الافتراضي 15 دقيقة (0 = معطّل صراحةً)."""
+        raw = self.settings.get("security.idle_lock_minutes")
+        if raw is None or not str(raw).strip():
+            return DEFAULT_IDLE_LOCK_MINUTES
         try:
             return max(0, int(raw))
         except ValueError:
-            return 0
+            return DEFAULT_IDLE_LOCK_MINUTES
 
     def set_idle_lock_minutes(self, minutes: int) -> int:
         value = int(minutes)
@@ -652,7 +656,30 @@ class SecurityServiceMixin:
         return licensing.LicenseManager(self.data_dir)
 
     def license_status(self, public_key_b64: str | None = None) -> dict[str, Any]:
-        return self._license_manager().status(public_key_b64=public_key_b64)
+        info = self._license_manager().status(public_key_b64=public_key_b64)
+        info["enforced"] = bool(getattr(self, "enforce_license", False))
+        return info
+
+    def require_active_license(self, action_label: str = "التصدير والتسليم") -> dict[str, Any]:
+        if not getattr(self, "enforce_license", False):
+            return {"enforced": False, "licensed": True}
+        status = self.license_status()
+        if not status.get("licensed"):
+            if not self.locked:
+                self.audit.append(
+                    "local",
+                    "license.blocked",
+                    "license",
+                    0,
+                    f"action={action_label} status={status.get('status', '')}",
+                    "REQ-LIC-01",
+                )
+            reason = status.get("error") or "لا يوجد ترخيص نشط مربوط بهذا الجهاز"
+            raise EngineError(
+                f"يتطلب {action_label} ترخيصًا تجاريًا صالحًا لهذا الجهاز ({reason}) "
+                "— فعّل الترخيص من الإعدادات ← ترخيص الجهاز"
+            )
+        return status
 
     def activate_license(
         self, content: str, public_key_b64: str | None = None
