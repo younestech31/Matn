@@ -12,6 +12,7 @@ Usage (requires PySide6 + PySide6-Addons + requirements.txt installed locally):
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import sys
@@ -126,6 +127,8 @@ class MatnWebWindow(QMainWindow):
 
 
 SMOKE_TIMEOUT_MS = 120_000
+SMOKE_POLL_MS = 150
+SMOKE_STAGE_MS = 45_000
 _SMOKE_LOG = pathlib.Path(tempfile.gettempdir()) / "matn-smoke.log"
 
 
@@ -147,6 +150,11 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
     والتصديرات والقوالب) ← ``license_status`` ← ``backup_create`` ← طباعة
     الصفحة إلى PDF. النتيجة تمرّر عبر ``QCoreApplication.exit``:
     0 نجاح، 1 فشل تحقّق، 2 انتهاك المهلة.
+
+    ملاحظة تنفيذية: ``runJavaScript`` يعيد قيمة اكتمال التعبير فقط ولا ينتظر
+    الوعود (والمكتبة تسلّم الكائنات كسلسلة فارغة)، لذلك النداءات غير
+    المتزامنة تكتب نتيجتها في ``window.__matnSmoke`` ونراقبها بالتدوير —
+    النمط نفسه الذي تستخدمه ``tests/test_desktop_web_shell.py``.
     """
     outcome: dict = {"done": False, "timer": None}
 
@@ -157,7 +165,8 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
         _smoke_log(f"stage={stage} rc={rc}")
         app.exit(rc)
 
-    def step(js: str, stage: str, on_ok) -> None:  # noqa: ANN001
+    def step_sync(js: str, stage: str, on_ok) -> None:  # noqa: ANN001
+        """خطوة تعيد قيمة نصية متزامنة من التعبير نفسه (مثل فحص isQt)."""
         _smoke_log(f"stage={stage} start")
 
         def on_value(value: object) -> None:
@@ -169,10 +178,57 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
 
         win.page.runJavaScript(js, on_value)
 
+    def step_queued(js: str, stage: str, on_ok) -> None:  # noqa: ANN001
+        """خطوة نداء غير متزامن: تُشغَّل مرة ثم تُراقب ``window.__matnSmoke``."""
+        _smoke_log(f"stage={stage} start")
+        ptimer = QTimer(win)
+        ptimer.setInterval(SMOKE_POLL_MS)
+        remaining = {"ticks": max(1, SMOKE_STAGE_MS // SMOKE_POLL_MS)}
+
+        def poll() -> None:
+            if outcome["done"]:
+                ptimer.stop()
+                return
+            remaining["ticks"] -= 1
+            if remaining["ticks"] <= 0:
+                ptimer.stop()
+                finish(2, f"{stage}:stage-timeout")
+                return
+
+            def on_value(value: object) -> None:
+                if outcome["done"]:
+                    ptimer.stop()
+                    return
+                text = value if isinstance(value, str) else ""
+                if not text:
+                    return  # لا توجد نتيجة بعد — يستمر التدوير
+                ptimer.stop()
+                if text == "OK":
+                    on_ok()
+                else:
+                    finish(1, f"{stage}:{text[:160]}")
+
+            win.page.runJavaScript("window.__matnSmoke || ''", on_value)
+
+        ptimer.timeout.connect(poll)
+        ptimer.start()
+        # الترتيب مضمون: سكربت الإقلاع يسبق أول تدوير في طابور الإطارات نفسه.
+        win.page.runJavaScript(js, lambda _value: None)
+
+    def call_js(method: str, check: str) -> str:
+        return (
+            "window.__matnSmoke = null;"
+            f"try {{ Promise.resolve(globalThis.CE.call({json.dumps(method)}, {{}}))"
+            f".then(r => {{ window.__matnSmoke = ({check}) ? 'OK' : 'ERR:shape'; }})"
+            ".catch(e => { window.__matnSmoke = 'ERR:' + ((e && e.message) || e); }); }"
+            "catch (e) { window.__matnSmoke = 'ERR:sync:' + ((e && e.message) || e); }"
+            "'QUEUED';"
+        )
+
     def on_printed(_path: str, ok: bool) -> None:
         finish(0 if ok else 1, "print-pdf-ok" if ok else "print-pdf-failed")
 
-    def on_backup() -> None:
+    def start_print() -> None:
         _smoke_log("stage=print-pdf start")
         pdf_path = pathlib.Path(tempfile.gettempdir()) / "matn-smoke-print.pdf"
         pdf_path.unlink(missing_ok=True)
@@ -182,31 +238,28 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
         except Exception as exc:  # noqa: BLE001 — أي فشل متزامن يُسجَّل في سجل الفحص
             finish(1, f"print-pdf-raised:{exc}")
 
-    def on_license() -> None:
-        step(
-            "globalThis.CE.call('backup_create', {})"
-            ".then(b => (b && b.filename && b.bytes > 0) ? 'OK' : 'ERR:backup-shape')"
-            ".catch(e => 'ERR:' + (e && e.message || e))",
+    def on_backup_ok() -> None:
+        start_print()
+
+    def on_license_ok() -> None:
+        step_queued(
+            call_js("backup_create", "r && r.filename && r.bytes > 0"),
             "backup",
-            on_backup,
+            on_backup_ok,
         )
 
-    def on_meta() -> None:
-        step(
-            "globalThis.CE.call('license_status', {})"
-            ".then(s => (s && typeof s === 'object') ? 'OK' : 'ERR:license-shape')"
-            ".catch(e => 'ERR:' + (e && e.message || e))",
+    def on_meta_ok() -> None:
+        step_queued(
+            call_js("license_status", "r && typeof r === 'object'"),
             "license",
-            on_license,
+            on_license_ok,
         )
 
     def on_bridge() -> None:
-        step(
-            "globalThis.CE.call('meta', {})"
-            ".then(m => (m && m.contract && m.contract.api_version === '1.0') ? 'OK' : 'ERR:meta-contract')"
-            ".catch(e => 'ERR:' + (e && e.message || e))",
+        step_queued(
+            call_js("meta", "r && r.contract && r.contract.api_version === '1.0'"),
             "meta",
-            on_meta,
+            on_meta_ok,
         )
 
     def on_loaded(ok: bool) -> None:
@@ -214,7 +267,7 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
             finish(1, "load-failed")
             return
         _smoke_log("stage=load ok")
-        step(
+        step_sync(
             "Boolean(globalThis.CE && globalThis.CE.isQt()) ? 'OK' : 'ERR:isQt-unavailable'",
             "bridge",
             on_bridge,
