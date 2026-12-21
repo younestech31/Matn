@@ -62,7 +62,7 @@ def test_backup_contains_db_vault_and_manifest(engine, tmp_path):
     vault_files = [p for p in (engine.vault.root).rglob("*") if p.is_file()]
     assert vault_files, "الاختبار يحتاج ملفًا واحدًا على الأقل في الخزنة"
     for path in vault_files:
-        rel = str(path.relative_to(engine.data_dir))
+        rel = path.relative_to(engine.data_dir).as_posix()
         assert rel in names, f"{rel} غير موجود في النسخة الاحتياطية"
     assert files and all(row.get("sha256") for row in files)
     assert manifest["counts"]["depot"] >= 1      # المحتوى نفسه محسوب في الـmanifest

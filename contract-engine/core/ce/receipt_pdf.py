@@ -10,12 +10,17 @@
 from __future__ import annotations
 
 import datetime as _dt
+import os
+import pathlib
 import re
 
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
 )
 
 INK = (26, 26, 26)
@@ -66,11 +71,16 @@ def _wrap(value: str, width: int) -> list[str]:
 
 
 def _pick_font() -> str:
-    import os
     for path in FONT_CANDIDATES:
-        if os.path.exists(path):
+        if pathlib.Path(path).is_file():
             return path
-    raise RuntimeError("لا يوجد خط عربي متاح لتصميم الوصل (DejaVu مطلوب)")
+    windows_fonts = os.environ.get("WINDIR")
+    if windows_fonts:
+        for name in ("arial.ttf", "arialbd.ttf"):
+            path = pathlib.Path(windows_fonts) / "Fonts" / name
+            if path.is_file():
+                return str(path)
+    raise RuntimeError("لا يوجد خط عربي متاح لتصميم الوصل")
 
 
 def render_pdf(meta: dict) -> bytes:

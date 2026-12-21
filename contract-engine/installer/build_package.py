@@ -78,32 +78,32 @@ def source_date_epoch() -> int:
 
 
 def _extract_git_tar(repo_root: pathlib.Path, treeish: str, dest: pathlib.Path,
-                     paths: tuple[str, ...] = ()) -> None:
+                     paths: tuple[str, ...] = (),
+                     modes: dict[pathlib.Path, int] | None = None) -> None:
     cmd = ["git", "archive", "--format=tar", treeish, *paths]
     archive = subprocess.run(cmd, cwd=repo_root, check=True, capture_output=True).stdout
-    with tempfile.NamedTemporaryFile(suffix=".tar") as tmp:
-        tmp.write(archive)
-        tmp.flush()
-        with tarfile.open(tmp.name) as tar:
-            base = dest.resolve()
-            for member in tar.getmembers():
-                rel = pathlib.PurePosixPath(member.name)
-                if rel.is_absolute() or ".." in rel.parts:
-                    raise SystemExit("مسار غير آمن في الأرشيف")
-                if not (member.isfile() or member.isdir()):
-                    raise SystemExit("عنصر غير عادي في الأرشيف")
-                out = (base / member.name).resolve()
-                if out != base and base not in out.parents:
-                    raise SystemExit("مسار يخرج عن مجلد الاستخراج")
-                if hasattr(tarfile, "data_filter"):
-                    tar.extract(member, dest, filter="data")
-                elif member.isdir():
-                    out.mkdir(parents=True, exist_ok=True)
-                else:
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    src = tar.extractfile(member)
-                    out.write_bytes(src.read() if src else b"")
-                    out.chmod(member.mode & 0o777)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        base = dest.resolve()
+        for member in tar.getmembers():
+            rel = pathlib.PurePosixPath(member.name)
+            if rel.is_absolute() or ".." in rel.parts:
+                raise SystemExit("مسار غير آمن في الأرشيف")
+            if not (member.isfile() or member.isdir()):
+                raise SystemExit("عنصر غير عادي في الأرشيف")
+            out = (base / member.name).resolve()
+            if out != base and base not in out.parents:
+                raise SystemExit("مسار يخرج عن مجلد الاستخراج")
+            if modes is not None:
+                modes[out] = member.mode & 0o777
+            if hasattr(tarfile, "data_filter"):
+                tar.extract(member, dest, filter="data")
+            elif member.isdir():
+                out.mkdir(parents=True, exist_ok=True)
+            else:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                src = tar.extractfile(member)
+                out.write_bytes(src.read() if src else b"")
+                out.chmod(member.mode & 0o777)
 
 
 def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> bool:
@@ -139,7 +139,7 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
     return True
 
 
-def stage(out: pathlib.Path) -> pathlib.Path:
+def stage(out: pathlib.Path) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
     """نسخة HEAD في مجلد مؤقت + مكتبة القوالب + حزمة الواجهة الموحّدة + الـmanifest."""
     stage_dir = out / "stage" / PREFIX
     if stage_dir.parent.exists():
@@ -149,12 +149,13 @@ def stage(out: pathlib.Path) -> pathlib.Path:
 
     repo_root = pathlib.Path(git("rev-parse", "--show-toplevel")).resolve()
     root_resolved = ROOT.resolve()
+    staged_modes: dict[pathlib.Path, int] = {}
     if root_resolved != repo_root:
         rel_root = root_resolved.relative_to(repo_root).as_posix()
-        _extract_git_tar(repo_root, f"HEAD:{rel_root}", stage_dir)
+        _extract_git_tar(repo_root, f"HEAD:{rel_root}", stage_dir, modes=staged_modes)
         runtime_included = _stage_desktop_runtime(repo_root, stage_dir)
     else:
-        _extract_git_tar(repo_root, "HEAD", stage_dir)
+        _extract_git_tar(repo_root, "HEAD", stage_dir, modes=staged_modes)
         runtime_included = False
 
     templates = vp.template_manifest(TEMPLATES_DIR)
@@ -173,7 +174,8 @@ def stage(out: pathlib.Path) -> pathlib.Path:
     for path in sorted(stage_dir.rglob("*")):
         if path.is_file():
             rel = path.relative_to(stage_dir).as_posix()
-            files[rel] = {"mode": path.stat().st_mode & 0o777,
+            mode = staged_modes.get(path.resolve(), path.stat().st_mode & 0o777)
+            files[rel] = {"mode": mode,
                           "bytes": path.stat().st_size,
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     manifest = {
@@ -189,7 +191,7 @@ def stage(out: pathlib.Path) -> pathlib.Path:
     }
     (stage_dir / "PACKAGE-MANIFEST.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    return stage_dir
+    return stage_dir, staged_modes
 
 
 def gzip_bytes(payload: bytes, epoch: int, level: int = 9) -> bytes:
@@ -215,18 +217,29 @@ def _keep_modes(info: tarfile.TarInfo, epoch: int) -> tarfile.TarInfo:
 
 
 def make_tar_gz(stage_dir: pathlib.Path, target: pathlib.Path,
-                epoch: int | None = None) -> None:
+                epoch: int | None = None,
+                modes: dict[pathlib.Path, int] | None = None) -> None:
     """TAR.GZ قابل لإعادة الإنتاج: أوضاع من الفهرس، بلا مالك، وأوقات ثابتة."""
     epoch = source_date_epoch() if epoch is None else epoch
     buffer = io.BytesIO()
+
+    def preserve_mode(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        info = _keep_modes(info, epoch)
+        if modes is not None:
+            relative = pathlib.PurePosixPath(info.name).parts[1:]
+            path = stage_dir.joinpath(*relative).resolve()
+            if path in modes:
+                info.mode = modes[path]
+        return info
+
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        tar.add(stage_dir, arcname=PREFIX,
-                filter=lambda info: _keep_modes(info, epoch))
+        tar.add(stage_dir, arcname=PREFIX, filter=preserve_mode)
     target.write_bytes(gzip_bytes(buffer.getvalue(), epoch))
 
 
 def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
-             epoch: int | None = None) -> None:
+             epoch: int | None = None,
+             modes: dict[pathlib.Path, int] | None = None) -> None:
     """ZIP يحفظ أوضاع الملفات في external_attr (لا يفقد صلاحية التنفيذ).
 
     الأوقات ثابتة (`date_time` من epoch) ليكون البناء قابلًا لإعادة الإنتاج.
@@ -242,7 +255,8 @@ def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
                 zf.writestr(info, b"")
                 continue
             info = zipfile.ZipInfo(rel, date_time=stamp)
-            info.external_attr = (path.stat().st_mode & 0o777) << 16
+            mode = (modes or {}).get(path.resolve(), path.stat().st_mode & 0o777)
+            info.external_attr = mode << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             zf.writestr(info, path.read_bytes())
@@ -251,12 +265,12 @@ def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
 def build(out_dir: pathlib.Path) -> dict:
     refuse_dirty_tree()
     out_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir = stage(out_dir)
+    stage_dir, staged_modes = stage(out_dir)
     tar_path = out_dir / f"{PREFIX}.tar.gz"
     zip_path = out_dir / f"{PREFIX}.zip"
     epoch = source_date_epoch()
-    make_tar_gz(stage_dir, tar_path, epoch)
-    make_zip(stage_dir, zip_path, epoch)
+    make_tar_gz(stage_dir, tar_path, epoch, staged_modes)
+    make_zip(stage_dir, zip_path, epoch, staged_modes)
 
     # نسخة من البيان خارج الأرشيف أيضًا: تُقرأ بلا فكّ ضغط، وتُقارن بصمات القوالب
     shutil.copyfile(stage_dir / "PACKAGE-MANIFEST.json", out_dir / "PACKAGE-MANIFEST.json")

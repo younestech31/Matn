@@ -315,7 +315,8 @@ def repair(root: pathlib.Path) -> dict:
 
     النتيجة `ok` تعني: كل نقاط الدخول موجودة، ملفات عادية داخل الجذر، وقابلة
     للتنفيذ **بعد** الإصلاح. الملفات الصحيحة أصلًا تُذكر في `already_ok`،
-    والمرفوضة (رابط رمزي أو خارج الجذر) في `refused` ولا تُلمس.
+    والمرفوضة (رابط رمزي أو خارج الجذر أو منصة لا تدعم إصلاح الأوضاع الآمن)
+    في `refused` ولا تُلمس.
     """
     restored, already_ok, missing, refused = [], [], [], []
     try:
@@ -353,6 +354,9 @@ def repair(root: pathlib.Path) -> dict:
                 continue
             if info.st_mode & stat.S_IXUSR:
                 already_ok.append(rel)
+                continue
+            if not hasattr(os, "fchmod"):
+                refused.append({"path": rel, "reason": "mode-repair-unsupported"})
                 continue
             os.fchmod(fd, (info.st_mode & 0o777) | 0o111)
             restored.append(rel)

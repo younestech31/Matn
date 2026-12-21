@@ -585,12 +585,26 @@ def test_backup_without_encryption_is_explicitly_flagged(tmp_path):
 # الجولة الثالثة — P2: صلاحيات التنفيذ في حزمة التوزيع
 # --------------------------------------------------------------------------- #
 def test_shipped_entry_points_are_executable():
+    import subprocess
+
     root = pathlib.Path(__file__).resolve().parents[1]
-    for rel in ("installer/install.sh", "apps/desktop/web_main.py", "tools/cli.py",
-                "tools/verify_library.py", "tools/screenshot_ui.py",
-                "tools/extract_library.py"):
+    entries = ("installer/install.sh", "apps/desktop/web_main.py", "tools/cli.py",
+               "tools/verify_library.py", "tools/screenshot_ui.py",
+               "tools/extract_library.py")
+    if os.name == "nt":
+        repo = root.parent
+        for rel in entries:
+            result = subprocess.run(
+                ["git", "-C", str(repo), "ls-files", "--stage", "--",
+                 f"contract-engine/{rel}"],
+                check=True, capture_output=True, text=True, encoding="utf-8")
+            fields = result.stdout.split(maxsplit=3)
+            assert fields and int(fields[0], 8) & 0o111, (
+                f"{rel} lacks executable mode in the Git index")
+    for rel in entries:
         path = root / rel
-        assert path.stat().st_mode & 0o111, f"{rel} بلا صلاحية تنفيذ في الحزمة"
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o111, f"{rel} بلا صلاحية تنفيذ في الحزمة"
         first = path.read_bytes().split(b"\n", 1)[0]
         assert first.startswith(b"#!"), f"{rel} بلا shebang"
 
