@@ -29,6 +29,7 @@ from ce.docx_engine import (  # noqa: E402
     paragraph_text,
     render,
     rendered_text_tokens,
+    serialize_xml,
     template_tokens,
     w,
 )
@@ -45,7 +46,7 @@ from ce.docx_pagination import (  # noqa: E402
 from ce.repos import TemplateRepo  # noqa: E402
 from ce.services.export_service import ExportServiceMixin  # noqa: E402
 from ce.services.common import EngineError  # noqa: E402
-from ce.validation import validate_render  # noqa: E402
+from ce.validation import Issue, assert_exportable, format_issue, validate_render  # noqa: E402
 
 
 CONTENT_TYPES_XML = (
@@ -429,6 +430,38 @@ class ArabicFeminineOrdinalPaginationTest(unittest.TestCase):
         self.assertTrue(layout["update_fields_on_open"])
         self.assertTrue(layout["footers"][0]["has_arabic_ordinal_if"])
 
+        # Footer XML must be compact (< 80 KB), properly declared, balanced, and clean.
+        with zipfile.ZipFile(io.BytesIO(out)) as zf:
+            ftr_bytes = zf.read("word/footer1.xml")
+            settings_bytes = zf.read("word/settings.xml")
+        self.assertTrue(ftr_bytes.startswith(b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'))
+        self.assertTrue(settings_bytes.startswith(b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'))
+        self.assertLess(len(ftr_bytes), 80_000, f"footer1.xml unexpectedly large: {len(ftr_bytes)} bytes")
+
+        ftr_root = ET.fromstring(ftr_bytes)
+        p = ftr_root.find(w("p"))
+        self.assertIsNotNone(p)
+        ppr = p.find(w("pPr"))
+        self.assertIsNotNone(ppr)
+        ppr_tags = [el.tag for el in list(ppr)]
+        # ECMA-376 CT_PPr ordering: pStyle < bidi < jc < rPr
+        self.assertLess(ppr_tags.index(w("pStyle")), ppr_tags.index(w("bidi")))
+        self.assertLess(ppr_tags.index(w("bidi")), ppr_tags.index(w("jc")))
+        self.assertEqual(ppr_tags[-1], w("rPr"))
+
+        fldchars = list(ftr_root.iter(w("fldChar")))
+        kinds = [el.get(w("fldCharType")) for el in fldchars]
+        self.assertEqual(kinds.count("begin"), kinds.count("separate"))
+        self.assertEqual(kinds.count("begin"), kinds.count("end"))
+        dirty_begins = [el for el in fldchars if el.get(w("fldCharType")) == "begin" and el.get(w("dirty")) == "true"]
+        # 60 ordinal IFs + 1 overflow IF + 1 suffix IF = 62 outer dirty fields (no redundant inner dirty flags)
+        self.assertEqual(len(dirty_begins), 62)
+        self.assertLessEqual(field_nesting_depth(p), 2)
+        # Re-evaluating the generated footer paragraph matches 1, 2, 3, and 29-page contracts syntactically
+        self.assertEqual(evaluate_word_fields(p, page=1, numpages=1), "الصفحة الأولى والأخيرة")
+        self.assertEqual(evaluate_word_fields(p, page=2, numpages=29), "الصفحة الثانية ../..")
+        self.assertEqual(evaluate_word_fields(p, page=29, numpages=29), "الصفحة التاسعة والعشرون والأخيرة")
+
 
 class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
     def test_recipes_separate_administrative_docs_and_exclude_contract_types(self) -> None:
@@ -504,30 +537,64 @@ class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
                 db.conn.close()
 
     def test_pagination_field_control_and_instr_runs_have_no_rtl(self) -> None:
+        base_ppr = ET.fromstring(
+            '<w:pPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:pStyle w:val="Footer"/><w:jc w:val="right"/><w:rPr><w:sz w:val="20"/></w:rPr>'
+            '</w:pPr>'
+        )
         base_rpr = ET.fromstring(
             '<w:rPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             '<w:rFonts w:cs="Arial"/><w:rtl/><w:cs/><w:sz w:val="20"/>'
             '</w:rPr>'
         )
-        p = build_pagination_paragraph(max_pages=5, base_rpr=base_rpr)
+        p = build_pagination_paragraph(max_pages=5, base_ppr=base_ppr, base_rpr=base_rpr)
+        ppr_tags = [el.tag for el in list(p.find(w("pPr")))]
+        self.assertLess(ppr_tags.index(w("pStyle")), ppr_tags.index(w("bidi")))
+        self.assertLess(ppr_tags.index(w("bidi")), ppr_tags.index(w("jc")))
+        self.assertEqual(ppr_tags[-1], w("rPr"))
+
         instr_runs = 0
         fldchar_runs = 0
-        text_runs = 0
+        arabic_text_runs = 0
+        numeric_text_runs = 0
         for r in p.findall(w("r")):
             rpr = r.find(w("rPr"))
             has_rtl = rpr is not None and rpr.find(w("rtl")) is not None
             if r.find(w("instrText")) is not None:
                 instr_runs += 1
                 self.assertFalse(has_rtl, "w:instrText run must NOT carry w:rtl")
+                self.assertIsNone(rpr, "w:instrText run should omit redundant w:rPr")
+                instr_val = r.find(w("instrText")).text or ""
+                self.assertNotIn("  ", instr_val, f"double space in instrText: {instr_val!r}")
             elif r.find(w("fldChar")) is not None:
                 fldchar_runs += 1
                 self.assertFalse(has_rtl, "w:fldChar run must NOT carry w:rtl")
+                self.assertIsNone(rpr, "w:fldChar run should omit redundant w:rPr")
             elif r.find(w("t")) is not None:
-                text_runs += 1
-                self.assertTrue(has_rtl, "visible Arabic w:t run must keep w:rtl")
+                txt = r.find(w("t")).text or ""
+                if any("\u0600" <= ch <= "\u06FF" for ch in txt):
+                    arabic_text_runs += 1
+                    self.assertTrue(has_rtl, f"visible Arabic w:t run must keep w:rtl: {txt!r}")
+                elif txt.strip().isdigit():
+                    numeric_text_runs += 1
+                    self.assertFalse(has_rtl, f"numeric cached w:t run must NOT carry w:rtl: {txt!r}")
         self.assertGreater(instr_runs, 0)
         self.assertGreater(fldchar_runs, 0)
-        self.assertGreater(text_runs, 0)
+        self.assertGreater(arabic_text_runs, 0)
+        self.assertGreater(numeric_text_runs, 0)
+
+        # Standalone UTF-8 XML declaration with double quotes
+        xml_out = serialize_xml(p)
+        self.assertTrue(xml_out.startswith(b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'))
+
+        # format_issue / assert_exportable surface exact offending items
+        issue = Issue("TECHNICAL_ARTIFACT", "تسرّبت عبارة تقنية", items=["النص المستورد"])
+        self.assertIn("النص المستورد", format_issue(issue))
+        raw_art = make_custom_docx('<w:p><w:r><w:t>النص المستورد</w:t></w:r></w:p><w:sectPr/>')
+        res_art = validate_render(RenderReport(), raw_art, require_index=True)
+        with self.assertRaises(ValueError) as ctx:
+            assert_exportable(res_art)
+        self.assertIn("النص المستورد", str(ctx.exception))
 
     def test_validate_render_blocks_leftover_tokens_artifacts_and_static_page_labels(self) -> None:
         # 1. Leftover ${tasjil_acte} MUST fail even if report.unresolved is empty!

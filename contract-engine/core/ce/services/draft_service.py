@@ -8,7 +8,7 @@ from .. import authoring, library, lifecycle, tokens
 from ..db import sha256_hex, utcnow
 from ..docx_engine import normalize_template, template_token_stream, template_tokens
 from ..export import safe_human_name
-from ..validation import validate_render
+from ..validation import format_issue, validate_render
 from .common import (
     VARIABLE_REASON_AR,
     EngineError,
@@ -379,7 +379,7 @@ class DraftServiceMixin:
         result = validate_render(report, payload, require_index=False, require_signing_date=False)
         if not result.ok:
             raise EngineError(
-                "نسخة العمل غير صالحة: " + " | ".join(i.message for i in result.errors)
+                "نسخة العمل غير صالحة: " + " | ".join(format_issue(i) for i in result.errors)
             )
         stored = self.vault.store(payload, "docx")
         fp = self._compute_draft_fingerprint(depot_id, draft)

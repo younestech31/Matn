@@ -7,7 +7,7 @@ from .. import approval, authoring, lifecycle
 from ..db import utcnow
 from ..export import safe_human_name
 from ..lifecycle import Actor, GateResult
-from ..validation import validate_render
+from ..validation import format_issue, validate_render
 from .common import (
     SIGNING_DATE_RULE_LABELS_AR,
     SIGNING_DATE_RULES,
@@ -373,7 +373,7 @@ class ApprovalServiceMixin:
         )
         if not result.ok:
             raise EngineError(
-                "الوثيقة غير صالحة: " + " | ".join(i.message for i in result.errors)
+                "الوثيقة غير صالحة: " + " | ".join(format_issue(i) for i in result.errors)
             )
         stored = self.vault.store(payload, "docx")
         row = approval.build(

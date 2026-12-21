@@ -176,6 +176,13 @@ def validate_render(report: RenderReport, generated_bytes: bytes | None = None,
     return res
 
 
+def format_issue(issue: Issue) -> str:
+    """Format a validation issue including its exact offending items when available."""
+    if issue.items:
+        return f"{issue.message} [{'، '.join(issue.items)}]"
+    return issue.message
+
+
 def assert_exportable(result: ValidationResult) -> None:
     if not result.ok:
-        raise ValueError("; ".join(i.message for i in result.errors))
+        raise ValueError("; ".join(format_issue(i) for i in result.errors))

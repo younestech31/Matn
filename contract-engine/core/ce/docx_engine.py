@@ -94,8 +94,9 @@ def parse_xml_preserving_ns(data: bytes) -> ET.Element:
 
 
 def serialize_xml(root: ET.Element) -> bytes:
-    """Serialize an OOXML element tree cleanly with UTF-8 XML declaration."""
-    return ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+    """Serialize an OOXML element tree cleanly with standard standalone UTF-8 declaration."""
+    body = ET.tostring(root, encoding="UTF-8", xml_declaration=False)
+    return b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + body
 
 
 TEXT_PARTS = re.compile(r"^word/(document|header\d*|footer\d*)\.xml$")

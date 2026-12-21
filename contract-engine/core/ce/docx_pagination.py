@@ -47,6 +47,67 @@ FOOTER_PART_RE = re.compile(r"^word/footer\d*\.xml$")
 HEADER_PART_RE = re.compile(r"^word/header\d*\.xml$")
 
 
+_PPR_ORDER = (
+    "pStyle",
+    "keepNext",
+    "keepLines",
+    "pageBreakBefore",
+    "framePr",
+    "widowControl",
+    "numPr",
+    "suppressLineNumbers",
+    "pBdr",
+    "shd",
+    "tabs",
+    "suppressAutoHyphens",
+    "kinsoku",
+    "wordWrap",
+    "overflowPunct",
+    "topLinePunct",
+    "autoSpaceDE",
+    "autoSpaceDN",
+    "bidi",
+    "adjustRightInd",
+    "snapToGrid",
+    "spacing",
+    "ind",
+    "contextualSpacing",
+    "mirrorIndents",
+    "suppressOverlap",
+    "jc",
+    "textDirection",
+    "textAlignment",
+    "textboxTightWrap",
+    "outlineLvl",
+    "divId",
+    "cnfStyle",
+    "rPr",
+    "sectPr",
+    "pPrChange",
+)
+_PPR_RANK = {w(tag): float(idx) for idx, tag in enumerate(_PPR_ORDER)}
+_PPR_UNKNOWN_RANK = _PPR_RANK[w("rPr")] - 0.5
+
+
+def _order_ppr_children(ppr: ET.Element) -> None:
+    """Reorder direct children of ``w:pPr`` to satisfy ECMA-376 ``CT_PPr`` sequence.
+
+    In particular, ``w:bidi`` must precede ``w:jc``, and ``w:rPr`` must remain
+    after paragraph formatting properties (never appended after ``w:rPr``).
+    """
+    children = list(ppr)
+    ordered = [
+        el for _rank, _idx, el in sorted(
+            ((_PPR_RANK.get(el.tag, _PPR_UNKNOWN_RANK), idx, el) for idx, el in enumerate(children)),
+            key=lambda item: (item[0], item[1]),
+        )
+    ]
+    for el in children:
+        ppr.remove(el)
+    for el in ordered:
+        ppr.append(el)
+
+
 def _make_rpr(base_rpr: ET.Element | None = None, *, rtl: bool = True) -> ET.Element:
     rpr = copy.deepcopy(base_rpr) if base_rpr is not None else ET.Element(w("rPr"))
     if rtl and rpr.find(w("rtl")) is None:
@@ -57,22 +118,12 @@ def _make_rpr(base_rpr: ET.Element | None = None, *, rtl: bool = True) -> ET.Ele
     return rpr
 
 
-def _make_text_run(text: str, base_rpr: ET.Element | None = None) -> ET.Element:
-    r = ET.Element(w("r"))
-    r.append(_make_rpr(base_rpr, rtl=True))
-    t = ET.SubElement(r, w("t"))
-    t.text = text
-    if text != text.strip():
-        t.set(XML_SPACE, "preserve")
-    return r
-
-
 def _make_field_control_rpr(base_rpr: ET.Element | None = None) -> ET.Element:
-    """Copy base visual font/size styling for field control runs WITHOUT w:rtl.
+    """Copy base visual font/size styling for LTR numeric/control runs WITHOUT w:rtl.
 
-    Putting ``<w:rtl/>`` inside ``fldChar`` / ``instrText`` runs corrupts
-    bidirectional parsing of ``IF``, ``=``, ``<``, and quotes in Microsoft Word
-    and LibreOffice Writer. Keep RTL strictly on visible Arabic ``w:t`` runs.
+    Putting ``<w:rtl/>`` inside ``fldChar``, ``instrText``, or numeric cached
+    ``PAGE``/``NUMPAGES`` runs disrupts bidirectional parsing and digit layout
+    in Microsoft Word and LibreOffice Writer.
     """
     rpr = copy.deepcopy(base_rpr) if base_rpr is not None else ET.Element(w("rPr"))
     for tag in ("rtl", "cs"):
@@ -82,10 +133,34 @@ def _make_field_control_rpr(base_rpr: ET.Element | None = None) -> ET.Element:
     return rpr
 
 
-def _make_fldchar_run(kind: str, base_rpr: ET.Element | None = None, *, dirty: bool = False) -> ET.Element:
+def _make_text_run(text: str, base_rpr: ET.Element | None = None) -> ET.Element:
+    """Create a visible RTL Arabic text run inheriting ``base_rpr``."""
+    r = ET.Element(w("r"))
+    r.append(_make_rpr(base_rpr, rtl=True))
+    t = ET.SubElement(r, w("t"))
+    t.text = text
+    if text != text.strip():
+        t.set(XML_SPACE, "preserve")
+    return r
+
+
+def _make_ltr_text_run(text: str, base_rpr: ET.Element | None = None) -> ET.Element:
+    """Create a visible LTR text run (used for numeric ``PAGE``/``NUMPAGES`` values)."""
     r = ET.Element(w("r"))
     if base_rpr is not None:
-        r.append(_make_field_control_rpr(base_rpr))
+        rpr = _make_field_control_rpr(base_rpr)
+        if len(rpr):
+            r.append(rpr)
+    t = ET.SubElement(r, w("t"))
+    t.text = text
+    if text != text.strip():
+        t.set(XML_SPACE, "preserve")
+    return r
+
+
+def _make_fldchar_run(kind: str, *, dirty: bool = False) -> ET.Element:
+    """Create a compact ``w:fldChar`` control run with no redundant ``w:rPr`` or ``w:rtl``."""
+    r = ET.Element(w("r"))
     fc = ET.SubElement(r, w("fldChar"))
     fc.set(w("fldCharType"), kind)
     if kind == "begin" and dirty:
@@ -93,24 +168,31 @@ def _make_fldchar_run(kind: str, base_rpr: ET.Element | None = None, *, dirty: b
     return r
 
 
-def _make_instr_run(instr: str, base_rpr: ET.Element | None = None) -> ET.Element:
+def _make_instr_run(instr: str) -> ET.Element:
+    """Create a compact ``w:instrText`` run with no redundant ``w:rPr`` or ``w:rtl``."""
     r = ET.Element(w("r"))
-    if base_rpr is not None:
-        r.append(_make_field_control_rpr(base_rpr))
     it = ET.SubElement(r, w("instrText"))
     it.set(XML_SPACE, "preserve")
     it.text = instr
     return r
 
 
-def _simple_field_runs(field_name: str, cached_value: str, base_rpr: ET.Element | None = None) -> list[ET.Element]:
-    return [
-        _make_fldchar_run("begin", base_rpr, dirty=True),
-        _make_instr_run(f" {field_name} ", base_rpr),
-        _make_fldchar_run("separate", base_rpr),
-        _make_text_run(cached_value, base_rpr),
-        _make_fldchar_run("end", base_rpr),
+def _simple_field_runs(
+    field_name: str,
+    cached_value: str,
+    base_rpr: ET.Element | None = None,
+    *,
+    dirty: bool = False,
+) -> list[ET.Element]:
+    runs: list[ET.Element] = [
+        _make_fldchar_run("begin", dirty=dirty),
+        _make_instr_run(f" {field_name} "),
+        _make_fldchar_run("separate"),
     ]
+    if cached_value:
+        runs.append(_make_ltr_text_run(cached_value, base_rpr))
+    runs.append(_make_fldchar_run("end"))
+    return runs
 
 
 def _if_field_runs(
@@ -124,26 +206,32 @@ def _if_field_runs(
     base_rpr: ET.Element | None = None,
     true_is_page_field: bool = False,
 ) -> list[ET.Element]:
-    """Emit a real OOXML complex IF field with nesting depth strictly equal to 2."""
+    """Emit a compact, valid OOXML complex IF field with nesting depth strictly equal to 2.
+
+    Marks ``w:dirty="true"`` strictly on the outer ``IF`` field's ``begin``
+    (paired with ``<w:updateFields w:val="true"/>`` in ``word/settings.xml``),
+    so Microsoft Word recalculates the entire field tree cleanly without
+    redundant dirty flags on inner nested ``PAGE``/``NUMPAGES`` fields.
+    """
     runs: list[ET.Element] = [
-        _make_fldchar_run("begin", base_rpr, dirty=True),
-        _make_instr_run(" IF ", base_rpr),
+        _make_fldchar_run("begin", dirty=True),
+        _make_instr_run(" IF "),
     ]
-    runs.extend(_simple_field_runs(left_field, "1", base_rpr))
-    runs.append(_make_instr_run(f" {op} ", base_rpr))
+    runs.extend(_simple_field_runs(left_field, "1", base_rpr, dirty=False))
+    runs.append(_make_instr_run(f" {op} "))
     if right_spec == "NUMPAGES":
-        runs.extend(_simple_field_runs("NUMPAGES", "1", base_rpr))
-        runs.append(_make_instr_run(f' "{true_text}" "{false_text}" ', base_rpr))
+        runs.extend(_simple_field_runs("NUMPAGES", "1", base_rpr, dirty=False))
+        runs.append(_make_instr_run(f' "{true_text}" "{false_text}" '))
+    elif true_is_page_field:
+        runs.append(_make_instr_run(f'{right_spec} "'))
+        runs.extend(_simple_field_runs("PAGE", "1", base_rpr, dirty=False))
+        runs.append(_make_instr_run(f'" "{false_text}" '))
     else:
-        if true_is_page_field:
-            runs.append(_make_instr_run(f' {right_spec} "', base_rpr))
-            runs.extend(_simple_field_runs("PAGE", "", base_rpr))
-            runs.append(_make_instr_run(f'" "{false_text}" ', base_rpr))
-        else:
-            runs.append(_make_instr_run(f' {right_spec} "{true_text}" "{false_text}" ', base_rpr))
-    runs.append(_make_fldchar_run("separate", base_rpr))
-    runs.append(_make_text_run(cached_value, base_rpr))
-    runs.append(_make_fldchar_run("end", base_rpr))
+        runs.append(_make_instr_run(f'{right_spec} "{true_text}" "{false_text}" '))
+    runs.append(_make_fldchar_run("separate"))
+    if cached_value:
+        runs.append(_make_text_run(cached_value, base_rpr))
+    runs.append(_make_fldchar_run("end"))
     return runs
 
 
@@ -157,6 +245,11 @@ def build_pagination_runs(
     Produces:
       «الصفحة » + {IF {PAGE}=1 "الأولى" ""} ... {IF {PAGE}=N "<ord>" ""}
       + {IF {PAGE}>N "{PAGE}" ""} + « » + {IF {PAGE}<{NUMPAGES} "../.." "والأخيرة"}
+
+    NOTE: LibreOffice Writer has known limitations re-evaluating nested
+    ``{ IF { PAGE } = k }`` conditional fields per page inside footers (it may
+    evaluate ``PAGE`` once with page 1's value across all pages). Physical
+    rendering verification must be performed in Microsoft Word on Windows.
     """
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or max_pages < 1:
         raise ValueError("max_pages يجب أن يكون عددًا صحيحًا موجبًا")
@@ -193,7 +286,7 @@ def build_pagination_paragraph(
     base_ppr: ET.Element | None = None,
     base_rpr: ET.Element | None = None,
 ) -> ET.Element:
-    """Create a right-to-left paragraph containing the dynamic pagination fields."""
+    """Create a schema-ordered RTL paragraph containing the dynamic pagination fields."""
     p = ET.Element(w("p"))
     ppr = copy.deepcopy(base_ppr) if base_ppr is not None else ET.Element(w("pPr"))
     if ppr.find(w("bidi")) is None:
@@ -201,6 +294,7 @@ def build_pagination_paragraph(
     if ppr.find(w("jc")) is None:
         jc = ET.SubElement(ppr, w("jc"))
         jc.set(w("val"), "center")
+    _order_ppr_children(ppr)
     p.append(ppr)
     for run in build_pagination_runs(max_pages=max_pages, base_rpr=base_rpr):
         p.append(run)

@@ -4,7 +4,7 @@ from __future__ import annotations
 from .. import library, lifecycle
 from ..db import sha256_hex, utcnow
 from ..export import generated_name_is_opaque, safe_human_name, to_pdf
-from ..validation import validate_render
+from ..validation import format_issue, validate_render
 from .common import EngineError
 
 
@@ -33,7 +33,7 @@ class ExportServiceMixin:
         if not result.ok:
             raise EngineError(
                 "الوثيقة تحتوي مشاكل تمنع التصدير: "
-                + " | ".join(i.message for i in result.errors)
+                + " | ".join(format_issue(i) for i in result.errors)
             )
         key = doc_type or (
             library.BY_KEY.get(template_key).doc_type
