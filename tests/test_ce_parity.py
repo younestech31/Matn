@@ -184,7 +184,12 @@ class DocxImportTest(unittest.TestCase):
 class BridgeDispatcherParityTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.bridge = BridgeDispatcher(pathlib.Path(self._tmp.name) / "ce")
+        # auto_vault=False: الاختبارات تضبط التشفير بنفسها بعباراتها؛ المخزن
+        # الحقيقي للنظام (Credential Manager على Windows) لا يُدار في الاختبار،
+        # وإلا فعّل التشفير تلقائيًا عند الإنشاء وفشلت عبارات الاختبارات.
+        self.bridge = BridgeDispatcher(
+            pathlib.Path(self._tmp.name) / "ce", auto_vault=False
+        )
         # Default production bootstrap starts clean with zero synthetic depots
         self.assertEqual(len(self.bridge.engine.depots.all()), 0)
 

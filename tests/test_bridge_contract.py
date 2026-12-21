@@ -64,7 +64,9 @@ class BridgeContractTest(unittest.TestCase):
 
     def test_dispatcher_returns_api_version_and_stable_error_codes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            dispatcher = ce_bridge.BridgeDispatcher(pathlib.Path(td) / "office")
+            dispatcher = ce_bridge.BridgeDispatcher(
+                pathlib.Path(td) / "office", auto_vault=False
+            )
             try:
                 meta = dispatcher.dispatch("meta", {})
                 self.assertTrue(meta["ok"])

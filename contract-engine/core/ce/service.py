@@ -163,6 +163,7 @@ class Engine(
         auto_id = self.settings.get("security.auto_vault.id")
         auto_state = self.settings.get("security.auto_vault.state")
         if auto_id and auto_state == "pending":
+            self.db.close()
             raise EngineError(
                 "إعداد تشفير المكتب لم يكتمل؛ البيانات لم تُحذف. تواصل مع الدعم قبل المتابعة"
             )
@@ -200,12 +201,18 @@ class Engine(
         self.audit = AuditRepo(self.db)
         self.assistant = Assistant(self.settings, self.audit)
 
-        if not self.locked:
-            self.seed_baseline()
-        if auto_vault and new_office and not self.keyring.configured:
-            self._setup_auto_vault()
-        elif auto_vault and not self.keyring.configured:
-            self.auto_vault_status = "unavailable"
+        try:
+            if not self.locked:
+                self.seed_baseline()
+            if auto_vault and new_office and not self.keyring.configured:
+                self._setup_auto_vault()
+            elif auto_vault and not self.keyring.configured:
+                self.auto_vault_status = "unavailable"
+        except BaseException:
+            # فشل الإقلاع بعد فتح قاعدة البيانات: أغلق الاتصال قبل الرمي —
+            # وإلا يبقى الملف مقفلًا على Windows فلا يُحذف مجلد البيانات.
+            self.db.close()
+            raise
 
     # ------------------------------------------------------------------ setup
     def seed_baseline(self) -> None:
