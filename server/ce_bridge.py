@@ -68,6 +68,8 @@ _UNLOCK_ALLOWED_METHODS = frozenset({
     "security_status",
     "unlock_encryption",
     "lock_encryption",
+    "license_status",
+    "activate_license",
 })
 
 
@@ -899,6 +901,7 @@ class BridgeDispatcher:
             "numbering": self.engine.verify_numbering_chain(),
             "limits": self.engine.limits(),
             "modeles": self.op_meta()["modeles"],
+            "license": self.engine.license_status(),
         }
 
     def op_save_office_identity(self, fields: dict[str, Any]) -> dict[str, Any]:
@@ -987,6 +990,18 @@ class BridgeDispatcher:
     def op_rotate_passphrase(self, current: str, new: str) -> dict[str, Any]:
         res = self.engine.rotate_passphrase(str(current), str(new))
         return {"result": res, "security": self.op_security_status()}
+
+    def op_license_status(self, public_key_b64: str = "") -> dict[str, Any]:
+        return self.engine.license_status(public_key_b64=str(public_key_b64 or "") or None)
+
+    def op_activate_license(self, content: str, public_key_b64: str = "") -> dict[str, Any]:
+        return self.engine.activate_license(
+            str(content or ""),
+            public_key_b64=str(public_key_b64 or "") or None,
+        )
+
+    def op_deactivate_license(self, public_key_b64: str = "") -> dict[str, Any]:
+        return self.engine.deactivate_license(public_key_b64=str(public_key_b64 or "") or None)
 
 
 def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:

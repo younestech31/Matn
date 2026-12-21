@@ -1,23 +1,26 @@
-# بناء ملف تنفيذي واحد (اختياري)
+# بناء الحزمة التنفيذية المستقلة (Desktop / Windows)
 
-لا يحتاج التطبيق إلى تنفيذ ثنائي؛ `installer/install.sh` يكفي. إن رغبت في ملف واحد للنقطة الرسمية `apps/desktop/web_main.py`:
+يستخدم التغليف التجاري ملف المواصفات الموحد `installer/matn_desktop.spec` لنقطة الدخول الرسمية `apps/desktop/web_main.py` مع فصل مجلد البرنامج عن بيانات المكتب (`OfficeData`) والترخيص (`License`).
+
+## البناء على Windows (مُثبّت EXE مستقل)
+
+```powershell
+pwsh -File installer\windows\build_windows.ps1
+```
+
+ينفّذ السكربت الخطوات التالية آليًا:
+1. بناء الواجهة الموحّدة (`web/build_web.py`) من أصولها المستقلة داخل `web/assets/`.
+2. تغليف المحرّك و`PySide6` و`QtWebEngine` عبر `pyinstaller --clean -y installer/matn_desktop.spec`.
+3. تجميع مُثبّت Windows (`installer/windows/matn.iss` عبر Inno Setup) بحيث يُثبَّت البرنامج في `Program\` وتُحفظ البيانات في `%LOCALAPPDATA%\Matn\OfficeData` مع وسم `uninsneveruninstall` لحماية قاعدة البيانات عند الترقية أو الإزالة.
+
+## البناء اليدوي بـ PyInstaller (Linux / تطوير)
 
 ```bash
 python3 -m pip install pyinstaller
 python3 ../web/build_web.py
-pyinstaller --noconfirm --windowed --name contract-engine \
-  --add-data "core/ce/migrations:ce/migrations" \
-  --add-data "../web/dist/index.html:desktop_runtime/web/dist" \
-  --add-data "../server/ce_bridge.py:desktop_runtime/server" \
-  --add-data "../server/ce_methods.json:desktop_runtime/server" \
-  --paths core \
-  --hidden-import PySide6.QtCore \
-  --hidden-import PySide6.QtWebChannel \
-  --hidden-import PySide6.QtWebEngineWidgets \
-  apps/desktop/web_main.py
+pyinstaller --clean -y installer/matn_desktop.spec
 ```
 
 ملاحظات:
-- مكتبة القوالب **لا تُضمَّن** (بحسب قرار المستودع: القوالب خارج git ولا تُوزَّع).
-  انسخ `assets/templates/source/` يدويًا إلى جانب الملف التنفيذي عند الاستخدام.
+- مكتبة القوالب المرجعية **لا تُضمَّن** في الأرشيف أو المُثبّت التجاري.
 - PDF يحتاج LibreOffice على الجهاز لأعلى أمانة؛ وإلا يعمل المُصيِّر النصّي البديل.

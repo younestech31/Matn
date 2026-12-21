@@ -4,13 +4,15 @@ set -euo pipefail
 
 APP_NAME="contract-engine"
 PREFIX="${PREFIX:-$HOME/.local}"
+RUNTIME_DIR="${RUNTIME_DIR:-$PREFIX/lib/$APP_NAME}"
 DATA_DIR="${DATA_DIR:-$HOME/.local/share/contract-engine}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "$SRC_DIR/.." && pwd)"
-VENV="$DATA_DIR/venv"
+VENV="$RUNTIME_DIR/venv"
 
-echo "==> مجلد البيانات: $DATA_DIR"
-mkdir -p "$DATA_DIR"
+echo "==> مجلد البرنامج: $RUNTIME_DIR"
+echo "==> مجلد بيانات المكتب: $DATA_DIR"
+mkdir -p "$RUNTIME_DIR" "$DATA_DIR"
 
 echo "==> بيئة بايثون معزولة"
 python3 -m venv "$VENV"
@@ -54,6 +56,9 @@ sed -e "s|@EXEC@|$PREFIX/bin/$APP_NAME|g" -e "s|@ICON@|utilities-terminal|g" \
 cat <<DONE
 
 تم. شغّل:  $APP_NAME
-البيانات في: $DATA_DIR
-(أزل التثبيت بحذف $DATA_DIR و $PREFIX/bin/$APP_NAME)
+بيئة التشغيل في: $RUNTIME_DIR
+بيانات المكتب في: $DATA_DIR
+لإزالة البرنامج دون المساس ببيانات المكتب، احذف:
+  $RUNTIME_DIR و $PREFIX/bin/$APP_NAME و $PREFIX/share/applications/$APP_NAME.desktop
+(تبقى قاعدة البيانات والأرشيف والنسخ الاحتياطية محفوظة داخل $DATA_DIR)
 DONE

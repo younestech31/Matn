@@ -11,15 +11,10 @@ const BLOCKED_PREFIXES = [
   '/service',
   '/server',
   '/tests',
-  '/specs',
-  '/handbook',
-  '/record',
   '/app',
-  '/src',
   '/public',
   '/contract-engine',
   '/data',
-  '/matn-comparison',
 ];
 const BLOCKED_EXT = /\.(py|sql|sqlite|db|env|lock|ya?ml|js|ts|json|csv|md|txt|sh|docx)$/i;
 
@@ -47,7 +42,6 @@ function createMatnServer(options = {}) {
   const rootDir = options.rootDir || __dirname;
   const webBuildScript = path.join(rootDir, 'web', 'build_web.py');
   const webDistPath = options.webDistPath || path.join(rootDir, 'web', 'dist', 'index.html');
-  const legacyEditorPath = path.join(rootDir, 'Matn-Editor.html');
   const bridgeScript = path.join(rootDir, 'server', 'ce_bridge.py');
   const dataDir = options.dataDir || process.env.CE_DATA_DIR || path.join(rootDir, 'data', 'ce');
   const accessFilePath = path.join(dataDir, '.access.json');
@@ -444,7 +438,7 @@ function createMatnServer(options = {}) {
       cleanPath.includes('..') ||
       cleanPath.split('/').some((seg) => seg.startsWith('.')) ||
       BLOCKED_PREFIXES.some((p) => cleanPath === p || cleanPath.startsWith(p + '/')) ||
-      (cleanPath !== '/Matn-Editor.html' && BLOCKED_EXT.test(cleanPath))
+      BLOCKED_EXT.test(cleanPath)
     ) {
       res.status(403).type('text/plain').send('Forbidden');
       return;
@@ -459,19 +453,6 @@ function createMatnServer(options = {}) {
     }
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(webDistPath);
-  });
-
-  app.get(['/legacy', '/Matn-Editor.html'], (req, res) => {
-    if (!verifyBearerToken(extractBearer(req))) {
-      res.status(401).type('text/plain').send('Authentication required');
-      return;
-    }
-    if (!fs.existsSync(legacyEditorPath)) {
-      res.status(404).type('text/plain').send('Matn-Editor.html not found.');
-      return;
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(legacyEditorPath);
   });
 
   app.get('*', (req, res) => {

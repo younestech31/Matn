@@ -2,8 +2,8 @@
    Reads a JSON object from stdin and writes a data-only JSON object to stdout. */
 'use strict';
 const fs = require('node:fs');
-const C = require('../src/core.js');
-const Word = require('../src/docx.js');
+const C = require('./vendor/core.js');
+const Word = require('./vendor/docx.js');
 function invoke(request) {
   let d = C.importProject(request.project);
   if (request.op === 'bind') {

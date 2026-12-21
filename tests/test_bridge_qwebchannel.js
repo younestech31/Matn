@@ -61,3 +61,30 @@ test('QWebChannel synchronous fallback uses the slot result callback', async () 
   const meta = await bridge.call('meta', {});
   assert.equal(meta.contract.api_version, '1.0');
 });
+
+test('QWebChannel request IDs use a unique per-session prefix across reloads', async () => {
+  const seenIds = [];
+  const makeChannel = () => ({
+    ceBridge: {
+      invoke(rawPayload, callback) {
+        const parsed = JSON.parse(rawPayload);
+        seenIds.push(parsed.id);
+        callback(JSON.stringify({
+          ok: true,
+          api_version: '1.0',
+          result: { id: parsed.id },
+        }));
+      },
+    },
+  });
+
+  const bridgeA = loadBridge(makeChannel());
+  const bridgeB = loadBridge(makeChannel());
+  await bridgeA.call('meta', {});
+  await bridgeB.call('meta', {});
+
+  assert.equal(seenIds.length, 2);
+  assert.notEqual(seenIds[0], seenIds[1]);
+  assert.match(seenIds[0], /^matn-[a-z0-9-]+-1$/);
+  assert.match(seenIds[1], /^matn-[a-z0-9-]+-1$/);
+});

@@ -260,6 +260,88 @@ class SerialBridgeWorkerTest(unittest.TestCase):
             worker.submit_once("mutate-1", raw, cached_collect)
             self.assertEqual(cached_callbacks, 1)
             self.assertEqual(executions["count"], 1)
+            self.assertGreaterEqual(worker._close_timeout, 30.0)
+        finally:
+            worker.close()
+
+    def test_submit_once_bounds_cache_and_rejects_payload_hash_collisions(self) -> None:
+        executions = {"count": 0}
+        gate = threading.Event()
+        started = threading.Event()
+
+        class FakeDispatcher:
+            def dispatch(self, method: str, params: dict) -> dict:
+                executions["count"] += 1
+                if method == "slow":
+                    started.set()
+                    gate.wait(timeout=2.0)
+                return {"ok": True, "api_version": ce_bridge.API_VERSION, "result": {"n": params.get("n")}}
+
+            def close(self) -> None:
+                pass
+
+        worker = SerialBridgeWorker(
+            factory=FakeDispatcher,
+            parse_request=ce_bridge.parse_and_validate_request,
+            error_envelope=ce_bridge.error_envelope,
+            error_codes={
+                "invalid_request": ce_bridge.ERROR_INVALID_REQUEST,
+                "internal": ce_bridge.ERROR_INTERNAL,
+            },
+            max_async_results=2,
+            async_result_ttl=0.12,
+        )
+        try:
+            def run_once(req_id: str, method: str, n: int) -> dict:
+                ev = threading.Event()
+                holder: list[dict] = []
+                raw = json.dumps({"id": req_id, "method": method, "params": {"n": n}})
+                worker.submit_once(req_id, raw, lambda p: (holder.append(json.loads(p)), ev.set()))
+                self.assertTrue(ev.wait(timeout=5.0))
+                return holder[0]
+
+            # 1. LRU eviction: keep r1 alive by touching it before r3 arrives.
+            self.assertEqual(run_once("r1", "echo", 1)["result"]["n"], 1)
+            self.assertEqual(run_once("r2", "echo", 2)["result"]["n"], 2)
+            self.assertTrue(worker.get_async_result("r1"))
+            self.assertEqual(run_once("r3", "echo", 3)["result"]["n"], 3)
+            self.assertEqual(worker.get_async_result("r2"), "")
+            self.assertTrue(worker.get_async_result("r1"))
+            self.assertTrue(worker.get_async_result("r3"))
+
+            # 2. Reusing an existing request_id with a different payload re-executes cleanly.
+            self.assertEqual(run_once("r1", "echo", 99)["result"]["n"], 99)
+
+            # 3. Conflicting payload for an in-flight request_id rejects immediately without harming the first call.
+            slow_done = threading.Event()
+            conflict_done = threading.Event()
+            slow_out: list[dict] = []
+            conflict_out: list[dict] = []
+            worker.submit_once(
+                "inflight-1",
+                json.dumps({"id": "inflight-1", "method": "slow", "params": {"n": 10}}),
+                lambda p: (slow_out.append(json.loads(p)), slow_done.set()),
+            )
+            self.assertTrue(started.wait(timeout=2.0))
+            worker.submit_once(
+                "inflight-1",
+                json.dumps({"id": "inflight-1", "method": "echo", "params": {"n": 20}}),
+                lambda p: (conflict_out.append(json.loads(p)), conflict_done.set()),
+            )
+            self.assertTrue(conflict_done.wait(timeout=2.0))
+            self.assertFalse(conflict_out[0]["ok"])
+            self.assertEqual(conflict_out[0]["code"], ce_bridge.ERROR_INVALID_REQUEST)
+            gate.set()
+            self.assertTrue(slow_done.wait(timeout=2.0))
+            self.assertTrue(slow_out[0]["ok"])
+            self.assertEqual(slow_out[0]["result"]["n"], 10)
+
+            # 4. TTL expiration clears cached entries and permits re-execution.
+            time.sleep(0.18)
+            self.assertEqual(worker.get_async_result("inflight-1"), "")
+            before = executions["count"]
+            run_once("r3", "echo", 3)
+            self.assertEqual(executions["count"], before + 1)
         finally:
             worker.close()
 
@@ -322,6 +404,40 @@ class SerialBridgeWorkerTest(unittest.TestCase):
         self.assertTrue(closed_flag["closed"])
         self.assertEqual(len(seen_threads), 1)
         self.assertNotIn(caller_thread, seen_threads)
+
+
+class InstallerAndPackagingPolicyTest(unittest.TestCase):
+    def test_linux_and_windows_installers_separate_runtime_from_office_data(self) -> None:
+        install_sh = (ROOT / "contract-engine" / "installer" / "install.sh").read_text("utf-8")
+        self.assertIn('VENV="$RUNTIME_DIR/venv"', install_sh)
+        self.assertNotIn('VENV="$DATA_DIR/venv"', install_sh)
+
+        iss_path = ROOT / "contract-engine" / "installer" / "windows" / "matn.iss"
+        iss = iss_path.read_text("utf-8")
+        self.assertIn(r"DefaultDirName={localappdata}\Matn\Program", iss)
+        self.assertIn(r'Name: "{localappdata}\Matn\OfficeData"; Flags: uninsneveruninstall', iss)
+        self.assertIn(r'Name: "{localappdata}\Matn\License"; Flags: uninsneveruninstall', iss)
+
+        spec_path = ROOT / "contract-engine" / "installer" / "matn_desktop.spec"
+        spec_src = spec_path.read_text("utf-8")
+        compile(spec_src, str(spec_path), "exec")
+        self.assertIn("desktop_runtime/web/dist", spec_src)
+        self.assertIn("desktop_runtime/server", spec_src)
+        self.assertNotIn("assets/templates/source", spec_src)
+
+        ps_build = (ROOT / "contract-engine" / "installer" / "windows" / "build_windows.ps1").read_text("utf-8")
+        self.assertIn("matn_desktop.spec", ps_build)
+        self.assertIn("web\\build_web.py", ps_build)
+
+    def test_web_build_and_package_builder_are_decoupled_from_legacy_src(self) -> None:
+        build_web_src = (ROOT / "web" / "build_web.py").read_text("utf-8")
+        self.assertNotIn('ROOT / "src"', build_web_src)
+        self.assertTrue((ROOT / "web" / "assets" / "base.css").is_file())
+        self.assertTrue((ROOT / "web" / "assets" / "icons.js").is_file())
+        self.assertTrue((ROOT / "web" / "assets" / "fonts" / "amiri.css").is_file())
+
+        bp_src = (ROOT / "contract-engine" / "installer" / "build_package.py").read_text("utf-8")
+        self.assertNotIn('"src"', bp_src)
 
 
 if __name__ == "__main__":

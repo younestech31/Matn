@@ -1,8 +1,8 @@
 """Build Matn Desktop Web Shell into one offline, network-free HTML file.
 
-Reuses Matn's exact visual identity (src/ui.css, embedded Arabic fonts from
-src/fonts/, and crisp SVG icons from src/icons.js) with zero conflicting JS
-contract logic. All contract rules run in Python (contract-engine/core/ce).
+Uses Matn's self-contained visual assets (web/assets/base.css, embedded Arabic
+fonts from web/assets/fonts/, and crisp SVG icons from web/assets/icons.js)
+with zero dependency on legacy src/. All contract rules run in Python.
 """
 from __future__ import annotations
 
@@ -13,18 +13,19 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "src"
 WEB = ROOT / "web"
+ASSETS = WEB / "assets"
 DIST = WEB / "dist" / "index.html"
 
 
 def inline_fonts() -> str:
     chunks: list[str] = []
+    fonts_dir = ASSETS / "fonts"
     for family in ("amiri", "ibm"):
-        raw = (SRC / "fonts" / f"{family}.css").read_text("utf-8")
+        raw = (fonts_dir / f"{family}.css").read_text("utf-8")
 
         def replace_url(match: re.Match[str]) -> str:
-            item = SRC / "fonts" / match.group(1).split("/")[-1]
+            item = fonts_dir / match.group(1).split("/")[-1]
             encoded = base64.b64encode(item.read_bytes()).decode("ascii")
             return f"url(data:font/woff2;base64,{encoded})"
 
@@ -32,12 +33,12 @@ def inline_fonts() -> str:
             paths = re.findall(r"url\(([^)]+)\)", face)
             if len(paths) != 1:
                 continue
-            if not (SRC / "fonts" / paths[0].split("/")[-1]).is_file():
+            if not (fonts_dir / paths[0].split("/")[-1]).is_file():
                 continue
             chunks.append(re.sub(r"url\(([^)]+)\)", replace_url, face))
     if len(chunks) != 12:
         raise ValueError(f"Expected 12 embedded font faces, found {len(chunks)}")
-    for notice in sorted((SRC / "fonts").glob("*-OFL.txt")):
+    for notice in sorted(fonts_dir.glob("*-OFL.txt")):
         chunks.append(
             "/* " + notice.name + "\n" + notice.read_text("utf-8").replace("*/", "* /") + "\n*/"
         )
@@ -47,14 +48,21 @@ def inline_fonts() -> str:
 def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
     shell = (WEB / "shell.html").read_text("utf-8")
     styles = "\n".join([
-        (SRC / "ui.css").read_text("utf-8"),
+        (ASSETS / "base.css").read_text("utf-8"),
         (WEB / "css" / "ce.css").read_text("utf-8"),
     ])
     scripts = "\n;\n".join([
-        (SRC / "icons.js").read_text("utf-8"),
+        (ASSETS / "icons.js").read_text("utf-8"),
         (WEB / "js" / "bridge.js").read_text("utf-8"),
         (WEB / "js" / "ui.js").read_text("utf-8"),
         (WEB / "js" / "features.js").read_text("utf-8"),
+        (WEB / "js" / "state.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "dashboard.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "reception.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "editor.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "models.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "settings.js").read_text("utf-8"),
+        (WEB / "js" / "views" / "modals.js").read_text("utf-8"),
         (WEB / "js" / "app.js").read_text("utf-8"),
     ])
     if "</script" in scripts.lower():

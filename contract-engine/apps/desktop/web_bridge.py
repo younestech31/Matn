@@ -16,9 +16,16 @@ from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, Signal, Slot
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+_MEIPASS = pathlib.Path(getattr(sys, "_MEIPASS", ENGINE_ROOT))
+_FROZEN_SERVER = _MEIPASS / "desktop_runtime" / "server"
 _MONO_SERVER = REPO_ROOT / "server"
 _PKG_SERVER = ENGINE_ROOT / "desktop_runtime" / "server"
-SERVER_DIR = _MONO_SERVER if (_MONO_SERVER / "ce_bridge.py").is_file() else _PKG_SERVER
+if getattr(sys, "frozen", False) and (_FROZEN_SERVER / "ce_bridge.py").is_file():
+    SERVER_DIR = _FROZEN_SERVER
+elif (_MONO_SERVER / "ce_bridge.py").is_file():
+    SERVER_DIR = _MONO_SERVER
+else:
+    SERVER_DIR = _PKG_SERVER
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 if str(SERVER_DIR) not in sys.path:

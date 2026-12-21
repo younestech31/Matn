@@ -112,12 +112,12 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
         ["git", "ls-tree", "--name-only", "HEAD"],
         cwd=repo_root, check=True, capture_output=True, text=True,
     ).stdout.splitlines()
-    if not {"web", "server", "src"}.issubset(set(tracked)):
+    if not {"web", "server"}.issubset(set(tracked)):
         return False
 
     with tempfile.TemporaryDirectory() as td:
         work = pathlib.Path(td)
-        _extract_git_tar(repo_root, "HEAD", work, ("web", "server", "src"))
+        _extract_git_tar(repo_root, "HEAD", work, ("web", "server"))
         build_script = work / "web" / "build_web.py"
         if not build_script.is_file():
             return False

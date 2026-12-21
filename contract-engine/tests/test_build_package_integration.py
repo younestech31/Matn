@@ -1,6 +1,6 @@
 """Real-git monorepo integration test for installer/build_package.py.
 
-Verifies that building from a monorepo layout (Matn/contract-engine + web/ + server/ + src/):
+Verifies that building from a monorepo layout (Matn/contract-engine + web/ + server/):
   1. Produces flat contract-engine/ archives with NO double-nested contract-engine/contract-engine/.
   2. Passes verify_package.inspect() on both .tar.gz and .zip.
   3. Marks apps/desktop/web_main.py executable in both archives.
@@ -81,7 +81,7 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 self.assertTrue(ep.is_file(), f"missing entry point: {rel}")
                 ep.chmod(ep.stat().st_mode | 0o755)
 
-            # Copy web shell, bridge server, and UI assets needed by web/build_web.py.
+            # Copy self-contained web shell and bridge server (no legacy src/ required).
             shutil.copytree(
                 MONO_ROOT / "web",
                 repo / "web",
@@ -92,9 +92,6 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 repo / "server",
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
-            _copy_if_file(MONO_ROOT / "src" / "ui.css", repo / "src" / "ui.css")
-            _copy_if_file(MONO_ROOT / "src" / "icons.js", repo / "src" / "icons.js")
-            shutil.copytree(MONO_ROOT / "src" / "fonts", repo / "src" / "fonts")
 
             # Create synthetic 17-template source + matching manifest_source.json.
             tpl_dir = ce / "assets" / "templates" / "source"

@@ -35,7 +35,7 @@ PERSON_KINDS = ("individual", "group", "company", "minor", "representative")
 
 
 def _load_doc_roles() -> dict[str, dict]:
-    roles_path = HERE.parent / "src" / "domain" / "doc-roles.json"
+    roles_path = HERE / "vendor" / "doc-roles.json"
     if roles_path.exists():
         data = json.loads(roles_path.read_text("utf-8"))
         return {item["roleId"]: item for item in data if isinstance(item, dict) and "roleId" in item}
@@ -81,7 +81,7 @@ def digest(raw: bytes | str) -> str:
 
 def renderer_fingerprint() -> str:
     # Pin both the rules and the emitter; do not silently rerender archived jobs on changed code.
-    sources = [HERE / "bridge.js", HERE.parent / "src/core.js", HERE.parent / "src/docx.js"]
+    sources = [HERE / "bridge.js", HERE / "vendor" / "core.js", HERE / "vendor" / "docx.js"]
     return digest("\n".join(digest(p.read_bytes()) for p in sources))
 
 

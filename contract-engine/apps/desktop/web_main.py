@@ -12,6 +12,7 @@ Usage (requires PySide6 + PySide6-Addons + requirements.txt installed locally):
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import sys
 
@@ -24,10 +25,29 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = HERE.parents[1]
 REPO_ROOT = HERE.parents[2]
+_MEIPASS = pathlib.Path(getattr(sys, "_MEIPASS", ENGINE_ROOT))
 _MONO_WEB_DIST = REPO_ROOT / "web" / "dist" / "index.html"
 _PKG_WEB_DIST = ENGINE_ROOT / "desktop_runtime" / "web" / "dist" / "index.html"
+_FROZEN_WEB_DIST = _MEIPASS / "desktop_runtime" / "web" / "dist" / "index.html"
 ROOT = REPO_ROOT if _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file() else ENGINE_ROOT
-WEB_DIST = _MONO_WEB_DIST if _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file() else _PKG_WEB_DIST
+if getattr(sys, "frozen", False) and _FROZEN_WEB_DIST.is_file():
+    WEB_DIST = _FROZEN_WEB_DIST
+elif _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file():
+    WEB_DIST = _MONO_WEB_DIST
+else:
+    WEB_DIST = _PKG_WEB_DIST
+
+
+def default_data_dir() -> pathlib.Path:
+    if not getattr(sys, "frozen", False):
+        return ROOT / "data" / "ce"
+    if sys.platform.startswith("win"):
+        base = pathlib.Path(os.environ.get("LOCALAPPDATA") or (pathlib.Path.home() / "AppData" / "Local"))
+        return base / "Matn" / "OfficeData"
+    if sys.platform == "darwin":
+        return pathlib.Path.home() / "Library" / "Application Support" / "Matn" / "OfficeData"
+    base = pathlib.Path(os.environ.get("XDG_DATA_HOME") or (pathlib.Path.home() / ".local" / "share"))
+    return base / "contract-engine"
 
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -105,7 +125,7 @@ class MatnWebWindow(QMainWindow):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Launch Matn desktop UI on contract-engine")
-    parser.add_argument("--data-dir", default=str(ROOT / "data" / "ce"))
+    parser.add_argument("--data-dir", default=str(default_data_dir()))
     parser.add_argument("--html", default=str(WEB_DIST))
     args = parser.parse_args()
 
@@ -116,6 +136,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     win = MatnWebWindow(pathlib.Path(args.data_dir), html_path)
+    app.aboutToQuit.connect(win.bridge.close)
     win.show()
     return app.exec()
 

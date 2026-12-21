@@ -12,6 +12,9 @@
   let qtBridgePromise = null;
   let qtAsyncListenerAttached = false;
   let qtRequestSeq = 0;
+  const qtSessionNonce = (g.crypto && typeof g.crypto.randomUUID === 'function')
+    ? g.crypto.randomUUID().slice(0, 8)
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const qtPending = new Map();
   let sessionToken = '';
   let onUnauthorizedCb = null;
@@ -121,7 +124,7 @@
   }
 
   async function call(method, params) {
-    const reqId = `matn-${++qtRequestSeq}`;
+    const reqId = `matn-${qtSessionNonce}-${++qtRequestSeq}`;
     const payload = { id: reqId, method, params: params || {} };
     const qtObj = await detectQtBridge();
     let data;

@@ -749,5 +749,160 @@ class AutomaticVaultTest(unittest.TestCase):
                 bridge.close()
 
 
+class SystemSecretsAndLicensingTest(unittest.TestCase):
+    def test_windows_dpapi_and_credential_manager_roundtrip_mocked(self) -> None:
+        import ctypes
+        from ce import system_secrets
+
+        cred_store: dict[str, bytes] = {}
+        keepalive: list[object] = []
+
+        def fake_crypt_protect(in_blob_ptr, _desc, _entropy, _reserved, _prompt, _flags, out_blob_ptr):
+            in_blob = ctypes.cast(in_blob_ptr, ctypes.POINTER(system_secrets._DATA_BLOB)).contents
+            plain = ctypes.string_at(in_blob.pbData, in_blob.cbData)
+            sealed = b"ENC:" + plain[::-1]
+            buf = (ctypes.c_ubyte * len(sealed)).from_buffer_copy(sealed)
+            keepalive.append(buf)
+            out_blob = ctypes.cast(out_blob_ptr, ctypes.POINTER(system_secrets._DATA_BLOB)).contents
+            out_blob.cbData = len(sealed)
+            out_blob.pbData = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+            return 1
+
+        def fake_crypt_unprotect(in_blob_ptr, _desc, _entropy, _reserved, _prompt, _flags, out_blob_ptr):
+            in_blob = ctypes.cast(in_blob_ptr, ctypes.POINTER(system_secrets._DATA_BLOB)).contents
+            sealed = ctypes.string_at(in_blob.pbData, in_blob.cbData)
+            if not sealed.startswith(b"ENC:"):
+                return 0
+            plain = sealed[4:][::-1]
+            buf = (ctypes.c_ubyte * len(plain)).from_buffer_copy(plain)
+            keepalive.append(buf)
+            out_blob = ctypes.cast(out_blob_ptr, ctypes.POINTER(system_secrets._DATA_BLOB)).contents
+            out_blob.cbData = len(plain)
+            out_blob.pbData = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+            return 1
+
+        def fake_cred_write(cred_ptr, _flags):
+            cred = ctypes.cast(cred_ptr, ctypes.POINTER(system_secrets._CREDENTIALW)).contents
+            raw = ctypes.string_at(cred.CredentialBlob, cred.CredentialBlobSize)
+            self.assertTrue(raw.startswith(system_secrets.DPAPI_PREFIX))
+            cred_store[cred.TargetName] = raw
+            return 1
+
+        def fake_cred_read(target, _ctype, _flags, pcred_ptr):
+            if target not in cred_store:
+                return 0
+            raw = cred_store[target]
+            buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+            cred_struct = system_secrets._CREDENTIALW(
+                CredentialBlobSize=len(raw),
+                CredentialBlob=ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)),
+            )
+            keepalive.extend([buf, cred_struct])
+            p_slot = ctypes.cast(pcred_ptr, ctypes.POINTER(ctypes.POINTER(system_secrets._CREDENTIALW)))
+            p_slot[0] = ctypes.pointer(cred_struct)
+            return 1
+
+        fake_crypt32 = mock.Mock(CryptProtectData=fake_crypt_protect, CryptUnprotectData=fake_crypt_unprotect)
+        fake_advapi32 = mock.Mock(CredWriteW=fake_cred_write, CredReadW=fake_cred_read, CredFree=mock.Mock(return_value=1))
+        fake_kernel32 = mock.Mock(LocalFree=mock.Mock(return_value=None))
+
+        account = "b" * 32
+        with mock.patch.object(system_secrets.sys, "platform", "win32"), \
+             mock.patch.object(system_secrets, "_win32_libs", return_value=(fake_crypt32, fake_advapi32, fake_kernel32)):
+            system_secrets.store(account, "win-secret-pass-42")
+            loaded = system_secrets.load(account)
+        self.assertEqual(loaded, "win-secret-pass-42")
+        self.assertIn(f"{system_secrets.SERVICE}:{account}", cred_store)
+        self.assertEqual(fake_advapi32.CredFree.call_count, 2)  # store verification + load
+        self.assertGreaterEqual(fake_kernel32.LocalFree.call_count, 2)
+
+    def test_macos_keychain_passes_secret_via_stdin(self) -> None:
+        from ce import system_secrets
+
+        account = "c" * 32
+        results = [mock.Mock(returncode=0, stdout=""), mock.Mock(returncode=0, stdout="mac-secret-99\n")]
+        with mock.patch.object(system_secrets.sys, "platform", "darwin"), \
+             mock.patch.object(system_secrets.shutil, "which", return_value="/usr/bin/security"), \
+             mock.patch.object(system_secrets.subprocess, "run", side_effect=results) as run:
+            system_secrets.store(account, "mac-secret-99")
+        self.assertEqual(run.call_args_list[0].args[0], ["/usr/bin/security", "-i"])
+        self.assertIn("mac-secret-99", run.call_args_list[0].kwargs["input"])
+        self.assertNotIn("mac-secret-99", run.call_args_list[0].args[0])
+
+    def test_device_bound_licensing_storage_and_bridge(self) -> None:
+        from ce import licensing
+        from ce.service import Engine
+
+        fp1 = licensing.machine_fingerprint()
+        fp2 = licensing.machine_fingerprint()
+        self.assertEqual(fp1["device_id"], fp2["device_id"])
+        self.assertEqual(len(fp1["device_id"]), 64)
+        self.assertTrue(fp1["device_code"].startswith("MATN-"))
+        self.assertEqual(len(fp1["device_code"].split("-")), 5)
+
+        with tempfile.TemporaryDirectory() as td:
+            office_dir = pathlib.Path(td) / "OfficeData" / "ce"
+            lic_dir = licensing.resolve_license_dir(office_dir)
+            self.assertNotIn("OfficeData", str(lic_dir))
+
+            bridge = BridgeDispatcher(office_dir)
+            try:
+                st0 = bridge.dispatch("license_status")
+                self.assertTrue(st0["ok"], st0)
+                self.assertFalse(st0["result"]["licensed"])
+                self.assertEqual(st0["result"]["status"], "unlicensed")
+                self.assertEqual(st0["result"]["device_code"], fp1["device_code"])
+
+                settings_res = bridge.dispatch("settings")
+                self.assertTrue(settings_res["ok"], settings_res)
+                self.assertEqual(settings_res["result"]["license"]["device_code"], fp1["device_code"])
+
+                if licensing.HAVE_ED25519:
+                    priv_b64, pub_b64 = licensing.generate_keypair()
+                    token = licensing.issue_license(
+                        priv_b64,
+                        office_name="مكتب التوثيق النموذجي",
+                        device_id=fp1["device_id"],
+                    )
+                    act = bridge.dispatch("activate_license", {"content": token, "public_key_b64": pub_b64})
+                    self.assertTrue(act["ok"], act)
+                    self.assertTrue(act["result"]["licensed"])
+                    self.assertEqual(act["result"]["status"], "active")
+
+                    # Tampered payload must be rejected
+                    tampered = json.loads(token)
+                    tampered["payload"]["office_name"] = "مكتب مزور"
+                    bad_sig = bridge.dispatch("activate_license", {"content": json.dumps(tampered), "public_key_b64": pub_b64})
+                    self.assertFalse(bad_sig["ok"])
+
+                    # Wrong device must be rejected
+                    other_token = licensing.issue_license(priv_b64, office_name="مكتب آخر", device_id="0" * 64)
+                    wrong_dev = bridge.dispatch("activate_license", {"content": other_token, "public_key_b64": pub_b64})
+                    self.assertFalse(wrong_dev["ok"])
+
+                    # Deactivate & transfer receipt prevents replay
+                    deact = bridge.dispatch("deactivate_license", {"public_key_b64": pub_b64})
+                    self.assertTrue(deact["ok"], deact)
+                    self.assertIn("receipt_sha256", deact["result"]["transfer_receipt"])
+                    self.assertFalse(deact["result"]["license"]["licensed"])
+                    replay = bridge.dispatch("activate_license", {"content": token, "public_key_b64": pub_b64})
+                    self.assertFalse(replay["ok"])
+
+                    # Verify audit actions recorded without polluting Engine SQLite schema with license tables
+                    actions = [e["action"] for e in bridge.engine.audit_entries(limit=20)]
+                    self.assertIn("license.activated", actions)
+                    self.assertIn("license.deactivated", actions)
+                else:
+                    # Without cryptography installed locally, verification fails closed cleanly
+                    fake = json.dumps({"alg": "ed25519", "payload": {}, "signature_b64": "AA=="})
+                    res = bridge.dispatch("activate_license", {"content": fake})
+                    self.assertFalse(res["ok"])
+            finally:
+                bridge.close()
+
+            # Verify Engine.restore_backup works as both classmethod and instance method
+            self.assertTrue(callable(Engine.restore_backup))
+
+
 if __name__ == "__main__":
     unittest.main()

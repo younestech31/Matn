@@ -1,0 +1,352 @@
+"""Offline device-bound Ed25519 licensing and deactivation/transfer receipts for Matn.
+
+Design goals:
+  - Client ships ONLY the public Ed25519 verifying key (never any signing private key).
+  - License files live strictly in License/ outside OfficeData/ so database backups,
+    upgrades, and uninstalls never mix licensing state with notary office files.
+  - Activation, inspection, and transfer receipt generation work 100% offline.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import platform
+import subprocess
+import sys
+import uuid
+from typing import Any
+
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+        Ed25519PublicKey,
+    )
+    HAVE_ED25519 = True
+except ImportError:  # pragma: no cover - minimal env without cryptography
+    InvalidSignature = Exception  # type: ignore[assignment,misc]
+    serialization = None  # type: ignore[assignment]
+    Ed25519PrivateKey = None  # type: ignore[assignment,misc]
+    Ed25519PublicKey = None  # type: ignore[assignment,misc]
+    HAVE_ED25519 = False
+
+LICENSE_FILENAME = "license.dat"
+TRANSFERRED_FILENAME = "transferred.json"
+FORMAT_VERSION = 1
+
+#: Embedded Matn vendor public key (Ed25519 SPKI/raw base64) — never holds private signing key.
+#: Overridable via `MATN_LICENSE_PUBLIC_KEY` or explicit argument in tests/deployments.
+DEFAULT_PUBLIC_KEY_B64 = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+
+
+def resolve_license_dir(data_dir: pathlib.Path | str) -> pathlib.Path:
+    override = os.environ.get("MATN_LICENSE_DIR", "").strip()
+    if override:
+        return pathlib.Path(override)
+    base = pathlib.Path(data_dir)
+    for part in (base, *base.parents):
+        if part.name.lower() == "officedata":
+            return part.parent / "License"
+    return base / "license"
+
+
+def _canonical_json(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _read_raw_machine_source() -> str:
+    if sys.platform.startswith("win"):  # pragma: no cover - Windows registry probe
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Cryptography",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "MachineGuid")
+                if val:
+                    return f"win-guid:{str(val).strip()}"
+        except OSError:
+            pass
+    elif sys.platform == "darwin":  # pragma: no cover - macOS hardware UUID
+        try:
+            out = subprocess.check_output(
+                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            for line in out.splitlines():
+                if "IOPlatformUUID" in line and "=" in line:
+                    raw = line.split("=", 1)[1].strip().strip('"')
+                    if raw:
+                        return f"mac-uuid:{raw}"
+        except Exception:
+            pass
+    else:
+        for candidate in (pathlib.Path("/etc/machine-id"), pathlib.Path("/var/lib/dbus/machine-id")):
+            try:
+                if candidate.is_file():
+                    text = candidate.read_text("utf-8").strip()
+                    if text:
+                        return f"linux-id:{text}"
+            except OSError:
+                pass
+    return f"fallback:{platform.node()}:{uuid.getnode():012x}"
+
+
+def format_device_code(device_id_hex: str) -> str:
+    clean = device_id_hex[:16].upper()
+    return f"MATN-{clean[0:4]}-{clean[4:8]}-{clean[8:12]}-{clean[12:16]}"
+
+
+def machine_fingerprint(*, raw_source: str | None = None) -> dict[str, str]:
+    override = os.environ.get("MATN_DEVICE_SEED", "").strip()
+    source = raw_source or (f"env:{override}" if override else _read_raw_machine_source())
+    digest = hashlib.sha256(f"matn-device-v1:{source}".encode("utf-8")).hexdigest()
+    return {
+        "device_id": digest,
+        "device_code": format_device_code(digest),
+    }
+
+
+def generate_keypair() -> tuple[str, str]:
+    """Vendor utility to generate an Ed25519 (private_b64, public_b64) pair."""
+    if not HAVE_ED25519:
+        raise RuntimeError("cryptography is required for Ed25519 license keys")
+    priv = Ed25519PrivateKey.generate()
+    pub = priv.public_key()
+    priv_raw = priv.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pub_raw = pub.public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return base64.b64encode(priv_raw).decode("ascii"), base64.b64encode(pub_raw).decode("ascii")
+
+
+def issue_license(
+    *,
+    private_key_b64: str,
+    device_id: str,
+    office_name: str,
+    edition: str = "commercial",
+    max_devices: int = 1,
+    expires_at: str | None = None,
+    license_id: str | None = None,
+    issued_at: str | None = None,
+) -> str:
+    """Sign an offline device-bound license file (vendor-side tool / test helper)."""
+    if not HAVE_ED25519:
+        raise RuntimeError("cryptography is required to sign Matn licenses")
+    priv = Ed25519PrivateKey.from_private_bytes(base64.b64decode(private_key_b64))
+    payload = {
+        "v": FORMAT_VERSION,
+        "license_id": license_id or uuid.uuid4().hex[:16].upper(),
+        "office_name": str(office_name or "").strip(),
+        "device_id": str(device_id).strip().lower(),
+        "max_devices": max(1, int(max_devices)),
+        "edition": str(edition or "commercial"),
+        "issued_at": issued_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": expires_at,
+    }
+    sig = priv.sign(_canonical_json(payload))
+    envelope = {
+        "alg": "ed25519",
+        "payload": payload,
+        "signature_b64": base64.b64encode(sig).decode("ascii"),
+    }
+    return json.dumps(envelope, ensure_ascii=False, indent=2)
+
+
+def verify_license_token(
+    raw_content: str,
+    *,
+    current_device_id: str,
+    public_key_b64: str | None = None,
+    now_utc: dt.datetime | None = None,
+    transferred_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    fp_code = format_device_code(current_device_id)
+    base_info: dict[str, Any] = {
+        "licensed": False,
+        "status": "invalid",
+        "device_id": current_device_id,
+        "device_code": fp_code,
+        "license_id": "",
+        "office_name": "",
+        "edition": "",
+        "max_devices": 0,
+        "issued_at": "",
+        "expires_at": None,
+        "error": "",
+    }
+    if not HAVE_ED25519:
+        base_info["status"] = "crypto_unavailable"
+        base_info["error"] = "مكتبة cryptography غير مثبّتة للتحقق من توقيع الترخيص"
+        return base_info
+
+    try:
+        envelope = json.loads(raw_content)
+        if not isinstance(envelope, dict) or envelope.get("alg") != "ed25519":
+            raise ValueError("تنسيق ملف الترخيص غير صالح")
+        payload = envelope.get("payload")
+        sig_b64 = envelope.get("signature_b64")
+        if not isinstance(payload, dict) or not isinstance(sig_b64, str):
+            raise ValueError("حقول الترخيص ناقصة")
+        pub_key_src = (public_key_b64 or os.environ.get("MATN_LICENSE_PUBLIC_KEY") or DEFAULT_PUBLIC_KEY_B64).strip()
+        pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_key_src))
+        pub.verify(base64.b64decode(sig_b64), _canonical_json(payload))
+    except InvalidSignature:
+        base_info["error"] = "التوقيع الرقمي للترخيص غير صالح"
+        return base_info
+    except Exception as exc:
+        base_info["error"] = f"ملف ترخيص غير صالح: {exc}"
+        return base_info
+
+    lic_id = str(payload.get("license_id") or "")
+    base_info.update({
+        "license_id": lic_id,
+        "office_name": str(payload.get("office_name") or ""),
+        "edition": str(payload.get("edition") or ""),
+        "max_devices": int(payload.get("max_devices") or 1),
+        "issued_at": str(payload.get("issued_at") or ""),
+        "expires_at": payload.get("expires_at"),
+    })
+
+    if transferred_ids and lic_id in transferred_ids:
+        base_info["status"] = "transferred"
+        base_info["error"] = "تم إلغاء تفعيل هذا الترخيص محليًا تمهيدًا لنقله إلى جهاز آخر"
+        return base_info
+
+    target_dev = str(payload.get("device_id") or "").strip().lower()
+    if target_dev != current_device_id.lower():
+        base_info["status"] = "device_mismatch"
+        base_info["error"] = "الترخيص مربوط بجهاز مختلف عن هذا الجهاز"
+        return base_info
+
+    expires_at = payload.get("expires_at")
+    if expires_at:
+        try:
+            exp_dt = dt.datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            base_info["error"] = "تاريخ انتهاء الترخيص غير صالح"
+            return base_info
+        now = now_utc or dt.datetime.now(dt.timezone.utc)
+        if exp_dt <= now:
+            base_info["status"] = "expired"
+            base_info["error"] = "انتهت صلاحية الترخيص"
+            return base_info
+
+    base_info["licensed"] = True
+    base_info["status"] = "active"
+    base_info["error"] = ""
+    return base_info
+
+
+class LicenseManager:
+    """Manages offline License/license.dat & transfer deactivation state."""
+
+    def __init__(self, data_dir: pathlib.Path | str, *, license_dir: pathlib.Path | str | None = None) -> None:
+        self.license_dir = pathlib.Path(license_dir) if license_dir else resolve_license_dir(data_dir)
+        self.license_file = self.license_dir / LICENSE_FILENAME
+        self.transferred_file = self.license_dir / TRANSFERRED_FILENAME
+
+    def _transferred_ids(self) -> set[str]:
+        if not self.transferred_file.is_file():
+            return set()
+        try:
+            data = json.loads(self.transferred_file.read_text("utf-8"))
+            if isinstance(data, list):
+                return {str(x.get("license_id") or "") for x in data if isinstance(x, dict)}
+        except Exception:
+            pass
+        return set()
+
+    def status(self, *, public_key_b64: str | None = None) -> dict[str, Any]:
+        fp = machine_fingerprint()
+        if not self.license_file.is_file():
+            return {
+                "licensed": False,
+                "status": "unlicensed",
+                "device_id": fp["device_id"],
+                "device_code": fp["device_code"],
+                "license_id": "",
+                "office_name": "",
+                "edition": "",
+                "max_devices": 0,
+                "issued_at": "",
+                "expires_at": None,
+                "license_path": str(self.license_file),
+                "error": "",
+            }
+        raw = self.license_file.read_text("utf-8", errors="replace")
+        info = verify_license_token(
+            raw,
+            current_device_id=fp["device_id"],
+            public_key_b64=public_key_b64,
+            transferred_ids=self._transferred_ids(),
+        )
+        info["license_path"] = str(self.license_file)
+        return info
+
+    def activate(self, content: str, *, public_key_b64: str | None = None) -> dict[str, Any]:
+        fp = machine_fingerprint()
+        info = verify_license_token(
+            content,
+            current_device_id=fp["device_id"],
+            public_key_b64=public_key_b64,
+            transferred_ids=self._transferred_ids(),
+        )
+        if not info["licensed"]:
+            raise ValueError(info["error"] or "تعذّر تفعيل الترخيص")
+        self.license_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.license_file.with_suffix(".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(self.license_file)
+        info["license_path"] = str(self.license_file)
+        return info
+
+    def deactivate(self, *, public_key_b64: str | None = None) -> dict[str, Any]:
+        current = self.status(public_key_b64=public_key_b64)
+        if not self.license_file.is_file():
+            raise ValueError("لا يوجد ترخيص مفعّل لإلغائه")
+        lic_id = current.get("license_id") or ""
+        fp = machine_fingerprint()
+        receipt = {
+            "license_id": lic_id,
+            "device_id": fp["device_id"],
+            "device_code": fp["device_code"],
+            "deactivated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        receipt["receipt_sha256"] = hashlib.sha256(_canonical_json(receipt)).hexdigest()
+
+        self.license_dir.mkdir(parents=True, exist_ok=True)
+        history: list[dict[str, Any]] = []
+        if self.transferred_file.is_file():
+            try:
+                loaded = json.loads(self.transferred_file.read_text("utf-8"))
+                if isinstance(loaded, list):
+                    history = loaded
+            except Exception:
+                history = []
+        if lic_id:
+            history.append(receipt)
+            self.transferred_file.write_text(
+                json.dumps(history, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        self.license_file.unlink(missing_ok=True)
+        return {
+            "transfer_receipt": receipt,
+            "license": self.status(public_key_b64=public_key_b64),
+        }

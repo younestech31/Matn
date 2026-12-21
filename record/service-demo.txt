@@ -1,6 +1,0 @@
-Created and pinned revision: 1
-Different proposals: CONFLICT ; head: 1
-Changed head: 2 ; identical retry returns cached result: True
-Another writer based on rev 1: STALE
-Produced the earlier pinned revision 1 after head became 2 (18093 bytes).
-DOCX SHA-256: b6bde4c4907eb278f65add6fba2a74e98727d4a8137ddda074bd0424c1f9e97b

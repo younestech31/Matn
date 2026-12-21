@@ -1,16 +1,14 @@
-"""Run Matn's independent local checks (legacy, unified web shell, bridge security, and parity)."""
+"""Run Matn's independent local checks (unified web shell, bridge security, and parity)."""
 
 import os
 from pathlib import Path
 import argparse
 import hashlib
 import importlib.util
-import json
 import subprocess
 import sys
 import tempfile
 
-from build import build
 from web.build_web import build_web
 
 BASE = Path(__file__).resolve().parent
@@ -30,14 +28,14 @@ def run(*args, cwd: Path = BASE) -> None:
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
-        "--full",
+        "--strict",
         action="store_true",
-        help="also run browser and OpenAPI checks (optional QA dependencies required)",
+        help="release gate: fail if ruff, pytest, or required Python test dependencies are missing (cannot combine with --dev-fallback)",
     )
     cli.add_argument(
-        "--manifest",
+        "--require-webengine",
         action="store_true",
-        help="validate packaged release checksums against SHA256SUMS (release builds only; skip on modified checkouts)",
+        help="also require PySide6.QtWebEngineWidgets so desktop shell tests cannot skip",
     )
     cli.add_argument(
         "--dev-fallback",
@@ -45,25 +43,28 @@ def main() -> None:
         help="development only: allow the non-AEAD fallback cipher when cryptography is missing (sets CE_ALLOW_FALLBACK_CRYPTO=1)",
     )
     args = cli.parse_args()
+    if args.strict and args.dev_fallback:
+        raise SystemExit("ERROR: --strict cannot be combined with --dev-fallback")
+    if args.strict:
+        required_modules = ("ruff", "pytest", "cryptography", "PySide6", "fpdf", "arabic_reshaper", "bidi")
+        missing = [mod for mod in required_modules if importlib.util.find_spec(mod) is None]
+        if missing:
+            raise SystemExit(
+                "STRICT MODE FAILED: missing required verification packages: "
+                + ", ".join(missing)
+                + " (pip install -r contract-engine/requirements-test.txt)"
+            )
+    if args.require_webengine:
+        if importlib.util.find_spec("PySide6.QtWebEngineWidgets") is None:
+            raise SystemExit(
+                "STRICT MODE FAILED: PySide6.QtWebEngineWidgets is required when --require-webengine is set"
+            )
     if args.dev_fallback:
         os.environ["CE_ALLOW_FALLBACK_CRYPTO"] = "1"
         print("WARNING: --dev-fallback enabled; not a release configuration.", flush=True)
-    if args.manifest:
-        entries = (BASE / "SHA256SUMS").read_text("utf-8").splitlines()
-        for entry in entries:
-            expected, name = entry.split("  ", 1)
-            path = (BASE / name).resolve()
-            if BASE not in path.parents or sha(path) != expected:
-                raise SystemExit(
-                    f"Checksum mismatch: {name} (omit --manifest when verifying a modified working tree)"
-                )
-        print("PASS: checked", len(entries), "packaged files.", flush=True)
 
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
-        app = build(tmp / "Matn-Editor.html")
-        if sha(app) != sha(BASE / "Matn-Editor.html"):
-            raise SystemExit("Run python3 build.py to regenerate Matn-Editor.html")
 
         web_out = build_web(BASE / "web" / "dist" / "index.html")
         web_html = web_out.read_text("utf-8")
@@ -73,11 +74,8 @@ def main() -> None:
         run(
             "node",
             "--test",
-            "tests/core.test.js",
-            "tests/session.test.js",
-            "tests/tree.test.js",
-            "tests/features.test.js",
             "tests/test_server_security.js",
+            "tests/test_bridge_qwebchannel.js",
         )
         run(sys.executable, "tests/test_engine.py")
         run(sys.executable, "tests/test_ce_parity.py")
@@ -85,24 +83,20 @@ def main() -> None:
         run(sys.executable, "tests/test_web_e2e.py")
         run(sys.executable, "tests/test_desktop_web_shell.py")
         run(sys.executable, "contract-engine/tests/test_build_package_integration.py")
-        run(sys.executable, "tests/ooxml_check.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if importlib.util.find_spec("ruff") is not None:
             run(sys.executable, "-m", "ruff", "check", ".", cwd=BASE)
+        elif args.strict:
+            raise SystemExit("STRICT MODE FAILED: ruff is not installed")
         else:
             print("SKIP: ruff not installed (pip install -r contract-engine/requirements-test.txt)", flush=True)
         if importlib.util.find_spec("pytest") is not None:
             run(sys.executable, "-m", "pytest", cwd=BASE / "contract-engine")
+        elif args.strict:
+            raise SystemExit("STRICT MODE FAILED: pytest is not installed")
+        else:
+            print("SKIP: pytest not installed (pip install -r contract-engine/requirements-test.txt)", flush=True)
 
-        if args.full:
-            run(sys.executable, "tests/spec_check.py")
-            run(sys.executable, "tests/browser.py", "--app", app, "--artifacts", tmp / "ui")
-            data = json.loads((tmp / "ui/browser-results.json").read_text("utf-8"))
-            if data["application_sha256"] != sha(app):
-                raise SystemExit("UI test ran against a different artifact")
-            if sha(tmp / "ui/sale.docx") != sha(tmp / "worker.docx"):
-                raise SystemExit("Different browser and worker DOCX bytes")
-            print("PASS: browser and worker exported byte-identical sale r1 files.")
     print("PASS: all builds, security checks, and engine parity tests passed.")
 
 

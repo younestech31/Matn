@@ -42,7 +42,6 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode: 'office-pass-2026' }),
     });
     assert.equal(missingOrigin.status, 403);
-    assert.equal((await request(`${t.baseUrl}/legacy`)).status, 401);
     const weak = await request(`${t.baseUrl}/api/auth/setup`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passcode: 'short123' }),
     });
@@ -70,7 +69,6 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     const setupJson = await setupRes.json();
     assert.equal(setupJson.ok, true);
     assert.ok(setupJson.token && setupJson.token.includes('.'));
-    assert.equal((await request(`${t.baseUrl}/legacy`, { headers: { Authorization: `Bearer ${setupJson.token}` } })).status, 200);
     const forgedOrigin = await request(`${t.baseUrl}/api/ce`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${setupJson.token}`,
                                 Origin: 'https://attacker.example', 'X-Forwarded-Host': 'attacker.example' },

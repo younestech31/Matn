@@ -88,5 +88,8 @@
   "lock_encryption",
   "rotate_passphrase",
   "auto_recovery_code",
-  "ack_auto_recovery"
+  "ack_auto_recovery",
+  "license_status",
+  "activate_license",
+  "deactivate_license"
 ]
