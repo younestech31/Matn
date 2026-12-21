@@ -91,13 +91,25 @@ jobs:
         run: choco install innosetup -y
 
       - name: Run strict verification & WebEngine suite on Windows
+        shell: bash
         env:
           CE_STRICT_ENV: '1'
           QT_QPA_PLATFORM: offscreen
         run: |
           python web/build_web.py
-          python verify.py --strict --require-webengine
-          python -m pytest contract-engine/tests
+          set +e
+          python verify.py --strict --require-webengine 2>&1 | tee /tmp/matn-verify.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python -c 'import pathlib; text=pathlib.Path("/tmp/matn-verify.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-25:]); print("::error title=Windows WebEngine verification failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
+          python -m pytest contract-engine/tests 2>&1 | tee /tmp/matn-engine.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python -c 'import pathlib; text=pathlib.Path("/tmp/matn-engine.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-25:]); print("::error title=Windows engine tests failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
 
       - name: Build Windows portable app & setup installer
         shell: pwsh
