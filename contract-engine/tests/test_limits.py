@@ -19,20 +19,19 @@ def test_every_limit_is_written_in_arabic_with_a_decision():
 
 
 def test_the_hard_limits_from_the_review_are_declared():
-    keys = {row["key"] for row in limits.catalogue()}
+    rows = limits.catalogue()
+    keys = {row["key"] for row in rows}
     for needed in ("ocr", "signature", "accounting", "sqlcipher", "retention",
                    "pdfa", "templates", "windows"):
         assert needed in keys, needed
 
-
-def test_windows_status_matches_the_verified_ci_scope():
-    row = next(row for row in limits.catalogue() if row["key"] == "windows")
-    assert row["status"] == limits.PARTIAL
-    assert "PyInstaller" in row["today"]
-    assert "Inno Setup" in row["today"]
-    assert "OfficeData" in row["today"] and "License" in row["today"]
-    assert "DPAPI" in row["remains"]
-    assert "Authenticode" in row["remains"]
+    windows = next(row for row in rows if row["key"] == "windows")
+    assert windows["status"] == limits.PARTIAL
+    assert "PyInstaller" in windows["today"]
+    assert "Inno Setup" in windows["today"]
+    assert "OfficeData" in windows["today"] and "License" in windows["today"]
+    assert "DPAPI" in windows["remains"]
+    assert "Authenticode" in windows["remains"]
 
 
 def test_sqlcipher_and_retention_are_not_claimed_as_supported():
