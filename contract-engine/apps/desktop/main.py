@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Desktop shell (PySide6) — Arabic RTL, single-user, no web server.
+"""ARCHIVED LEGACY REFERENCE — Old Qt Widgets desktop shell (NOT the product UI).
 
-Screens
-    1. لوحة القيادة      dashboard: KPIs, KPI of Phase 1, library parity, audit chain
-    2. الاستقبال         reception: intake, search, missing-document follow-up
-    3. الملف             the whole lifecycle of one act (6 tabs)
-    4. المكتبة           the 26 document types + literal verification
-    5. الإعدادات         office identity, numbering, lock, audit log
+Official desktop entrypoint: ``apps/desktop/web_main.py`` (unified HTML/CSS/JS
+bundle via QWebEngineView + QWebChannel, no HTTP server — see ADR-001 & ADR-017).
 
-The UI never touches SQL: everything goes through ``ce.service.Engine``.
+This module is retained strictly as an archived reference for historical UI tests
+(``test_ui_reception.py``, ``test_ui_editor.py``). Do not develop new features here.
+Direct launch is disabled unless ``MATN_ALLOW_LEGACY_QT=1`` is set explicitly.
 """
 from __future__ import annotations
 
@@ -2361,4 +2359,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    import os as _os
+    if _os.environ.get("MATN_ALLOW_LEGACY_QT") != "1":
+        raise SystemExit(
+            "واجهة Qt Widgets القديمة مؤرشفة للمرجع فقط. "
+            "استخدم apps/desktop/web_main.py (أو مرّر MATN_ALLOW_LEGACY_QT=1 للتحقق المرجعي فقط)."
+        )
     raise SystemExit(main())

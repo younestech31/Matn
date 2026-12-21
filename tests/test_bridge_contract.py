@@ -417,6 +417,8 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn(r"DefaultDirName={localappdata}\Matn\Program", iss)
         self.assertIn(r'Name: "{localappdata}\Matn\OfficeData"; Flags: uninsneveruninstall', iss)
         self.assertIn(r'Name: "{localappdata}\Matn\License"; Flags: uninsneveruninstall', iss)
+        self.assertIn("Arabic.isl", iss)
+        self.assertIn("DataPreservedNote", iss)
 
         spec_path = ROOT / "contract-engine" / "installer" / "matn_desktop.spec"
         spec_src = spec_path.read_text("utf-8")
@@ -429,14 +431,21 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn("matn_desktop.spec", ps_build)
         self.assertIn("web\\build_web.py", ps_build)
         self.assertIn("-SignCertPath", ps_build)
-        self.assertIn("-RequireSignature", ps_build)
+        self.assertIn("AllowUnsignedDevBuild", ps_build)
+        self.assertIn("signtool verify /pa /all", ps_build)
         self.assertIn("signtool.exe", ps_build)
         self.assertIn("SHA256SUMS.txt", ps_build)
+
+        legacy_main = (ROOT / "contract-engine" / "apps" / "desktop" / "main.py").read_text("utf-8")
+        self.assertIn("MATN_ALLOW_LEGACY_QT", legacy_main)
 
         ci_yml = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
         self.assertIn("windows-build:", ci_yml)
         self.assertIn("windows-latest", ci_yml)
         self.assertIn("build_windows.ps1", ci_yml)
+        self.assertIn("AllowUnsignedDevBuild", ci_yml)
+        self.assertIn("unins000.exe", ci_yml)
+        self.assertIn("SHA256SUMS.txt", ci_yml)
 
     def test_web_build_and_package_builder_are_decoupled_from_legacy_src(self) -> None:
         build_web_src = (ROOT / "web" / "build_web.py").read_text("utf-8")

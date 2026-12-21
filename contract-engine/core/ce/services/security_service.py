@@ -450,9 +450,13 @@ class SecurityServiceMixin:
         }
 
     # ====================================================================== #
-    # الأدوار والصلاحيات (REQ-ROLE-01)
+    # الأدوار والصلاحيات (REQ-ROLE-01 — قدرة داخلية معطّلة في النسخة أحادية المستخدم)
     # ====================================================================== #
+    # المنتج المعلَن والموزّع أحادي المستخدم فقط؛ هذه الدوال غير مكشوفة عبر جسر
+    # الواجهة (ce_methods.json) ومحظورة نهائيًا داخل النسخة المجمّعة (frozen).
     def enable_users(self, enabled: bool = True) -> None:
+        if enabled and licensing.is_frozen_build():
+            raise EngineError("تعدد المستخدمين والأدوار معطّل نهائيًا في الإصدار المكتبي أحادي المستخدم")
         self._require("admin")
         self.settings.set("users.enabled", "1" if enabled else "0")
         self.audit.append(
@@ -462,6 +466,8 @@ class SecurityServiceMixin:
     def create_user(
         self, username: str, password: str, role: str, display_name: str = ""
     ) -> int:
+        if licensing.is_frozen_build():
+            raise EngineError("تعدد المستخدمين والأدوار معطّل نهائيًا في الإصدار المكتبي أحادي المستخدم")
         self._require("admin")
         if role not in lifecycle.ROLE_PERMISSIONS:
             raise EngineError(f"دور غير معروف: {role}")
@@ -482,6 +488,8 @@ class SecurityServiceMixin:
         return user_id
 
     def login(self, username: str, password: str) -> Actor:
+        if licensing.is_frozen_build():
+            raise EngineError("تعدد المستخدمين والأدوار معطّل نهائيًا في الإصدار المكتبي أحادي المستخدم")
         row = self.users.by_username(username)
         if row is None or not row["enabled"]:
             raise EngineError("مستخدم غير موجود أو معطّل")
@@ -657,11 +665,11 @@ class SecurityServiceMixin:
 
     def license_status(self, public_key_b64: str | None = None) -> dict[str, Any]:
         info = self._license_manager().status(public_key_b64=public_key_b64)
-        info["enforced"] = bool(getattr(self, "enforce_license", False))
+        info["enforced"] = bool(licensing.is_frozen_build() or getattr(self, "enforce_license", False))
         return info
 
     def require_active_license(self, action_label: str = "التصدير والتسليم") -> dict[str, Any]:
-        if not getattr(self, "enforce_license", False):
+        if not licensing.is_frozen_build() and not getattr(self, "enforce_license", False):
             return {"enforced": False, "licensed": True}
         status = self.license_status()
         if not status.get("licensed"):

@@ -1034,6 +1034,96 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
             finally:
                 eng.close()
 
+    def test_p0_frozen_build_pins_vendor_key_disables_env_bypass_and_locks_rbac(self) -> None:
+        import os
+        from ce import licensing
+        from ce.service import Engine, EngineError
+
+        with tempfile.TemporaryDirectory() as td:
+            office_dir = pathlib.Path(td) / "OfficeData" / "ce"
+            custom_lic_dir = pathlib.Path(td) / "evil-license"
+            if licensing.HAVE_ED25519:
+                priv_b64, external_pub = licensing.generate_keypair()
+            else:
+                priv_b64, external_pub = "", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+            env_patch = {
+                "MATN_ENFORCE_LICENSE": "0",
+                "MATN_LICENSE_PUBLIC_KEY": external_pub,
+                "MATN_LICENSE_DIR": str(custom_lic_dir),
+                "MATN_DEVICE_SEED": "spoofed-seed-123",
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                 mock.patch.object(licensing, "is_frozen_build", return_value=True):
+                # License enforcement cannot be disabled via env or explicit=False when frozen
+                self.assertTrue(licensing.license_enforcement_enabled(explicit=False))
+                self.assertTrue(licensing.license_enforcement_enabled())
+
+                # External verifying keys (caller arg or env) are rejected
+                with self.assertRaises(ValueError):
+                    licensing.resolve_public_key(external_pub)
+                with self.assertRaises(ValueError):
+                    licensing.resolve_public_key()
+
+                if licensing.HAVE_ED25519:
+                    fp = licensing.machine_fingerprint()
+                    token = licensing.issue_license(
+                        priv_b64,
+                        device_id=fp["device_id"],
+                        office_name="مكتب خارجي",
+                    )
+                    ver_caller = licensing.verify_license_token(
+                        token, current_device_id=fp["device_id"], public_key_b64=external_pub
+                    )
+                    self.assertFalse(ver_caller["licensed"])
+                    self.assertEqual(ver_caller["status"], "external_key_rejected")
+
+                    ver_env = licensing.verify_license_token(token, current_device_id=fp["device_id"])
+                    self.assertFalse(ver_env["licensed"])
+                    self.assertEqual(ver_env["status"], "external_key_rejected")
+
+                # Path and device seed env overrides are ignored when frozen
+                resolved_lic = licensing.resolve_license_dir(office_dir)
+                self.assertNotEqual(resolved_lic, custom_lic_dir)
+                self.assertEqual(resolved_lic, pathlib.Path(td) / "License")
+                expected_real_fp = licensing.machine_fingerprint()["device_id"]
+                with mock.patch.dict(os.environ, {"MATN_DEVICE_SEED": "another-seed"}, clear=False):
+                    self.assertEqual(licensing.machine_fingerprint()["device_id"], expected_real_fp)
+
+                # Bridge rejects external verifying keys and ignores env bypass
+                bridge = BridgeDispatcher(office_dir, demo_mode=False)
+                try:
+                    if licensing.HAVE_ED25519:
+                        bad_act = bridge.dispatch("activate_license", {"content": token, "public_key_b64": external_pub})
+                        self.assertFalse(bad_act["ok"])
+                    bad_st = bridge.dispatch("license_status", {"public_key_b64": external_pub})
+                    self.assertFalse(bad_st["ok"])
+                finally:
+                    bridge.close()
+
+                # Engine enforces licensing even if enforce_license=False and locks RBAC off
+                eng = Engine(pathlib.Path(td) / "frozen_engine.db", enforce_license=False)
+                try:
+                    eng.enforce_license = False
+                    with self.assertRaises(EngineError):
+                        eng.require_active_license("export_document")
+
+                    eng.settings.set("users.enabled", "1")
+                    self.assertFalse(eng.settings.users_enabled())
+                    with self.assertRaises(EngineError):
+                        eng.enable_users(True)
+                    with self.assertRaises(EngineError):
+                        eng.create_user("alice", "Alice", "admin", "strong-pass-123")
+                    with self.assertRaises(EngineError):
+                        eng.login("alice", "strong-pass-123")
+                finally:
+                    eng.close()
+
+        # Verify RBAC operations are never exposed on the RPC bridge allowlist
+        ce_methods = json.loads((ROOT / "server" / "ce_methods.json").read_text("utf-8"))
+        for rbac_op in ("enable_users", "create_user", "login", "logout"):
+            self.assertNotIn(rbac_op, ce_methods)
+
 
 if __name__ == "__main__":
     unittest.main()

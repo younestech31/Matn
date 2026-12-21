@@ -79,7 +79,7 @@ python3 apps/desktop/web_main.py --data-dir ~/.local/share/contract-engine
 MATN_DEMO_MODE=1 python3 apps/desktop/web_main.py --data-dir /tmp/ce-demo
 ```
 
-> ملاحظة: نقطة الدخول الرسمية هي `apps/desktop/web_main.py` مع الواجهة الموحّدة (`web/` عبر `QWebChannel` دون خادم HTTP — انظر `ADR-017`). الملف `apps/desktop/main.py` يبقى مرجعًا قديمًا (`legacy Qt widgets`) وليس مسار الإطلاق التجاري.
+> ملاحظة: نقطة الدخول الرسمية هي `apps/desktop/web_main.py` مع الواجهة الموحّدة (`web/` عبر `QWebChannel` دون خادم HTTP — انظر `ADR-017`). الملف `apps/desktop/main.py` مؤرشف كمرجع قديم (`legacy Qt widgets`) ومقفل عن التشغيل المباشر إلا عبر `MATN_ALLOW_LEGACY_QT=1`. كما أن خادم HTTP (`server.js` في جذر المستودع) اختياري للمعاينة والربط فقط وليس مطلوبًا للتثبيت المكتبي. نظام الأدوار والمستخدمين (RBAC) قدرة داخلية معطّلة افتراضيًا ومقفلة في النسخ المجمّعة (تطبيق أحادي المستخدم).
 
 سطر الأوامر (بلا واجهة):
 
@@ -101,6 +101,10 @@ python3 tools/cli.py --data-dir /tmp/ce audit     # التحقق من سلسلة
 | `CE_TODAY` | يثبّت تاريخ سياق المستندات | الاختبارات/التدقيق (ملفات golden) |
 | `CE_ALLOW_FALLBACK_CRYPTO` | يسمح ببديل تشفير ضعيف | تشخيص صريح فقط، لا للإنتاج |
 | `CE_ALLOW_SYMLINKED_ANCESTORS` | يسمح بجذر حزمة يصل عبر مجلد أب رابط | إصلاح حزمة على نظام مجلد مؤقتاته رابط |
+| `MATN_ENFORCE_LICENSE` | تفعيل/تعطيل فرض الترخيص | التطوير والاختبار فقط؛ يُتجاهَل في النسخ المجمّعة (الفرض دائم) |
+| `MATN_LICENSE_PUBLIC_KEY` | مفتاح تحقق Ed25519 بديل | التطوير والاختبار فقط؛ مرفوض في النسخ المجمّعة |
+| `MATN_LICENSE_DIR` / `MATN_DEVICE_SEED` | مسار ترخيص وبذرة جهاز بديلة | الاختبارات فقط؛ يُتجاهَلان في النسخ المجمّعة |
+| `MATN_ALLOW_LEGACY_QT` | يسمح بتشغيل المرجع القديم `apps/desktop/main.py` | أرشيف/مراجعة فقط |
 
 ---
 

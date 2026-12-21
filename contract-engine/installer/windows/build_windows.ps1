@@ -3,7 +3,7 @@ param(
     [string]$SignCertPath = $env:MATN_SIGN_CERT_PATH,
     [string]$SignCertPassword = $env:MATN_SIGN_CERT_PASSWORD,
     [string]$TimestampUrl = "http://timestamp.digicert.com",
-    [switch]$RequireSignature
+    [switch]$AllowUnsignedDevBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,10 +29,10 @@ function Find-SignTool {
 function Invoke-AuthenticodeSign {
     param([Parameter(Mandatory = $true)][string]$TargetPath)
     if ([string]::IsNullOrWhiteSpace($SignCertPath)) {
-        if ($RequireSignature) {
-            throw "Authenticode signature required (-RequireSignature), but -SignCertPath / MATN_SIGN_CERT_PATH is empty."
+        if (-not $AllowUnsignedDevBuild) {
+            throw "Authenticode signing and verification are mandatory for Matn release builds. Provide -SignCertPath / MATN_SIGN_CERT_PATH (or pass -AllowUnsignedDevBuild for local dev/CI smoke tests only)."
         }
-        Write-Warning "Skipping Authenticode signing for $(Split-Path -Leaf $TargetPath): no signing certificate configured."
+        Write-Warning "UNSIGNED DEV BUILD: Skipping Authenticode signing for $(Split-Path -Leaf $TargetPath) (-AllowUnsignedDevBuild)."
         return
     }
     if (-not (Test-Path $SignCertPath)) {
@@ -53,7 +53,8 @@ function Invoke-AuthenticodeSign {
     $argsList += $TargetPath
     & $signtool @argsList
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $signtool verify /pa $TargetPath
+    Write-Host "==> Verifying Authenticode signature on $(Split-Path -Leaf $TargetPath)"
+    & $signtool verify /pa /all $TargetPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -90,15 +91,20 @@ try {
         }
 
         if ($Iscc) {
-            Write-Host "==> Building Windows installer (Inno Setup)"
+            Write-Host "==> Building Windows installer (Inno Setup 6 — Arabic/English)"
             & $Iscc "/DDistDir=$($EngineDir)\dist\Matn" (Join-Path $ScriptDir "matn.iss")
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             $SetupExes = Get-ChildItem -Path (Join-Path $EngineDir "build\windows") -Filter "Matn-Setup-*.exe" -ErrorAction SilentlyContinue
+            if (-not $SetupExes) {
+                throw "Expected Inno Setup installer EXE missing under build\windows."
+            }
             foreach ($setupExe in $SetupExes) {
                 Invoke-AuthenticodeSign -TargetPath $setupExe.FullName
                 $Artifacts.Add($setupExe.FullName)
             }
+        } elseif (-not $AllowUnsignedDevBuild) {
+            throw "ISCC.exe (Inno Setup 6) not found. Install Inno Setup 6 to produce a release installer (or pass -SkipInstaller / -AllowUnsignedDevBuild)."
         } else {
             Write-Warning "ISCC.exe (Inno Setup 6) not found; portable dist\Matn\Matn.exe built, setup EXE skipped."
         }

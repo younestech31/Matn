@@ -101,19 +101,90 @@ jobs:
         env:
           MATN_SIGN_PFX_B64: ${{ secrets.MATN_SIGN_PFX_B64 }}
           MATN_SIGN_CERT_PASSWORD: ${{ secrets.MATN_SIGN_CERT_PASSWORD }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           $argsList = @{}
+          $certPath = $null
           if (-not [string]::IsNullOrWhiteSpace($env:MATN_SIGN_PFX_B64)) {
             $certPath = Join-Path $env:RUNNER_TEMP "matn-signing.pfx"
             [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:MATN_SIGN_PFX_B64))
             $argsList["SignCertPath"] = $certPath
-            $argsList["RequireSignature"] = $true
+          } elseif ($env:GITHUB_REF -like "refs/tags/*") {
+            throw "Release tag builds require MATN_SIGN_PFX_B64 and MATN_SIGN_CERT_PASSWORD for mandatory Authenticode signing."
+          } else {
+            Write-Host "::warning::MATN_SIGN_PFX_B64 is not configured; running non-release Windows smoke build with -AllowUnsignedDevBuild."
+            $argsList["AllowUnsignedDevBuild"] = $true
           }
           try {
             & .\contract-engine\installer\windows\build_windows.ps1 @argsList
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             if ($certPath -and (Test-Path $certPath)) { Remove-Item -Force $certPath }
           }
+
+      - name: Verify SHA256SUMS and installer data/license persistence
+        shell: pwsh
+        run: |
+          $sumsPath = "contract-engine\dist\SHA256SUMS.txt"
+          if (-not (Test-Path $sumsPath)) { throw "Missing $sumsPath" }
+          $searchDirs = @("contract-engine\dist\Matn", "contract-engine\build\windows")
+          foreach ($line in Get-Content $sumsPath) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $parts = $line -split '\s+', 2
+            $expected = $parts[0].Trim().ToLowerInvariant()
+            $fileName = $parts[1].Trim()
+            $found = $null
+            foreach ($dir in $searchDirs) {
+              $candidate = Join-Path $dir $fileName
+              if (Test-Path $candidate) { $found = $candidate; break }
+            }
+            if (-not $found) { throw "Artifact listed in SHA256SUMS.txt not found: $fileName" }
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $found).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "SHA-256 mismatch for ${fileName}: expected $expected, got $actual"
+            }
+            Write-Host "OK SHA-256: $fileName"
+          }
+
+          $setupExe = Get-ChildItem "contract-engine\build\windows" -Filter "Matn-Setup-*.exe" | Select-Object -First 1
+          if (-not $setupExe) { throw "No Matn-Setup-*.exe found under contract-engine\build\windows" }
+
+          $appRoot = Join-Path $env:LOCALAPPDATA "Matn"
+          $progExe = Join-Path $appRoot "Program\Matn.exe"
+          $uninsExe = Join-Path $appRoot "Program\unins000.exe"
+          $officeSentinel = Join-Path $appRoot "OfficeData\sentinel.db"
+          $licenseSentinel = Join-Path $appRoot "License\license.dat"
+
+          $p1 = Start-Process -FilePath $setupExe.FullName -ArgumentList "/VERYSILENT", "/NORESTART", "/CURRENTUSER" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "Initial silent install failed with exit code $($p1.ExitCode)" }
+          if (-not (Test-Path $progExe)) { throw "Expected installed binary missing: $progExe" }
+          if (-not (Test-Path $uninsExe)) { throw "Expected uninstaller missing: $uninsExe" }
+
+          Set-Content -Path $officeSentinel -Value "matn-office-sentinel-v1" -NoNewline -Encoding UTF8
+          Set-Content -Path $licenseSentinel -Value "matn-license-sentinel-v1" -NoNewline -Encoding UTF8
+          $officeHash = (Get-FileHash -Algorithm SHA256 -Path $officeSentinel).Hash
+          $licenseHash = (Get-FileHash -Algorithm SHA256 -Path $licenseSentinel).Hash
+
+          $p2 = Start-Process -FilePath $setupExe.FullName -ArgumentList "/VERYSILENT", "/NORESTART", "/CURRENTUSER" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "Upgrade silent reinstall failed with exit code $($p2.ExitCode)" }
+          if (-not (Test-Path $officeSentinel) -or (Get-FileHash -Algorithm SHA256 -Path $officeSentinel).Hash -ne $officeHash) {
+            throw "OfficeData sentinel was modified or removed during upgrade reinstall"
+          }
+          if (-not (Test-Path $licenseSentinel) -or (Get-FileHash -Algorithm SHA256 -Path $licenseSentinel).Hash -ne $licenseHash) {
+            throw "License sentinel was modified or removed during upgrade reinstall"
+          }
+
+          $p3 = Start-Process -FilePath $uninsExe -ArgumentList "/VERYSILENT", "/NORESTART" -Wait -PassThru
+          if ($p3.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($p3.ExitCode)" }
+          for ($i = 0; $i -lt 30 -and (Test-Path $progExe); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $progExe) { throw "Program binary still exists after uninstall: $progExe" }
+          if (-not (Test-Path $officeSentinel) -or (Get-FileHash -Algorithm SHA256 -Path $officeSentinel).Hash -ne $officeHash) {
+            throw "OfficeData sentinel was modified or removed during uninstall"
+          }
+          if (-not (Test-Path $licenseSentinel) -or (Get-FileHash -Algorithm SHA256 -Path $licenseSentinel).Hash -ne $licenseHash) {
+            throw "License sentinel was modified or removed during uninstall"
+          }
+          Write-Host "OK: OfficeData and License preserved across install, upgrade reinstall, and uninstall."
 
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4

@@ -1017,17 +1017,24 @@ class BridgeDispatcher:
         res = self.engine.rotate_passphrase(str(current), str(new))
         return {"result": res, "security": self.op_security_status()}
 
+    def _checked_license_key(self, public_key_b64: str = "") -> str | None:
+        from ce import licensing
+        raw = str(public_key_b64 or "").strip()
+        if licensing.is_frozen_build() and (raw or os.environ.get("MATN_LICENSE_PUBLIC_KEY", "").strip()):
+            return licensing.resolve_public_key(raw or None)
+        return raw or None
+
     def op_license_status(self, public_key_b64: str = "") -> dict[str, Any]:
-        return self.engine.license_status(public_key_b64=str(public_key_b64 or "") or None)
+        return self.engine.license_status(public_key_b64=self._checked_license_key(public_key_b64))
 
     def op_activate_license(self, content: str, public_key_b64: str = "") -> dict[str, Any]:
         return self.engine.activate_license(
             str(content or ""),
-            public_key_b64=str(public_key_b64 or "") or None,
+            public_key_b64=self._checked_license_key(public_key_b64),
         )
 
     def op_deactivate_license(self, public_key_b64: str = "") -> dict[str, Any]:
-        return self.engine.deactivate_license(public_key_b64=str(public_key_b64 or "") or None)
+        return self.engine.deactivate_license(public_key_b64=self._checked_license_key(public_key_b64))
 
 
 def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:

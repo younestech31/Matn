@@ -216,12 +216,32 @@ TRANSFERRED_FILENAME = "transferred.json"
 FORMAT_VERSION = 1
 
 #: Embedded Matn vendor verifying public key (Ed25519 raw base64) — never holds private signing key.
-#: Overridable via `MATN_LICENSE_PUBLIC_KEY` or explicit argument in tests/deployments.
+#: Pinned in frozen/packaged builds: neither env vars nor caller arguments may substitute it.
 DEFAULT_PUBLIC_KEY_B64 = "pnKppEYX8lWEG+rSsaG91n3JF/6ME3ghhrrqfqGUpPE="
 
 
+def is_frozen_build() -> bool:
+    """Return True when running inside a packaged/frozen desktop executable (e.g., PyInstaller)."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def resolve_public_key(public_key_b64: str | None = None) -> str:
+    """Return the active Ed25519 verifying key, rejecting external keys in frozen builds."""
+    caller_key = (public_key_b64 or "").strip()
+    env_key = os.environ.get("MATN_LICENSE_PUBLIC_KEY", "").strip()
+    if is_frozen_build():
+        if caller_key and caller_key != DEFAULT_PUBLIC_KEY_B64:
+            raise ValueError("مفتاح التحقق الخارجي غير مسموح به في النسخة المجمّعة")
+        if env_key and env_key != DEFAULT_PUBLIC_KEY_B64:
+            raise ValueError("تجاوز مفتاح الترخيص عبر متغيرات البيئة غير مسموح به في النسخة المجمّعة")
+        return DEFAULT_PUBLIC_KEY_B64
+    return (caller_key or env_key or DEFAULT_PUBLIC_KEY_B64).strip()
+
+
 def license_enforcement_enabled(explicit: bool | None = None) -> bool:
-    """Enable strict license gating in packaged desktop builds or when MATN_ENFORCE_LICENSE=1."""
+    """Always enforce licensing in frozen builds; allow env/explicit toggle only in dev/test source runs."""
+    if is_frozen_build():
+        return True
     if explicit is not None:
         return bool(explicit)
     raw = os.environ.get("MATN_ENFORCE_LICENSE", "").strip().lower()
@@ -229,13 +249,14 @@ def license_enforcement_enabled(explicit: bool | None = None) -> bool:
         return True
     if raw in {"0", "false", "no", "off"}:
         return False
-    return bool(getattr(sys, "frozen", False))
+    return False
 
 
 def resolve_license_dir(data_dir: pathlib.Path | str) -> pathlib.Path:
-    override = os.environ.get("MATN_LICENSE_DIR", "").strip()
-    if override:
-        return pathlib.Path(override)
+    if not is_frozen_build():
+        override = os.environ.get("MATN_LICENSE_DIR", "").strip()
+        if override:
+            return pathlib.Path(override)
     base = pathlib.Path(data_dir)
     for part in (base, *base.parents):
         if part.name.lower() == "officedata":
@@ -293,8 +314,11 @@ def format_device_code(device_id_hex: str) -> str:
 
 
 def machine_fingerprint(*, raw_source: str | None = None) -> dict[str, str]:
-    override = os.environ.get("MATN_DEVICE_SEED", "").strip()
-    source = raw_source or (f"env:{override}" if override else _read_raw_machine_source())
+    if is_frozen_build():
+        source = _read_raw_machine_source()
+    else:
+        override = os.environ.get("MATN_DEVICE_SEED", "").strip()
+        source = raw_source or (f"env:{override}" if override else _read_raw_machine_source())
     digest = hashlib.sha256(f"matn-device-v1:{source}".encode("utf-8")).hexdigest()
     return {
         "device_id": digest,
@@ -382,6 +406,13 @@ def verify_license_token(
         return base_info
 
     try:
+        pub_key_src = resolve_public_key(public_key_b64)
+    except ValueError as exc:
+        base_info["status"] = "external_key_rejected"
+        base_info["error"] = str(exc)
+        return base_info
+
+    try:
         envelope = json.loads(raw_content)
         if not isinstance(envelope, dict) or envelope.get("alg") != "ed25519":
             raise ValueError("تنسيق ملف الترخيص غير صالح")
@@ -389,7 +420,6 @@ def verify_license_token(
         sig_b64 = envelope.get("signature_b64")
         if not isinstance(payload, dict) or not isinstance(sig_b64, str):
             raise ValueError("حقول الترخيص ناقصة")
-        pub_key_src = (public_key_b64 or os.environ.get("MATN_LICENSE_PUBLIC_KEY") or DEFAULT_PUBLIC_KEY_B64).strip()
         pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_key_src))
         pub.verify(base64.b64decode(sig_b64), _canonical_json(payload))
     except InvalidSignature:

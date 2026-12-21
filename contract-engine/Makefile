@@ -35,10 +35,10 @@ demo:
 	MATN_DEMO_MODE=1 $(PY) apps/desktop/web_main.py --data-dir $(DATA)
 
 run-legacy:
-	$(PY) apps/desktop/main.py --data-dir $(DATA)
+	MATN_ALLOW_LEGACY_QT=1 $(PY) apps/desktop/main.py --data-dir $(DATA)
 
 demo-legacy:
-	$(PY) apps/desktop/main.py --demo --data-dir $(DATA)
+	MATN_ALLOW_LEGACY_QT=1 $(PY) apps/desktop/main.py --demo --data-dir $(DATA)
 
 library:
 	$(PY) tools/cli.py --data-dir $(DATA) library

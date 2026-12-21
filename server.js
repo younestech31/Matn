@@ -1,3 +1,9 @@
+/**
+ * Optional local HTTP preview & integration bridge for Matn.
+ *
+ * The official desktop installation runs contract-engine/apps/desktop/web_main.py
+ * over local QWebChannel and does NOT require or bundle Node.js or this HTTP server.
+ */
 const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');

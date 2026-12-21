@@ -94,6 +94,9 @@ class SettingsRepo:
 
     # feature flags -----------------------------------------------------------
     def users_enabled(self) -> bool:
+        from .licensing import is_frozen_build
+        if is_frozen_build():
+            return False
         return self.get("users.enabled", "0") == "1"
 
     def ai_enabled(self) -> bool:
