@@ -15,8 +15,10 @@ import argparse
 import os
 import pathlib
 import sys
+import tempfile
+from datetime import datetime
 
-from PySide6.QtCore import QFile, QIODevice, QUrl
+from PySide6.QtCore import QFile, QIODevice, QTimer, QUrl
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -123,10 +125,123 @@ class MatnWebWindow(QMainWindow):
         super().closeEvent(event)
 
 
+SMOKE_TIMEOUT_MS = 120_000
+_SMOKE_LOG = pathlib.Path(tempfile.gettempdir()) / "matn-smoke.log"
+
+
+def _smoke_log(message: str) -> None:
+    """سطر واحد في سجل الفحص وstderr — يلتقطهما CI عند الفشل."""
+    line = f"{datetime.now().isoformat(timespec='seconds')} {message}"
+    try:
+        with _SMOKE_LOG.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+    print(line, file=sys.stderr)
+
+
+def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
+    """فحص ذاتي للنسخة المجمّعة يُستدعى قبل ``app.exec()``.
+
+    السلسلة: تحميل حزمة HTML ← جسر QWebChannel ← ``meta`` (المحرك
+    والتصديرات والقوالب) ← ``license_status`` ← ``backup_create`` ← طباعة
+    الصفحة إلى PDF. النتيجة تمرّر عبر ``QCoreApplication.exit``:
+    0 نجاح، 1 فشل تحقّق، 2 انتهاك المهلة.
+    """
+    outcome: dict = {"done": False, "timer": None}
+
+    def finish(rc: int, stage: str) -> None:
+        if outcome["done"]:
+            return
+        outcome["done"] = True
+        _smoke_log(f"stage={stage} rc={rc}")
+        app.exit(rc)
+
+    def step(js: str, stage: str, on_ok) -> None:  # noqa: ANN001
+        _smoke_log(f"stage={stage} start")
+
+        def on_value(value: object) -> None:
+            text = value if isinstance(value, str) else ""
+            if text == "OK":
+                on_ok()
+            else:
+                finish(1, f"{stage}:{text[:160] or 'no-result'}")
+
+        win.page.runJavaScript(js, on_value)
+
+    def on_printed(_path: str, ok: bool) -> None:
+        finish(0 if ok else 1, "print-pdf-ok" if ok else "print-pdf-failed")
+
+    def on_backup() -> None:
+        _smoke_log("stage=print-pdf start")
+        pdf_path = pathlib.Path(tempfile.gettempdir()) / "matn-smoke-print.pdf"
+        pdf_path.unlink(missing_ok=True)
+        win.page.pdfPrintingFinished.connect(on_printed)
+        try:
+            win.page.printToPdf(str(pdf_path))
+        except Exception as exc:  # noqa: BLE001 — أي فشل متزامن يُسجَّل في سجل الفحص
+            finish(1, f"print-pdf-raised:{exc}")
+
+    def on_license() -> None:
+        step(
+            "globalThis.CE.call('backup_create', {})"
+            ".then(b => (b && b.filename && b.bytes > 0) ? 'OK' : 'ERR:backup-shape')"
+            ".catch(e => 'ERR:' + (e && e.message || e))",
+            "backup",
+            on_backup,
+        )
+
+    def on_meta() -> None:
+        step(
+            "globalThis.CE.call('license_status', {})"
+            ".then(s => (s && typeof s === 'object') ? 'OK' : 'ERR:license-shape')"
+            ".catch(e => 'ERR:' + (e && e.message || e))",
+            "license",
+            on_license,
+        )
+
+    def on_bridge() -> None:
+        step(
+            "globalThis.CE.call('meta', {})"
+            ".then(m => (m && m.contract && m.contract.api_version === '1.0') ? 'OK' : 'ERR:meta-contract')"
+            ".catch(e => 'ERR:' + (e && e.message || e))",
+            "meta",
+            on_meta,
+        )
+
+    def on_loaded(ok: bool) -> None:
+        if not ok:
+            finish(1, "load-failed")
+            return
+        _smoke_log("stage=load ok")
+        step(
+            "Boolean(globalThis.CE && globalThis.CE.isQt()) ? 'OK' : 'ERR:isQt-unavailable'",
+            "bridge",
+            on_bridge,
+        )
+
+    def on_timeout() -> None:
+        finish(2, "timeout")
+
+    win.view.loadFinished.connect(on_loaded)
+    timer = QTimer(win)
+    timer.setSingleShot(True)
+    timer.timeout.connect(on_timeout)
+    outcome["timer"] = timer  # يبقى حيًا طوال حلقة الأحداث عبر إغلاقات finish/on_timeout
+    timer.start(SMOKE_TIMEOUT_MS)
+    _smoke_log(f"smoke start (timeout {SMOKE_TIMEOUT_MS} ms)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Launch Matn desktop UI on contract-engine")
     parser.add_argument("--data-dir", default=str(default_data_dir()))
     parser.add_argument("--html", default=str(WEB_DIST))
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="CI: load the shell, round-trip meta/license/backup over QWebChannel, "
+        "print to PDF, then exit (0 ok / 1 failed / 2 timeout)",
+    )
     args = parser.parse_args()
 
     html_path = pathlib.Path(args.html)
@@ -138,6 +253,8 @@ def main() -> int:
     win = MatnWebWindow(pathlib.Path(args.data_dir), html_path)
     app.aboutToQuit.connect(win.bridge.close)
     win.show()
+    if args.smoke_test:
+        run_smoke_test(app, win)
     return app.exec()
 
 

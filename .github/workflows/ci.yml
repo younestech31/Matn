@@ -143,6 +143,69 @@ jobs:
             if ($certPath -and (Test-Path $certPath)) { Remove-Item -Force $certPath }
           }
 
+      - name: Report Windows build footprint
+        shell: pwsh
+        run: |
+          $app = Resolve-Path "contract-engine\dist\Matn"
+          $files = @(Get-ChildItem $app -Recurse -File)
+          if ($files.Count -eq 0) { throw "Portable app dir is empty: $app" }
+
+          # سياسة القصّ مفروضة على الحزمة الجاهزة نفسها (bundle_trim.py):
+          $debugRes = @($files | Where-Object { $_.Name -like "*.debug.*" })
+          if ($debugRes.Count -gt 0) {
+            throw "Footprint policy: $($debugRes.Count) debug-only resource files present (e.g. $($debugRes[0].Name))"
+          }
+          $qml = @($files | Where-Object { $_.FullName -match "\\qml\\" })
+          if ($qml.Count -gt 0) {
+            throw "Footprint policy: $($qml.Count) QML tree files present (e.g. $($qml[0].FullName))"
+          }
+          $allowedLocales = @("ar.pak", "fr.pak", "en-US.pak")
+          $locales = @($files | Where-Object { $_.FullName -match "\\qtwebengine_locales\\" })
+          $extraLocales = @($locales | Where-Object { $_.Name -notin $allowedLocales })
+          if ($extraLocales.Count -gt 0) {
+            throw "Footprint policy: extra WebEngine locales present: $(($extraLocales | ForEach-Object { $_.Name }) -join ', ')"
+          }
+
+          function Get-MiB([long]$bytes) { return ([math]::Round($bytes / 1MB, 1)) }
+          function Get-GroupMiB([string]$pattern) {
+            $sum = ($files | Where-Object { $_.FullName -match $pattern } | Measure-Object -Property Length -Sum).Sum
+            if ($null -eq $sum) { $sum = 0 }
+            return (Get-MiB $sum)
+          }
+          $setup = Get-ChildItem "contract-engine\build\windows" -Filter "Matn-Setup-*.exe" |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $setup) { throw "No Matn-Setup-*.exe found under contract-engine\build\windows" }
+
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          Write-Host "Unpacked portable app: $(Get-MiB $total) MiB / $($files.Count) files"
+          Write-Host "  PySide6 root DLLs:     $(Get-GroupMiB '\\PySide6\\[^\\]+\.dll$') MiB"
+          Write-Host "  PySide6 resources/:    $(Get-GroupMiB '\\PySide6\\resources\\') MiB"
+          Write-Host "  PySide6 translations/: $(Get-GroupMiB '\\PySide6\\translations\\') MiB (locales: $($locales.Count) files)"
+          Write-Host "  PySide6 plugins/:      $(Get-GroupMiB '\\PySide6\\plugins\\') MiB"
+          Write-Host "  Largest files:"
+          $files | Sort-Object Length -Descending | Select-Object -First 10 | ForEach-Object {
+            Write-Host ("    {0,8:N1} MiB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring($app.Path.Length + 1))
+          }
+          Write-Host "Installer: $(Get-MiB $setup.Length) MiB ($($setup.Name))"
+          Write-Host "::notice title=Windows footprint::unpacked=$(Get-MiB $total) MiB ($($files.Count) files), setup=$(Get-MiB $setup.Length) MiB, locales=$($locales.Count), qml=0, debug=0"
+
+      - name: Smoke-test frozen Matn.exe (WebEngine, bridge, license, backup, print)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = Resolve-Path "contract-engine\dist\Matn\Matn.exe"
+          $log = Join-Path $env:TEMP "matn-smoke.log"
+          if (Test-Path $log) { Remove-Item -Force $log }
+          $dataDir = Join-Path $env:RUNNER_TEMP "matn-smoke-data"
+          $p = Start-Process -FilePath $exe -ArgumentList "--smoke-test", "--data-dir", $dataDir -PassThru -Wait
+          if (Test-Path $log) {
+            Write-Host "--- matn-smoke.log ---"
+            Get-Content $log | Write-Host
+          }
+          if ($p.ExitCode -ne 0) { throw "Frozen Matn.exe smoke test failed with exit code $($p.ExitCode)" }
+          Write-Host "OK: frozen app smoke test passed (load, QWebChannel, meta, license, backup, printToPdf)."
+
       - name: Verify SHA256SUMS and installer data/license persistence
         shell: pwsh
         run: |
@@ -207,11 +270,24 @@ jobs:
           }
           Write-Host "OK: OfficeData and License preserved across install, upgrade reinstall, and uninstall."
 
-      - name: Upload Windows build artifacts
+      # الأثر الأساسي = المثبّت + البصمة فقط (نحو 153 MiB قبل تحسين الحزمة،
+      # وأصغر بعده). نسخة Portable الكاملة تُرفع في أثر مستقل عند الحاجة
+      # (إصدارات tag فقط) حتى لا يتضخّم ملف التحميل الأساسي.
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: matn-windows-build
           path: |
+            contract-engine/build/windows/Matn-Setup-*.exe
+            contract-engine/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload Windows portable artifact (release tags only)
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: matn-windows-portable
+          path: |
             contract-engine/dist/Matn/**
             contract-engine/dist/SHA256SUMS.txt
-            contract-engine/build/windows/Matn-Setup-*.exe
+          if-no-files-found: error
