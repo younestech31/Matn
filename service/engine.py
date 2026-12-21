@@ -159,9 +159,15 @@ class Engine:
     def __init__(self, filename: Path | str = ":memory:"):
         self._filename = filename
         self.db = sqlite3.connect(filename, isolation_level=None, timeout=10.0)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript((HERE / "schema.sql").read_text("utf-8"))
-        self._migrate_if_needed()
+        try:
+            self.db.row_factory = sqlite3.Row
+            self.db.executescript((HERE / "schema.sql").read_text("utf-8"))
+            self._migrate_if_needed()
+        except BaseException:
+            # فشل التهيئة/الترحيل: أغلق الاتصال قبل إعادة الرمي — وإلا يبقى
+            # الملف مقفلًا على Windows فلا يُحذف مجلد البيانات المؤقت.
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()
