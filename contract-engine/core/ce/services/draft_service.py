@@ -449,6 +449,24 @@ class DraftServiceMixin:
     def parity(self) -> dict:
         return library.parity_report(self.templates, self.source_dir, self.lib_dir)
 
+    def library_status(self) -> dict:
+        """حالة مكتبة القوالب المملوكة: المتوفر منها، المثبَّت، والمعلّق.
+
+        لا تعتمد على الملفات المرجعية التاريخية إطلاقًا (ADR-018).
+        """
+        matn_dir = self.source_dir.parent / library.MATN_TEMPLATES_SUBDIR
+        owned = (
+            sorted(p.stem for p in matn_dir.glob("*.docx"))
+            if matn_dir.is_dir()
+            else []
+        )
+        pending = library.pending_install(self.lib_dir, matn_dir=matn_dir)
+        return {
+            "owned": len(owned),
+            "installed": len([k for k in owned if k not in pending]),
+            "pending": pending,
+        }
+
     def template_status(self) -> list[dict]:
         return self.templates.all()
 

@@ -149,9 +149,21 @@ class BridgeDispatcher:
         if self.engine.locked:
             return
         self.engine.seed_baseline()
-        parity = self.engine.parity()
-        if parity.get("installed", 0) < parity.get("extracted_files", 0):
+        # إعادة التثبيت معلّقة فقط على حالة القوالب المملوكة (ADR-018) —
+        # لا على عدد الملفات المرجعية التاريخية الـ17.
+        status = self.engine.library_status()
+        if status["pending"]:
             self.engine.install_library()
+            status = self.engine.library_status()
+        if status["owned"] == 0:
+            raise EngineError(
+                "مكتبة قوالب مَتْن غير موجودة — لا يُشغَّل مسار الإنتاج بلا قوالب مملوكة "
+                "(assets/templates/matn + manifest_matn.json)"
+            )
+        if status["pending"]:
+            raise EngineError(
+                "تعذّر تثبيت قوالب مَتْن: " + "، ".join(status["pending"][:8])
+            )
         if self.demo_mode and not self.engine.depots.all():
             self.engine.seed_demo_full()
 

@@ -132,7 +132,7 @@ contract-engine/
 │   └── service.py           الواجهة الوحيدة: Engine
 ├── apps/desktop/            PySide6: 5 شاشات عربية RTL
 ├── tools/                   extract_library · cli · verify_library · screenshot
-├── tests/                   478 اختبارًا (بيانات وهمية فقط) + goldens
+├── tests/                   500 اختبارًا (بيانات وهمية فقط) + goldens
 ├── docs/                    ADRs · تتبّع · مطابقة المكتبة · أسئلة مفتوحة · لقطات
 ├── installer/               تثبيت محلي + قائمة .desktop
 └── assets/templates/        القوالب المستخرجة (خارج git) + manifest بالبصمات
@@ -182,7 +182,7 @@ python3 tools/check_env.py --strict                # هل يمكن جمع الم
 make test                                          # = الفحص أعلاه + CE_STRICT_ENV=1 + المجموعة
 # verify.py صارم افتراضيًا (بلا تشفير احتياطي). للتطوير فقط، وبصراحة:
 #   python3 verify.py --dev-fallback              # يسمح بـ CE_ALLOW_FALLBACK_CRYPTO=1 — ليس إعداد إصدار
-python3 -m pytest -q                    # 478 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
+python3 -m pytest -q                    # 500 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
 python3 tools/verify_library.py         # 17/17 مطابقة حرفية
 python3 tools/cli.py --data-dir /tmp/ce check   # فحص تشغيلي (يفشل بلا تشفير)
 CE_PASSPHRASE=… python3 tools/cli.py --data-dir /tmp/ce check

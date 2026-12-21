@@ -123,6 +123,10 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
 
             _git(repo, "init")
             _git(repo, "add", ".")
+            # فهرس Git على Windows يتجاهل بتّات التنفيذ في نظام الملفات
+            # (core.filemode=false): نفرض الوضع100755 صراحةً في الفهرس.
+            for rel in vp.ENTRY_POINTS:
+                _git(repo, "update-index", "--chmod=+x", f"contract-engine/{rel}")
             _git(repo, "commit", "-m", "fixture monorepo")
 
             out_dir = base / "dist"
