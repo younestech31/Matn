@@ -36,12 +36,181 @@ import os
 import struct
 from dataclasses import dataclass
 
+def _load_openssl_aesgcm():
+    """Load real OpenSSL EVP AES-256-GCM via stdlib ctypes when cryptography is absent."""
+    import ctypes
+    import ctypes.util
+
+    candidates: list[str] = []
+    found = ctypes.util.find_library("crypto")
+    if found:
+        candidates.append(found)
+    candidates.extend([
+        "libcrypto.so.3",
+        "libcrypto.so.1.1",
+        "libcrypto.dylib",
+        "libcrypto-3-x64.dll",
+        "libcrypto-1_1-x64.dll",
+    ])
+    lib = None
+    for name in candidates:
+        try:
+            lib = ctypes.CDLL(name)
+            if hasattr(lib, "EVP_aes_256_gcm") and hasattr(lib, "EVP_CIPHER_CTX_new"):
+                break
+            lib = None
+        except OSError:
+            lib = None
+    if lib is None:
+        return None
+
+    lib.EVP_CIPHER_CTX_new.argtypes = []
+    lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+    lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_CIPHER_CTX_free.restype = None
+    lib.EVP_aes_128_gcm.argtypes = []
+    lib.EVP_aes_128_gcm.restype = ctypes.c_void_p
+    lib.EVP_aes_192_gcm.argtypes = []
+    lib.EVP_aes_192_gcm.restype = ctypes.c_void_p
+    lib.EVP_aes_256_gcm.argtypes = []
+    lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
+    lib.EVP_CIPHER_CTX_ctrl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.EVP_CIPHER_CTX_ctrl.restype = ctypes.c_int
+    lib.EVP_EncryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+    lib.EVP_EncryptInit_ex.restype = ctypes.c_int
+    lib.EVP_EncryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
+    lib.EVP_EncryptUpdate.restype = ctypes.c_int
+    lib.EVP_EncryptFinal_ex.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
+    lib.EVP_EncryptFinal_ex.restype = ctypes.c_int
+    lib.EVP_DecryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+    lib.EVP_DecryptInit_ex.restype = ctypes.c_int
+    lib.EVP_DecryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
+    lib.EVP_DecryptUpdate.restype = ctypes.c_int
+    lib.EVP_DecryptFinal_ex.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
+    lib.EVP_DecryptFinal_ex.restype = ctypes.c_int
+
+    EVP_CTRL_GCM_SET_IVLEN = 0x9
+    EVP_CTRL_GCM_GET_TAG = 0x10
+    EVP_CTRL_GCM_SET_TAG = 0x11
+    TAG_BYTES = 16
+
+    class _OpenSSLAESGCM:
+        def __init__(self, key: bytes) -> None:
+            key_bytes = bytes(key)
+            if len(key_bytes) == 16:
+                self._cipher = lib.EVP_aes_128_gcm()
+            elif len(key_bytes) == 24:
+                self._cipher = lib.EVP_aes_192_gcm()
+            elif len(key_bytes) == 32:
+                self._cipher = lib.EVP_aes_256_gcm()
+            else:
+                raise ValueError("AESGCM key must be 128, 192, or 256 bits.")
+            if not self._cipher:
+                raise RuntimeError("OpenSSL EVP AES-GCM cipher unavailable")
+            self._key = key_bytes
+
+        def encrypt(self, nonce: bytes, data: bytes, associated_data: bytes | None) -> bytes:
+            nonce_b = bytes(nonce)
+            if not (1 <= len(nonce_b) <= 128):
+                raise ValueError("Nonce length must be between 1 and 128 bytes")
+            pt = bytes(data)
+            aad = bytes(associated_data) if associated_data else b""
+            ctx = lib.EVP_CIPHER_CTX_new()
+            if not ctx:
+                raise RuntimeError("EVP_CIPHER_CTX_new failed")
+            try:
+                if lib.EVP_EncryptInit_ex(ctx, self._cipher, None, None, None) != 1:
+                    raise RuntimeError("EVP_EncryptInit_ex cipher failed")
+                if lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, len(nonce_b), None) != 1:
+                    raise RuntimeError("EVP_CTRL_GCM_SET_IVLEN failed")
+                if lib.EVP_EncryptInit_ex(ctx, None, None, self._key, nonce_b) != 1:
+                    raise RuntimeError("EVP_EncryptInit_ex key/nonce failed")
+                outlen = ctypes.c_int(0)
+                if aad and lib.EVP_EncryptUpdate(ctx, None, ctypes.byref(outlen), aad, len(aad)) != 1:
+                    raise RuntimeError("EVP_EncryptUpdate AAD failed")
+                out_buf = ctypes.create_string_buffer(max(len(pt) + 16, 16))
+                total = 0
+                if pt:
+                    if lib.EVP_EncryptUpdate(ctx, out_buf, ctypes.byref(outlen), pt, len(pt)) != 1:
+                        raise RuntimeError("EVP_EncryptUpdate data failed")
+                    total += outlen.value
+                fin_buf = ctypes.create_string_buffer(16)
+                finlen = ctypes.c_int(0)
+                if lib.EVP_EncryptFinal_ex(ctx, fin_buf, ctypes.byref(finlen)) != 1:
+                    raise RuntimeError("EVP_EncryptFinal_ex failed")
+                tag_buf = ctypes.create_string_buffer(TAG_BYTES)
+                if lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, TAG_BYTES, tag_buf) != 1:
+                    raise RuntimeError("EVP_CTRL_GCM_GET_TAG failed")
+                return out_buf.raw[:total] + fin_buf.raw[:finlen.value] + tag_buf.raw
+            finally:
+                lib.EVP_CIPHER_CTX_free(ctx)
+
+        def decrypt(self, nonce: bytes, data: bytes, associated_data: bytes | None) -> bytes:
+            nonce_b = bytes(nonce)
+            if not (1 <= len(nonce_b) <= 128):
+                raise ValueError("Nonce length must be between 1 and 128 bytes")
+            blob = bytes(data)
+            if len(blob) < TAG_BYTES:
+                raise ValueError("Invalid ciphertext length")
+            ct = blob[:-TAG_BYTES]
+            tag = blob[-TAG_BYTES:]
+            aad = bytes(associated_data) if associated_data else b""
+            ctx = lib.EVP_CIPHER_CTX_new()
+            if not ctx:
+                raise RuntimeError("EVP_CIPHER_CTX_new failed")
+            try:
+                if lib.EVP_DecryptInit_ex(ctx, self._cipher, None, None, None) != 1:
+                    raise RuntimeError("EVP_DecryptInit_ex cipher failed")
+                if lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, len(nonce_b), None) != 1:
+                    raise RuntimeError("EVP_CTRL_GCM_SET_IVLEN failed")
+                if lib.EVP_DecryptInit_ex(ctx, None, None, self._key, nonce_b) != 1:
+                    raise RuntimeError("EVP_DecryptInit_ex key/nonce failed")
+                outlen = ctypes.c_int(0)
+                if aad and lib.EVP_DecryptUpdate(ctx, None, ctypes.byref(outlen), aad, len(aad)) != 1:
+                    raise RuntimeError("EVP_DecryptUpdate AAD failed")
+                out_buf = ctypes.create_string_buffer(max(len(ct) + 16, 16))
+                total = 0
+                if ct:
+                    if lib.EVP_DecryptUpdate(ctx, out_buf, ctypes.byref(outlen), ct, len(ct)) != 1:
+                        raise RuntimeError("EVP_DecryptUpdate data failed")
+                    total += outlen.value
+                tag_buf = ctypes.create_string_buffer(tag, TAG_BYTES)
+                if lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, TAG_BYTES, tag_buf) != 1:
+                    raise RuntimeError("EVP_CTRL_GCM_SET_TAG failed")
+                fin_buf = ctypes.create_string_buffer(16)
+                finlen = ctypes.c_int(0)
+                if lib.EVP_DecryptFinal_ex(ctx, fin_buf, ctypes.byref(finlen)) != 1:
+                    raise ValueError("AES-GCM authentication tag verification failed")
+                return out_buf.raw[:total] + fin_buf.raw[:finlen.value]
+            finally:
+                lib.EVP_CIPHER_CTX_free(ctx)
+
+    # Self-test roundtrip & tag failure before enabling HAVE_AESGCM
+    try:
+        test_key = b"\x01" * 32
+        test_nonce = b"\x02" * 12
+        gcm = _OpenSSLAESGCM(test_key)
+        sealed = gcm.encrypt(test_nonce, b"matn-selftest", b"aad")
+        if gcm.decrypt(test_nonce, sealed, b"aad") != b"matn-selftest":
+            return None
+        try:
+            gcm.decrypt(test_nonce, sealed[:-1] + bytes([sealed[-1] ^ 0xFF]), b"aad")
+            return None
+        except ValueError:
+            pass
+        return _OpenSSLAESGCM
+    except Exception:
+        return None
+
+
 try:                                    # pragma: no cover - depends on the host
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     HAVE_AESGCM = True
+    AESGCM_BACKEND = "cryptography"
 except ImportError:                     # pragma: no cover
-    AESGCM = None
-    HAVE_AESGCM = False
+    AESGCM = _load_openssl_aesgcm()
+    HAVE_AESGCM = AESGCM is not None
+    AESGCM_BACKEND = "openssl-libcrypto" if HAVE_AESGCM else "none"
 
 #: لا تخفيض تلقائي إلى الآلية البديلة: التشفير المعتمد AES-256-GCM وحده.
 #: (يُسمح بالبديل صراحةً عبر CE_ALLOW_FALLBACK_CRYPTO=1 لبيئات التطوير فقط.)

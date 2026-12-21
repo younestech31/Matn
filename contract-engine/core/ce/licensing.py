@@ -20,6 +20,177 @@ import sys
 import uuid
 from typing import Any
 
+def _load_openssl_ed25519():
+    """Load real OpenSSL Ed25519 via stdlib ctypes when cryptography is absent."""
+    import ctypes
+    import ctypes.util
+
+    candidates: list[str] = []
+    found = ctypes.util.find_library("crypto")
+    if found:
+        candidates.append(found)
+    candidates.extend([
+        "libcrypto.so.3",
+        "libcrypto.so.1.1",
+        "libcrypto.dylib",
+        "libcrypto-3-x64.dll",
+        "libcrypto-1_1-x64.dll",
+    ])
+    lib = None
+    for name in candidates:
+        try:
+            lib = ctypes.CDLL(name)
+            if hasattr(lib, "EVP_PKEY_new_raw_public_key") and hasattr(lib, "EVP_DigestVerify"):
+                break
+            lib = None
+        except OSError:
+            lib = None
+    if lib is None:
+        return None
+
+    EVP_PKEY_ED25519 = 1087
+    lib.EVP_PKEY_new_raw_private_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.EVP_PKEY_new_raw_private_key.restype = ctypes.c_void_p
+    lib.EVP_PKEY_new_raw_public_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.EVP_PKEY_new_raw_public_key.restype = ctypes.c_void_p
+    lib.EVP_PKEY_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_PKEY_free.restype = None
+    lib.EVP_PKEY_get_raw_public_key.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_size_t)]
+    lib.EVP_PKEY_get_raw_public_key.restype = ctypes.c_int
+    lib.EVP_MD_CTX_new.argtypes = []
+    lib.EVP_MD_CTX_new.restype = ctypes.c_void_p
+    lib.EVP_MD_CTX_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_MD_CTX_free.restype = None
+    lib.EVP_DigestSignInit.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.EVP_DigestSignInit.restype = ctypes.c_int
+    lib.EVP_DigestSign.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_char_p, ctypes.c_size_t]
+    lib.EVP_DigestSign.restype = ctypes.c_int
+    lib.EVP_DigestVerifyInit.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.EVP_DigestVerifyInit.restype = ctypes.c_int
+    lib.EVP_DigestVerify.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
+    lib.EVP_DigestVerify.restype = ctypes.c_int
+
+    class _InvalidSignature(Exception):
+        pass
+
+    class _RawFormat:
+        Raw = "raw"
+
+    class _NoEncryption:
+        pass
+
+    class _Serialization:
+        Encoding = _RawFormat
+        PrivateFormat = _RawFormat
+        PublicFormat = _RawFormat
+
+        @staticmethod
+        def NoEncryption():
+            return _NoEncryption()
+
+    class _OpenSSLEd25519PublicKey:
+        def __init__(self, raw_pub: bytes) -> None:
+            raw_b = bytes(raw_pub)
+            if len(raw_b) != 32:
+                raise ValueError("Ed25519 public key must be 32 bytes")
+            self._raw = raw_b
+
+        @classmethod
+        def from_public_bytes(cls, data: bytes) -> "_OpenSSLEd25519PublicKey":
+            return cls(data)
+
+        def public_bytes(self, encoding=None, format=None) -> bytes:
+            return self._raw
+
+        def verify(self, signature: bytes, data: bytes) -> None:
+            sig_b = bytes(signature)
+            msg_b = bytes(data)
+            if len(sig_b) != 64:
+                raise _InvalidSignature()
+            pkey = lib.EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, None, self._raw, len(self._raw))
+            if not pkey:
+                raise _InvalidSignature()
+            ctx = lib.EVP_MD_CTX_new()
+            if not ctx:
+                lib.EVP_PKEY_free(pkey)
+                raise _InvalidSignature()
+            try:
+                if lib.EVP_DigestVerifyInit(ctx, None, None, None, pkey) != 1:
+                    raise _InvalidSignature()
+                if lib.EVP_DigestVerify(ctx, sig_b, len(sig_b), msg_b, len(msg_b)) != 1:
+                    raise _InvalidSignature()
+            finally:
+                lib.EVP_MD_CTX_free(ctx)
+                lib.EVP_PKEY_free(pkey)
+
+    class _OpenSSLEd25519PrivateKey:
+        def __init__(self, raw_priv: bytes) -> None:
+            raw_b = bytes(raw_priv)
+            if len(raw_b) != 32:
+                raise ValueError("Ed25519 private key must be 32 bytes")
+            self._raw = raw_b
+
+        @classmethod
+        def generate(cls) -> "_OpenSSLEd25519PrivateKey":
+            return cls(os.urandom(32))
+
+        @classmethod
+        def from_private_bytes(cls, data: bytes) -> "_OpenSSLEd25519PrivateKey":
+            return cls(data)
+
+        def private_bytes(self, encoding=None, format=None, encryption_algorithm=None) -> bytes:
+            return self._raw
+
+        def public_key(self) -> _OpenSSLEd25519PublicKey:
+            pkey = lib.EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, None, self._raw, len(self._raw))
+            if not pkey:
+                raise RuntimeError("EVP_PKEY_new_raw_private_key failed")
+            try:
+                pub_buf = ctypes.create_string_buffer(32)
+                pub_len = ctypes.c_size_t(32)
+                if lib.EVP_PKEY_get_raw_public_key(pkey, pub_buf, ctypes.byref(pub_len)) != 1:
+                    raise RuntimeError("EVP_PKEY_get_raw_public_key failed")
+                return _OpenSSLEd25519PublicKey(pub_buf.raw[:pub_len.value])
+            finally:
+                lib.EVP_PKEY_free(pkey)
+
+        def sign(self, data: bytes) -> bytes:
+            msg_b = bytes(data)
+            pkey = lib.EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, None, self._raw, len(self._raw))
+            if not pkey:
+                raise RuntimeError("EVP_PKEY_new_raw_private_key failed")
+            ctx = lib.EVP_MD_CTX_new()
+            if not ctx:
+                lib.EVP_PKEY_free(pkey)
+                raise RuntimeError("EVP_MD_CTX_new failed")
+            try:
+                if lib.EVP_DigestSignInit(ctx, None, None, None, pkey) != 1:
+                    raise RuntimeError("EVP_DigestSignInit failed")
+                sig_buf = ctypes.create_string_buffer(64)
+                sig_len = ctypes.c_size_t(64)
+                if lib.EVP_DigestSign(ctx, sig_buf, ctypes.byref(sig_len), msg_b, len(msg_b)) != 1:
+                    raise RuntimeError("EVP_DigestSign failed")
+                return sig_buf.raw[:sig_len.value]
+            finally:
+                lib.EVP_MD_CTX_free(ctx)
+                lib.EVP_PKEY_free(pkey)
+
+    # Self-test roundtrip & invalid signature rejection
+    try:
+        priv = _OpenSSLEd25519PrivateKey.generate()
+        pub = priv.public_key()
+        sig = priv.sign(b"matn-ed25519-selftest")
+        pub.verify(sig, b"matn-ed25519-selftest")
+        try:
+            pub.verify(sig, b"tampered")
+            return None
+        except _InvalidSignature:
+            pass
+        return _InvalidSignature, _Serialization, _OpenSSLEd25519PrivateKey, _OpenSSLEd25519PublicKey
+    except Exception:
+        return None
+
+
 try:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import serialization
@@ -29,11 +200,16 @@ try:
     )
     HAVE_ED25519 = True
 except ImportError:  # pragma: no cover - minimal env without cryptography
-    InvalidSignature = Exception  # type: ignore[assignment,misc]
-    serialization = None  # type: ignore[assignment]
-    Ed25519PrivateKey = None  # type: ignore[assignment,misc]
-    Ed25519PublicKey = None  # type: ignore[assignment,misc]
-    HAVE_ED25519 = False
+    _ed = _load_openssl_ed25519()
+    if _ed is not None:
+        InvalidSignature, serialization, Ed25519PrivateKey, Ed25519PublicKey = _ed
+        HAVE_ED25519 = True
+    else:
+        InvalidSignature = Exception  # type: ignore[assignment,misc]
+        serialization = None  # type: ignore[assignment]
+        Ed25519PrivateKey = None  # type: ignore[assignment,misc]
+        Ed25519PublicKey = None  # type: ignore[assignment,misc]
+        HAVE_ED25519 = False
 
 LICENSE_FILENAME = "license.dat"
 TRANSFERRED_FILENAME = "transferred.json"

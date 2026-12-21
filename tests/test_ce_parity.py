@@ -860,7 +860,7 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
                 if licensing.HAVE_ED25519:
                     priv_b64, pub_b64 = licensing.generate_keypair()
                     token = licensing.issue_license(
-                        priv_b64,
+                        private_key_b64=priv_b64,
                         office_name="مكتب التوثيق النموذجي",
                         device_id=fp1["device_id"],
                     )
@@ -876,7 +876,7 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
                     self.assertFalse(bad_sig["ok"])
 
                     # Wrong device must be rejected
-                    other_token = licensing.issue_license(priv_b64, office_name="مكتب آخر", device_id="0" * 64)
+                    other_token = licensing.issue_license(private_key_b64=priv_b64, office_name="مكتب آخر", device_id="0" * 64)
                     wrong_dev = bridge.dispatch("activate_license", {"content": other_token, "public_key_b64": pub_b64})
                     self.assertFalse(wrong_dev["ok"])
 
