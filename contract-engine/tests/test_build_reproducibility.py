@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -172,7 +173,12 @@ def test_gzip_header_is_fixed_across_platforms():
 def test_tar_gz_round_trips_with_modes(tmp_path):
     stage = _stage(tmp_path)
     archive = tmp_path / "pkg.tar.gz"
-    bp.make_tar_gz(stage, archive, 1_700_000_000)
+    # أنظمة ملفات Windows لا تخزّن بتّات تنفيذ Unix: نمرّر أوضاعًا صريحة
+    # (كما تمرّرها الحزمة من فهرس Git) لاختبار حفظ الأوضاع فعليًا.
+    modes = None
+    if os.name == "nt":
+        modes = {(stage / "tools" / "cli.py").resolve(): 0o755}
+    bp.make_tar_gz(stage, archive, 1_700_000_000, modes)
     import tarfile
 
     with tarfile.open(archive) as tar:

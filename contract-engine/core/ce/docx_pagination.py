@@ -33,7 +33,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from . import letters
-from .docx_engine import W_NS, XML_SPACE, parse_xml_preserving_ns, serialize_xml, w
+from .docx_engine import XML_SPACE, parse_xml_preserving_ns, serialize_xml, w
 
 DEFAULT_MAX_ORDINAL_PAGES = 60
 

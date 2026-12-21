@@ -136,22 +136,49 @@ def _plain(obj: Any) -> Any:
 class BridgeDispatcher:
     """Explicit allowlisted JSON dispatcher over one Engine instance."""
 
-    def __init__(self, data_dir: pathlib.Path | str, demo_mode: bool | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: pathlib.Path | str,
+        demo_mode: bool | None = None,
+        *,
+        auto_vault: bool | None = None,
+    ) -> None:
         self.data_dir = pathlib.Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         if demo_mode is None:
             demo_mode = os.environ.get("MATN_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
         self.demo_mode = bool(demo_mode)
-        self.engine = Engine(self.data_dir / "engine.db", auto_vault=True)
+        # auto_vault=True هو مسار الإنتاج (تشفير تلقائي عند توفّر مخزن أسرار
+        # النظام — Credential Manager على Windows). الاختبارات التي تتوقع
+        # محرّكًا غير مُشفًّا تمرّر auto_vault=False صراحةً أو تضبط
+        # MATN_AUTO_VAULT=0 في بيئة العمليات الفرعية.
+        if auto_vault is None:
+            auto_vault = (
+                os.environ.get("MATN_AUTO_VAULT", "1").strip().lower()
+                not in ("0", "false", "no", "off")
+            )
+        self.engine = Engine(self.data_dir / "engine.db", auto_vault=bool(auto_vault))
         self._bootstrap()
 
     def _bootstrap(self) -> None:
         if self.engine.locked:
             return
         self.engine.seed_baseline()
-        parity = self.engine.parity()
-        if parity.get("installed", 0) < parity.get("extracted_files", 0):
+        # إعادة التثبيت معلّقة فقط على حالة القوالب المملوكة (ADR-018) —
+        # لا على عدد الملفات المرجعية التاريخية الـ17.
+        status = self.engine.library_status()
+        if status["pending"]:
             self.engine.install_library()
+            status = self.engine.library_status()
+        if status["owned"] == 0:
+            raise EngineError(
+                "مكتبة قوالب مَتْن غير موجودة — لا يُشغَّل مسار الإنتاج بلا قوالب مملوكة "
+                "(assets/templates/matn + manifest_matn.json)"
+            )
+        if status["pending"]:
+            raise EngineError(
+                "تعذّر تثبيت قوالب مَتْن: " + "، ".join(status["pending"][:8])
+            )
         if self.demo_mode and not self.engine.depots.all():
             self.engine.seed_demo_full()
 

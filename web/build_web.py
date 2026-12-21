@@ -97,4 +97,10 @@ def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
 if __name__ == "__main__":
     dest = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DIST
     built = build_web(dest)
-    print(f"Built {built.relative_to(ROOT)} ({built.stat().st_size:,} bytes)")
+    # resolve() توسيع مسارات ويندوز القصيرة (RUNNER~1) — وإلا فشل relative_to
+    # حين يأتي الهدف من TEMP بالاسم القصير وROOT من __file__ بالاسم الطويل.
+    try:
+        shown = built.resolve().relative_to(ROOT)
+    except ValueError:
+        shown = built.resolve()
+    print(f"Built {shown} ({built.stat().st_size:,} bytes)")

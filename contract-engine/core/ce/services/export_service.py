@@ -183,9 +183,11 @@ class ExportServiceMixin:
             "delivery_allowed": faithful,
             "word_verified": False,
             "note": (
-                "PDF مُحوّل عبر LibreOffice — يُنصح بالتحقق النهائي من الحقول والتنسيق عبر Microsoft Word على Windows قبل الاعتماد الرسمي."
+                "PDF مُحوّل عبر LibreOffice وهو مطابق للقالب — يُنصح بالتحقق النهائي "
+                "من الحقول والتنسيق عبر Microsoft Word على Windows قبل الاعتماد الرسمي."
                 if faithful
-                else "معاينة نصية غير رسمية فقط (fallback-text-rtl) — لا تطابق قالب DOCX ولا يُسمح بتسليمها كأصل رسمي."
+                else "معاينة نصية غير رسمية فقط (fallback-text-rtl) — التنسيق ليس مطابقًا "
+                "للقالب ولا يُسمح بتسليمها كأصل رسمي."
             ),
             **stored.as_dict(),
         }

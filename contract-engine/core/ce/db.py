@@ -76,8 +76,14 @@ class Database:
         self.conn.execute("PRAGMA synchronous = FULL")
         #: optional at-rest cipher (see ce.crypto.Keyring); set by the Engine
         self.keyring = None
-        self.migrate()
-        self.integrity = self.quick_check()
+        try:
+            self.migrate()
+            self.integrity = self.quick_check()
+        except BaseException:
+            # فشل الترحيل أثناء الإقلاع: أغلق الاتصال قبل إعادة الرمي —
+            # وإلا يبقى الملف مقفلًا على Windows فلا يُحذف مجلد البيانات المؤقت.
+            self.conn.close()
+            raise
 
     # ------------------------------------------------------------------ schema
     def migrate(self) -> None:

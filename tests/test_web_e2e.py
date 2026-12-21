@@ -96,6 +96,9 @@ class UnifiedWebE2ETest(unittest.TestCase):
             env["PORT"] = str(port)
             env["CE_DATA_DIR"] = str(data_dir)
             env["MATN_DEMO_MODE"] = "0"
+            # الاختبار يتحقق من مسار عمل موحّد بلا تشفير تلقائي؛ المخزن
+            # الحقيقي (Credential Manager على Windows) يعطّل عبر هذا المفتاح.
+            env["MATN_AUTO_VAULT"] = "0"
             env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
             env.setdefault("CE_ALLOW_LEGACY_TEMPLATES", "1")
             env["CE_KDF_ITERATIONS"] = "1200"

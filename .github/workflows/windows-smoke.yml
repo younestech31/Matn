@@ -34,10 +34,28 @@ jobs:
           python -m pip install --only-binary=:all: -r contract-engine/requirements-test.txt
 
       - name: Build unified Web UI & run Windows strict verification
+        shell: bash
         env:
           CE_STRICT_ENV: '1'
           QT_QPA_PLATFORM: offscreen
         run: |
-          python web/build_web.py
-          python verify.py --strict
-          python -m pytest contract-engine/tests
+          set +e
+          python web/build_web.py 2>&1 | tee matn-buildweb.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python -c 'import pathlib; text=pathlib.Path("matn-buildweb.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-25:]); print("::error title=Windows build_web failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
+          python verify.py --strict 2>&1 | tee matn-verify.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python -c 'import pathlib; lines=pathlib.Path("matn-verify.log").read_text(errors="replace").splitlines(); hits=[l for l in lines if l.startswith("not ok") or "Traceback" in l or "Error:" in l]; out=list(dict.fromkeys(hits[-40:]+lines[-25:])); print("::error title=Windows verification failure::" + "\n".join(out).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
+          python -m pytest contract-engine/tests 2>&1 | tee matn-engine.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python -c 'import pathlib; text=pathlib.Path("matn-engine.log").read_text(errors="replace"); tail="\n".join(text.splitlines()[-25:]); print("::error title=Windows engine tests failure::" + tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))'
+            exit "$status"
+          fi
+          rm -f matn-buildweb.log matn-verify.log matn-engine.log

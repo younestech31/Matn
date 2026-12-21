@@ -106,6 +106,13 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
 
         def on_value(val) -> None:
             state["in_flight"] = False
+            # PySide6 ≥6.12 يسلّم سلسلة فارغة عند قراءة كائن JS مباشرة؛
+            # نقرأ عبر JSON.stringify ثم نحلّلها هنا (نص يصل سليمًا دائمًا).
+            if isinstance(val, str):
+                try:
+                    val = json.loads(val) if val else None
+                except ValueError:
+                    val = None
             if isinstance(val, dict) and val.get("done"):
                 state["payload"] = val
                 loop.quit()
@@ -116,7 +123,7 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
             if state["in_flight"]:
                 return
             state["in_flight"] = True
-            win.page.runJavaScript("window.__matnRpc", on_value)
+            win.page.runJavaScript("JSON.stringify(window.__matnRpc)", on_value)
 
         poll.timeout.connect(on_tick)
         timeout.start(timeout_ms)

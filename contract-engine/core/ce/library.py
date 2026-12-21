@@ -219,6 +219,24 @@ def install(db, source_dir: pathlib.Path, lib_dir: pathlib.Path,
     return result
 
 
+def pending_install(lib_dir: pathlib.Path, *, matn_dir: pathlib.Path) -> list[str]:
+    """أي قوالب مَتْن المملوكة غير المثبَّتة أو المختلفة في المكتبة المثبَّتة.
+
+    الأساس الوحيد لقرار إعادة التثبيت عند الإقلاع: حالة القوالب المملوكة،
+    لا عدد الملفات المرجعية التاريخية (راجع ADR-018).
+    """
+    matn_dir = pathlib.Path(matn_dir)
+    lib_dir = pathlib.Path(lib_dir)
+    if not matn_dir.is_dir():
+        return []
+    pending: list[str] = []
+    for src in sorted(matn_dir.glob("*.docx")):
+        dest = lib_dir / src.name
+        if not dest.exists() or sha256_hex(dest.read_bytes()) != sha256_hex(src.read_bytes()):
+            pending.append(src.stem)
+    return pending
+
+
 def registry_report(source_dir: pathlib.Path, *, matn_dir: pathlib.Path | None = None) -> dict:
     """Return a clean template independence & production-recipe report without inventing files."""
     from . import recipes

@@ -123,10 +123,18 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
         if not build_script.is_file():
             return False
         built_html = work / "web" / "dist" / "index.html"
-        subprocess.run(
+        proc = subprocess.run(
             [sys.executable, str(build_script), str(built_html)],
-            cwd=work, check=True, capture_output=True, text=True,
+            cwd=work, capture_output=True, text=True,
         )
+        if proc.returncode != 0:
+            # أظهر مخرجات بناء الواجهة الفرعية كاملة — رسالة الخطأ الأصلية وحدها
+            # لا تكشف سبب الفشل داخل build_web.py.
+            raise SystemExit(
+                "فشل بناء الواجهة الموحّدة داخل web/build_web.py "
+                f"(exit={proc.returncode}):\n--- stdout ---\n{proc.stdout}\n"
+                f"--- stderr ---\n{proc.stderr}"
+            )
 
         runtime_web_dist = stage_dir / "desktop_runtime" / "web" / "dist"
         runtime_server = stage_dir / "desktop_runtime" / "server"
@@ -218,6 +226,11 @@ def stage(
         if path.is_file():
             rel = path.relative_to(stage_dir).as_posix()
             mode = staged_modes.get(path.resolve(), path.stat().st_mode & 0o777)
+            if rel in vp.ENTRY_POINTS and not mode & 0o111:
+                # نقاط الدخول تبقى قابلة للتنفيذ في الحزمة مهما كانت منصّة البناء
+                # (فهرس Git بلا بت تنفيذ أو نظام ملفات لا يعرف Unix modes).
+                mode |= 0o111
+                staged_modes[path.resolve()] = mode
             files[rel] = {"mode": mode,
                           "bytes": path.stat().st_size,
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

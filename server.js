@@ -269,11 +269,24 @@ function createMatnServer(options = {}) {
   }
 
   function closeBridge() {
-    if (pyProc) {
-      pyProc.kill();
-      pyProc = null;
-      pyReady = null;
-    }
+    if (!pyProc) return Promise.resolve();
+    const proc = pyProc;
+    pyProc = null;
+    pyReady = null;
+    // Windows: التامين غير فوري — يجب انتظار خروج العملية قبل حذف ملفاتها
+    // (قفل SQLite يمنع rmSync على ويندوز). الحلقة تُغلق عند 'exit' أو بمهلة أمان.
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
+        resolve();
+      };
+      const guard = setTimeout(finish, 5000);
+      proc.once('exit', finish);
+      proc.kill();
+    });
   }
 
   const app = express();

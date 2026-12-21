@@ -7,8 +7,9 @@ This keeps the core independent from any desktop or web framework (ADR-001).
 from __future__ import annotations
 
 import pathlib
+import sys
 
-from . import crypto, db as db_module, licensing, lifecycle
+from . import crypto, db as db_module, licensing
 from .ai import Assistant
 from .db import Database, app_data_dir, sha256_hex, utcnow
 from .export import Vault
@@ -91,9 +92,21 @@ __all__ = [
     "_mime_of",
     "_simple_diff",
     "db_module",
+    "default_templates_dir",
     "sha256_hex",
     "utcnow",
 ]
+
+
+def default_templates_dir() -> pathlib.Path:
+    """جذر مكتبة القوالب: في التشغيل المجمّع يُقرأ من حزمة PyInstaller.
+
+    التطوير: ``contract-engine/assets/templates`` (مسار الشجرة).
+    التجميد: ``sys._MEIPASS/assets/templates`` حيث يُضمّن spec القوالب المملوكة.
+    """
+    if getattr(sys, "frozen", False):
+        return pathlib.Path(getattr(sys, "_MEIPASS", "")) / "assets" / "templates"
+    return pathlib.Path(__file__).resolve().parents[2] / "assets" / "templates"
 
 
 class Engine(
@@ -133,7 +146,7 @@ class Engine(
         self.source_dir = (
             pathlib.Path(source_dir)
             if source_dir
-            else pathlib.Path(__file__).resolve().parents[2] / "assets" / "templates" / "source"
+            else default_templates_dir() / "source"
         )
         self.lib_dir = self.data_dir / "library"
         new_office = not any(self.data_dir.iterdir())
@@ -150,6 +163,7 @@ class Engine(
         auto_id = self.settings.get("security.auto_vault.id")
         auto_state = self.settings.get("security.auto_vault.state")
         if auto_id and auto_state == "pending":
+            self.db.close()
             raise EngineError(
                 "إعداد تشفير المكتب لم يكتمل؛ البيانات لم تُحذف. تواصل مع الدعم قبل المتابعة"
             )
@@ -187,12 +201,18 @@ class Engine(
         self.audit = AuditRepo(self.db)
         self.assistant = Assistant(self.settings, self.audit)
 
-        if not self.locked:
-            self.seed_baseline()
-        if auto_vault and new_office and not self.keyring.configured:
-            self._setup_auto_vault()
-        elif auto_vault and not self.keyring.configured:
-            self.auto_vault_status = "unavailable"
+        try:
+            if not self.locked:
+                self.seed_baseline()
+            if auto_vault and new_office and not self.keyring.configured:
+                self._setup_auto_vault()
+            elif auto_vault and not self.keyring.configured:
+                self.auto_vault_status = "unavailable"
+        except BaseException:
+            # فشل الإقلاع بعد فتح قاعدة البيانات: أغلق الاتصال قبل الرمي —
+            # وإلا يبقى الملف مقفلًا على Windows فلا يُحذف مجلد البيانات.
+            self.db.close()
+            raise
 
     # ------------------------------------------------------------------ setup
     def seed_baseline(self) -> None:

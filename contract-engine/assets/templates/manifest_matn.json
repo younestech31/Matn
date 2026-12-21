@@ -1,0 +1,178 @@
+{
+  "library": "matn",
+  "policy": "matn-owned-originals",
+  "version": "1.0",
+  "generated_by": "contract-engine/tools/build_matn_templates.py",
+  "files": [
+    {
+      "key": "acte",
+      "file": "acte.docx",
+      "label": "أصل العقد",
+      "version": "1.0",
+      "recipe_key": "acte",
+      "origin": "matn-authored",
+      "sha256": "9ed900d48198e0aaf1fd40d0cb1d814d5668046a8a946c9b4d21d67850d701f5",
+      "bytes": 3127
+    },
+    {
+      "key": "copie_acte",
+      "file": "copie_acte.docx",
+      "label": "نسخة العقد",
+      "version": "1.0",
+      "recipe_key": "copie_acte",
+      "origin": "matn-authored",
+      "sha256": "39906fcce7e4cfc918042594de8b77786d613b781f15e1ce93ddf263703aea88",
+      "bytes": 2942
+    },
+    {
+      "key": "extrait",
+      "file": "extrait.docx",
+      "label": "المستخرج",
+      "version": "1.0",
+      "recipe_key": "extrait",
+      "origin": "matn-authored",
+      "sha256": "ce293ea8fee2903e737c31ab3150f9b9c40d0e9f987c47250f01500f1e4333ea",
+      "bytes": 2958
+    },
+    {
+      "key": "attistation",
+      "file": "attistation.docx",
+      "label": "شهادة البيع",
+      "version": "1.0",
+      "recipe_key": "attistation",
+      "origin": "matn-authored",
+      "sha256": "1f2389802e57b37677b2af274479cc8b46da067552dce2d274211327c04b8e8e",
+      "bytes": 2935
+    },
+    {
+      "key": "publication",
+      "file": "publication.docx",
+      "label": "إجراء الشهر",
+      "version": "1.0",
+      "recipe_key": "publication",
+      "origin": "matn-authored",
+      "sha256": "18189cf109ec802e90ef23845758eef9d366903b08b877319ffd0a2296a6df0c",
+      "bytes": 2974
+    },
+    {
+      "key": "fiscale",
+      "file": "fiscale.docx",
+      "label": "الوضعية الجبائية",
+      "version": "1.0",
+      "recipe_key": "fiscale",
+      "origin": "matn-authored",
+      "sha256": "a2d067aeb523597f826d5da948daeb1852f1efb1bbb9a2eced06871963861fb3",
+      "bytes": 2419
+    },
+    {
+      "key": "hypoth",
+      "file": "hypoth.docx",
+      "label": "قيد الرهن",
+      "version": "1.0",
+      "recipe_key": "hypoth",
+      "origin": "matn-authored",
+      "sha256": "938cbebe65ea2c3dd7265a56ea64ac33c7599a45ce5a89e748ae867efa5ff7fc",
+      "bytes": 2856
+    },
+    {
+      "key": "boal",
+      "file": "boal.docx",
+      "label": "BOAL",
+      "version": "1.0",
+      "recipe_key": "boal",
+      "origin": "matn-authored",
+      "sha256": "13d741435a854a9057f5a0e60fd52afea79c0bddec4ff33628ff1d4377ffa87f",
+      "bytes": 2330
+    },
+    {
+      "key": "proce_verbal",
+      "file": "proce_verbal.docx",
+      "label": "الصيغة التنفيذية",
+      "version": "1.0",
+      "recipe_key": "proce_verbal",
+      "origin": "matn-authored",
+      "sha256": "c7e2187bdb29acc4860bb0d2fdaa3ec865296ada91548081d22943fc0950ccb0",
+      "bytes": 2497
+    },
+    {
+      "key": "extrait_donation",
+      "file": "extrait_donation.docx",
+      "label": "مستخرج الهبات",
+      "version": "1.0",
+      "recipe_key": "extrait_donation",
+      "origin": "matn-authored",
+      "sha256": "8f9d2b3bb3151545e28b2ae3c6c0e74fb68eeb52d8db5e455d5a246a87e13544",
+      "bytes": 2874
+    },
+    {
+      "key": "extrait_location",
+      "file": "extrait_location.docx",
+      "label": "مستخرج الإيجارات",
+      "version": "1.0",
+      "recipe_key": "extrait_location",
+      "origin": "matn-authored",
+      "sha256": "73d12d1635ad19bb594295e7b48838136c0984d3f01010206b7b13c4118d5c30",
+      "bytes": 2321
+    },
+    {
+      "key": "recu_depot",
+      "file": "recu_depot.docx",
+      "label": "وصل إستلام الوديعة",
+      "version": "1.0",
+      "recipe_key": "recu_depot",
+      "origin": "matn-authored",
+      "sha256": "0013311ed64d68ccb908f71678bfb177ec9a38188cfb81a14d8ec7896463fd1f",
+      "bytes": 2405
+    },
+    {
+      "key": "recu_compta",
+      "file": "recu_compta.docx",
+      "label": "وصل حساب العقد",
+      "version": "1.0",
+      "recipe_key": "recu_compta",
+      "origin": "matn-authored",
+      "sha256": "59443df984d3be70d268c85ba0c5f50286ce525c09b328a21b2c15a2ca8cb10f",
+      "bytes": 2361
+    },
+    {
+      "key": "br4bis",
+      "file": "br4bis.docx",
+      "label": "طلب PR4BIS",
+      "version": "1.0",
+      "recipe_key": "br4bis",
+      "origin": "matn-authored",
+      "sha256": "35c752c8ae282bb5776207f44ac78bbfb2676204ed74c191a8025387ebac736b",
+      "bytes": 2540
+    },
+    {
+      "key": "fiche_versement_ar",
+      "file": "fiche_versement_ar.docx",
+      "label": "بطاقة الدفع بالعربية",
+      "version": "1.0",
+      "recipe_key": "fiche_versement_ar",
+      "origin": "matn-authored",
+      "sha256": "772e882358f50fc18ba0bc6d64888d0c9f1dc004a7f313cc3a5e721025fccb28",
+      "bytes": 2333
+    },
+    {
+      "key": "fiche_versement",
+      "file": "fiche_versement.docx",
+      "label": "Fiche de Versement",
+      "version": "1.0",
+      "recipe_key": "fiche_versement",
+      "origin": "matn-authored",
+      "sha256": "703219d03e92a7e82bf7145f67247b481141a3d88ca021aedf5bc450b968c3a6",
+      "bytes": 2254
+    },
+    {
+      "key": "bulletin_versement",
+      "file": "bulletin_versement.docx",
+      "label": "Bulletin de Versement",
+      "version": "1.0",
+      "recipe_key": "bulletin_versement",
+      "origin": "matn-authored",
+      "sha256": "02ef712c2d0bf86f65a96856110dd39f58dbf174af3650239d3ab73cb974100a",
+      "bytes": 2261
+    }
+  ]
+}
