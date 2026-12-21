@@ -241,15 +241,34 @@ def test_pdf_export_reports_faithfulness_when_libreoffice_is_used(tmp_path, monk
 
     fake = tmp_path / "bin"
     fake.mkdir()
-    script = fake / "soffice"
-    script.write_text(
-        '#!/bin/sh\n'
-        'out=""\nprev=""\n'
-        'for a in "$@"; do\n  if [ "$prev" = "--outdir" ]; then out="$a"; fi\n  prev="$a"\n'
-        'done\n'
-        'printf "%%PDF-1.4 fake" > "$out/doc.pdf"\n')
-    script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{fake}:{os.environ.get('PATH','')}")
+    if os.name == "nt":
+        # ويندوز لا يشغّل سكربتات sh (shebang): ملف .cmd يلتقطه shutil.which
+        # عبر PATHEXT ويشغّله CreateProcess عبر cmd.exe.
+        script = fake / "soffice.cmd"
+        script.write_text(
+            "@echo off\r\n"
+            "setlocal enabledelayedexpansion\r\n"
+            "set out=\r\n"
+            "set prev=\r\n"
+            "for %%a in (%*) do (\r\n"
+            "  if \"!prev!\"==\"--outdir\" set out=%%~a\r\n"
+            "  set prev=%%~a\r\n"
+            ")\r\n"
+            "> \"!out!\\doc.pdf\" echo %%PDF-1.4 fake\r\n",
+            encoding="ascii",
+        )
+    else:
+        script = fake / "soffice"
+        script.write_text(
+            '#!/bin/sh\n'
+            'out=""\nprev=""\n'
+            'for a in "$@"; do\n  if [ "$prev" = "--outdir" ]; then out="$a"; fi\n  prev="$a"\n'
+            'done\n'
+            'printf "%%PDF-1.4 fake" > "$out/doc.pdf"\n')
+        script.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{fake}{os.pathsep}{os.environ.get('PATH', '')}"
+    )
 
     out = engine.export_pdf(depot, row["id"])
     assert out["renderer"] == "libreoffice"
