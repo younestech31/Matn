@@ -111,6 +111,8 @@
       errBox.hidden = true;
       const fd = new FormData(form);
       const passcode = String(fd.get('passcode') || '');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
       try {
         if (needsSetup) {
           const confirmVal = String(fd.get('confirm') || '');
@@ -118,32 +120,53 @@
             throw new Error('كلمتا المرور غير متطابقتين');
           }
           await CE.setupAuth(passcode);
-          toast('تم إعداد كلمة المرور المحلية بنجاح');
+          await startUnlockedApp({ initialPasscode: passcode, justSetUp: true });
         } else {
           await CE.loginAuth(passcode);
-          toast('تم فتح الجلسة');
+          await startUnlockedApp({ initialPasscode: passcode, justLoggedIn: true });
         }
-        await startUnlockedApp();
       } catch (err) {
-        errBox.hidden = false;
-        errBox.textContent = err.message || String(err);
+        if (submitBtn) submitBtn.disabled = false;
+        if (errBox.isConnected) {
+          errBox.hidden = false;
+          errBox.textContent = err.message || String(err);
+        }
       }
     };
   }
 
-  async function startUnlockedApp() {
-    const security = await CE.call('security_status');
+  async function startUnlockedApp(opts) {
+    const options = opts || {};
+    let initialPasscode = typeof options.initialPasscode === 'string' ? options.initialPasscode : '';
+    const justSetUp = Boolean(options.justSetUp);
+    const justLoggedIn = Boolean(options.justLoggedIn);
+    let security = await CE.call('security_status');
     syncSecurityState(security);
+
+    if (security.locked && initialPasscode && (justLoggedIn || justSetUp)) {
+      try {
+        await CE.call('unlock_encryption', { passphrase: initialPasscode });
+        security = await CE.call('security_status');
+        syncSecurityState(security);
+      } catch (_err) {
+        // Vault uses a separate passphrase; fall through to the dedicated vault unlock screen.
+      }
+    }
+
     if (security.locked) {
+      initialPasscode = '';
       isUnlocked = false;
       M.setChromeLocked(true);
       const root = document.getElementById('screenRoot');
       root.innerHTML = `
         <div class="ce-screen"><div class="ce-screen-inner" style="max-width:520px;margin:40px auto;"><div class="ce-card">
-          <h1>فتح البيانات المشفّرة</h1>
-          <p class="explain">${security.auto_managed ? 'تعذّر فتح مفتاح النظام تلقائيًا. أدخل رمز الاسترداد الذي حفظته لفتح البيانات؛ لن تُحوّل إلى بيانات غير مشفّرة.' : 'هذه البيانات محمية بعبارة مرور أُعدّت مسبقًا. أدخلها للوصول إلى ملفاتك.'}</p>
+          <div class="ce-card-head">
+            <h2>${ic('scales', 20)}<span>فتح خزنة البيانات المشفّرة</span></h2>
+            <span class="ce-tag ok">تم فتح الجلسة</span>
+          </div>
+          <p class="explain">${security.auto_managed ? 'تم فتح جلسة العمل بنجاح، لكن تعذّر فتح مفتاح النظام تلقائيًا. أدخل رمز الاسترداد الذي حفظته لفتح البيانات؛ لن تُحوّل إلى بيانات غير مشفّرة.' : 'تم فتح جلسة العمل بنجاح. هذه البيانات محمية بعبارة مرور مستقلة أُعدّت مسبقًا؛ أدخلها للوصول إلى ملفات المكتب.'}</p>
           <form id="legacyVaultUnlock" style="display:flex;flex-direction:column;gap:12px;">
-            <label class="formlabel">عبارة المرور السابقة<input type="password" name="passphrase" required autocomplete="current-password" /></label>
+            <label class="formlabel">عبارة مرور الخزنة<input type="password" name="passphrase" required autocomplete="current-password" /></label>
             <div class="dialogError" id="legacyVaultError" hidden></div>
             <button class="btn primary" type="submit">فتح البيانات</button>
           </form>
@@ -155,7 +178,7 @@
         error.hidden = true;
         try {
           await CE.call('unlock_encryption', { passphrase: String(new FormData(form).get('passphrase') || '') });
-          await startUnlockedApp();
+          await startUnlockedApp({ justLoggedIn: true });
         } catch (err) {
           error.hidden = false;
           error.textContent = err.message || String(err);
@@ -164,7 +187,9 @@
       form.querySelector('input').focus();
       return;
     }
+
     if (security.recovery_pending) {
+      initialPasscode = '';
       isUnlocked = false;
       M.setChromeLocked(true);
       const result = await CE.call('auto_recovery_code');
@@ -184,11 +209,21 @@
       };
       return;
     }
+
     if (!security.encryption.configured && !plaintextWarningAccepted) {
+      if (justSetUp && !security.allow_plaintext && security.can_setup_encryption && initialPasscode.length >= 8) {
+        await CE.call('setup_encryption', { passphrase: initialPasscode });
+        initialPasscode = '';
+        toast('تم إعداد كلمة المرور وتفعيل تشفير الخزنة بنجاح');
+        await startUnlockedApp();
+        return;
+      }
+
       isUnlocked = false;
       M.setChromeLocked(true);
       const root = document.getElementById('screenRoot');
       if (security.allow_plaintext) {
+        initialPasscode = '';
         root.innerHTML = `
           <div class="ce-screen"><div class="ce-screen-inner" style="max-width:540px;margin:40px auto;"><div class="ce-card">
             <h1>تنبيه: وضع التشغيل غير المشفّر</h1>
@@ -200,13 +235,23 @@
           try { await startUnlockedApp(); } catch (err) { toast(err.message || String(err), 'error'); }
         };
       } else if (security.can_setup_encryption) {
+        const canReuseSessionPass = initialPasscode.length >= 8;
         root.innerHTML = `
           <div class="ce-screen"><div class="ce-screen-inner" style="max-width:540px;margin:40px auto;"><div class="ce-card">
             <div class="ce-card-head">
-              <h2>${ic('scales', 20)}<span>تشفير بيانات المكتب (إلزامي)</span></h2>
-              <span class="ce-tag warn">حماية مطلوبة</span>
+              <h2>${ic('scales', 20)}<span>الخطوة 2 من 2: تفعيل تشفير خزنة المكتب</span></h2>
+              <span class="ce-tag ok">تم فتح الجلسة</span>
             </div>
-            <p class="explain">لم يتوفر مفتاح نظام تلقائي، ووضع النص الواضح غير مسموح به افتراضيًا. عيّن عبارة مرور محلية لتشفير قاعدة البيانات وخزنة المستندات قبل المتابعة.</p>
+            <p class="explain">تم قبول كلمة مرور الجلسة بنجاح، لكن خزنة بيانات المكتب المشفّرة (AES-256-GCM) لم تُفعَّل بعد. فعّل التشفير مرة واحدة الآن للدخول مباشرةً إلى مساحة العمل.</p>
+            ${
+              canReuseSessionPass
+                ? `<div style="margin:14px 0 10px;">
+                    <button class="btn primary" style="width:100%;justify-content:center;" type="button" id="reuseSessionPassBtn">استخدام كلمة مرور الجلسة نفسها وتفعيل التشفير والمتابعة</button>
+                    <div class="dialogError" id="reusePassErr" hidden style="margin-top:8px;"></div>
+                  </div>
+                  <div class="explain" style="text-align:center;margin:8px 0;">— أو عيّن عبارة مرور مستقلة للخزنة —</div>`
+                : ''
+            }
             <form id="vaultSetupForm" style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
               <label class="formlabel">عبارة مرور التشفير (8 محارف على الأقل) *
                 <input type="password" name="passphrase" minlength="8" autocomplete="new-password" required placeholder="أدخل عبارة مرور قوية" />
@@ -215,9 +260,33 @@
                 <input type="password" name="confirm" minlength="8" autocomplete="new-password" required placeholder="أعد إدخال عبارة المرور" />
               </label>
               <div class="dialogError" id="vaultSetupErr" hidden></div>
-              <button class="btn primary" type="submit">تفعيل التشفير والمتابعة</button>
+              <button class="btn ${canReuseSessionPass ? 'ghost' : 'primary'}" style="width:100%;justify-content:center;" type="submit">تفعيل التشفير والمتابعة</button>
             </form>
           </div></div></div>`;
+
+        const reuseBtn = root.querySelector('#reuseSessionPassBtn');
+        const reuseErr = root.querySelector('#reusePassErr');
+        if (reuseBtn) {
+          reuseBtn.onclick = async () => {
+            if (reuseErr) reuseErr.hidden = true;
+            reuseBtn.disabled = true;
+            const passToUse = initialPasscode;
+            initialPasscode = '';
+            try {
+              await CE.call('setup_encryption', { passphrase: passToUse });
+              toast('تم تفعيل تشفير الخزنة وفتح الجلسة بنجاح');
+              await startUnlockedApp();
+            } catch (err) {
+              initialPasscode = passToUse;
+              reuseBtn.disabled = false;
+              if (reuseErr) {
+                reuseErr.hidden = false;
+                reuseErr.textContent = err.message || String(err);
+              }
+            }
+          };
+        }
+
         const vForm = root.querySelector('#vaultSetupForm');
         const vErr = root.querySelector('#vaultSetupErr');
         vForm.onsubmit = async (ev) => {
@@ -231,6 +300,7 @@
             vErr.textContent = 'عبارتا المرور غير متطابقتين';
             return;
           }
+          initialPasscode = '';
           try {
             await CE.call('setup_encryption', { passphrase: p1 });
             toast('تم تفعيل التشفير لبيانات المكتب');
@@ -240,8 +310,13 @@
             vErr.textContent = err.message || String(err);
           }
         };
-        vForm.querySelector('input').focus();
+        if (reuseBtn) {
+          reuseBtn.focus();
+        } else {
+          vForm.querySelector('input').focus();
+        }
       } else {
+        initialPasscode = '';
         root.innerHTML = `
           <div class="ce-screen"><div class="ce-screen-inner" style="max-width:560px;margin:40px auto;"><div class="ce-card">
             <div class="ce-card-head">
@@ -254,10 +329,17 @@
       }
       return;
     }
+
+    initialPasscode = '';
     isUnlocked = true;
     lastActivityAt = Date.now();
     M.setChromeLocked(false);
     M.state.meta = await CE.call('meta');
+    if (justLoggedIn) {
+      toast('تم فتح الجلسة');
+    } else if (justSetUp) {
+      toast('تم إعداد كلمة المرور بنجاح');
+    }
     M.renderNav();
     await M.renderCurrentScreen();
   }
