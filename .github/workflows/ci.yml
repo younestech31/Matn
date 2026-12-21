@@ -85,7 +85,7 @@ jobs:
           npm ci
           python -m pip install --upgrade pip
           python -m pip install --only-binary=:all: -r contract-engine/requirements-test.txt
-          python -m pip install --only-binary=:all: "PySide6-Addons==6.12.1" "PySide6-WebEngine==6.12.1" "pyinstaller>=6.10"
+          python -m pip install --only-binary=:all: "PySide6-Addons==6.12.1" "PySide6-WebEngine==6.12.1.140" "pyinstaller>=6.10"
 
       - name: Install Inno Setup 6
         run: choco install innosetup -y
