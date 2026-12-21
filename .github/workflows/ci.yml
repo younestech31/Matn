@@ -203,7 +203,13 @@ jobs:
             Write-Host "--- matn-smoke.log ---"
             Get-Content $log | Write-Host
           }
-          if ($p.ExitCode -ne 0) { throw "Frozen Matn.exe smoke test failed with exit code $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            $logText = "(no smoke log — the process exited before writing one)"
+            if (Test-Path $log) { $logText = (Get-Content $log -Raw) }
+            $esc = $logText -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Host "::error title=Frozen Matn.exe smoke failed (exit $($p.ExitCode))::$esc"
+            throw "Frozen Matn.exe smoke test failed with exit code $($p.ExitCode)"
+          }
           Write-Host "OK: frozen app smoke test passed (load, QWebChannel, meta, license, backup, printToPdf)."
 
       - name: Verify SHA256SUMS and installer data/license persistence

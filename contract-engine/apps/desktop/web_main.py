@@ -229,7 +229,9 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
     timer.timeout.connect(on_timeout)
     outcome["timer"] = timer  # يبقى حيًا طوال حلقة الأحداث عبر إغلاقات finish/on_timeout
     timer.start(SMOKE_TIMEOUT_MS)
-    _smoke_log(f"smoke start (timeout {SMOKE_TIMEOUT_MS} ms)")
+    _smoke_log(
+        f"smoke start (timeout {SMOKE_TIMEOUT_MS} ms) web={WEB_DIST} exists={WEB_DIST.is_file()} frozen={bool(getattr(sys, 'frozen', False))}"
+    )
 
 
 def main() -> int:
@@ -247,6 +249,8 @@ def main() -> int:
     html_path = pathlib.Path(args.html)
     if not html_path.is_file():
         print(f"UI bundle missing: {html_path}. Run: python3 web/build_web.py", file=sys.stderr)
+        if args.smoke_test:
+            _smoke_log(f"ui-bundle-missing:{html_path}")
         return 1
 
     app = QApplication(sys.argv)
@@ -254,6 +258,12 @@ def main() -> int:
     app.aboutToQuit.connect(win.bridge.close)
     win.show()
     if args.smoke_test:
+        # في وضع الفحص نستبدل معالج الاستثناءات لتسجيله في سجل الفحص بدل
+        # نافذة الخطأ التي يعرضها PyInstaller في النسخة بلا كونسول.
+        def _log_uncaught(exc_type, exc, _tb) -> None:
+            _smoke_log(f"uncaught:{exc_type.__name__}:{exc}")
+
+        sys.excepthook = _log_uncaught
         run_smoke_test(app, win)
     return app.exec()
 
