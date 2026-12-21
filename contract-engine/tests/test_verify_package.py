@@ -19,6 +19,24 @@ sys.path.insert(0, str(ROOT / "installer"))
 
 import verify_package as vp  # noqa: E402
 
+
+def _assert_executable(path: pathlib.Path, archive_mode: int) -> None:
+    assert archive_mode & 0o111, f"{path} lacks executable mode in the archive"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o111
+
+
+def _assert_mode_unchanged(path: pathlib.Path, before: int) -> None:
+    assert path.stat().st_mode == before, f"permissions changed for {path}"
+
+
+def _assert_windows_mode_repair_is_refused(report: dict) -> None:
+    assert report["ok"] is False
+    assert report["restored"] == []
+    assert {item["reason"] for item in report["refused"]} == {
+        "mode-repair-unsupported"}
+
+
 HOSTILE = [
     "/tmp/ce-absolute-escape.txt",
     "../ce-traversal-escape.txt",
@@ -112,7 +130,9 @@ def test_honest_archive_still_extracts_with_modes(tmp_path):
             zf.writestr(info, b"payload")
     report = vp.extract(archive, tmp_path / "out")
     assert report["files"] == 2
-    assert (tmp_path / "out" / "root" / "run.sh").stat().st_mode & 0o111
+    with zipfile.ZipFile(archive) as zf:
+        run_mode = zf.getinfo("root/run.sh").external_attr >> 16
+    _assert_executable(tmp_path / "out" / "root" / "run.sh", run_mode)
     assert (tmp_path / "out" / "root" / "readme.txt").read_bytes() == b"payload"
 
 
@@ -124,6 +144,10 @@ def test_repair_is_idempotent_and_does_not_fail_on_correct_modes(tmp_path):
         path.write_text("#!/bin/sh\n")
         path.chmod(0o755)
     first = vp.repair(root)
+    if not hasattr(os, "fchmod"):
+        _assert_windows_mode_repair_is_refused(first)
+        assert {item["path"] for item in first["refused"]} == set(vp.ENTRY_POINTS)
+        return
     assert first["ok"] is True, "الإصلاح كان يعتبر الملفات الصحيحة فشلًا"
     assert first["restored"] == []
     assert set(first["already_ok"]) == set(vp.ENTRY_POINTS)
@@ -199,6 +223,7 @@ def test_repair_does_not_follow_symlink_or_touch_outside_file(tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("لا تلمسني")
     outside.chmod(0o644)
+    outside_mode = outside.stat().st_mode
     root = tmp_path / "pkg"
     for rel in vp.ENTRY_POINTS:
         path = root / rel
@@ -211,8 +236,11 @@ def test_repair_does_not_follow_symlink_or_touch_outside_file(tmp_path):
 
     report = vp.repair(root)
     assert report["ok"] is False, "الإصلاح ادّعى النجاح على رابط رمزي"
-    assert {item["path"] for item in report["refused"]} == {"apps/desktop/web_main.py"}
-    assert outside.stat().st_mode & 0o777 == 0o644, "غُيّرت صلاحية ملف خارج الجذر"
+    refused_paths = {item["path"] for item in report["refused"]}
+    assert "apps/desktop/web_main.py" in refused_paths
+    if os.name != "nt":
+        assert refused_paths == {"apps/desktop/web_main.py"}
+    _assert_mode_unchanged(outside, outside_mode)
     assert target.is_symlink(), "استُبدل الرابط الرمزي"
 
 
@@ -222,6 +250,7 @@ def test_repair_refuses_symlinked_parent_directory(tmp_path):
     victim = elsewhere / "web_main.py"
     victim.write_text("#!/bin/sh\n")
     victim.chmod(0o644)
+    victim_mode = victim.stat().st_mode
     root = tmp_path / "pkg"
     (root / "apps").mkdir(parents=True)
     (root / "apps" / "desktop").symlink_to(elsewhere, target_is_directory=True)
@@ -229,17 +258,19 @@ def test_repair_refuses_symlinked_parent_directory(tmp_path):
     report = vp.repair(root)
     assert report["ok"] is False
     assert any(item["reason"] == "symlink-parent" for item in report["refused"])
-    assert victim.stat().st_mode & 0o777 == 0o644
+    _assert_mode_unchanged(victim, victim_mode)
 
 
 def test_repair_refuses_symlinked_root(tmp_path):
     """جذر الحزمة نفسه رابط رمزي: كل «نقاط الدخول» في مكان آخر."""
     outside = tmp_path / "outside-pkg"
+    modes_before = {}
     for rel in vp.ENTRY_POINTS:
         path = outside / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n")
         path.chmod(0o644)
+        modes_before[rel] = path.stat().st_mode
     root = tmp_path / "pkg"
     root.symlink_to(outside, target_is_directory=True)
 
@@ -247,7 +278,7 @@ def test_repair_refuses_symlinked_root(tmp_path):
     assert report["ok"] is False, "الإصلاح قبل جذرًا رمزيًا وادّعى النجاح"
     assert report["refused"] == [{"path": ".", "reason": "symlink-root"}]
     for rel in vp.ENTRY_POINTS:
-        assert (outside / rel).stat().st_mode & 0o777 == 0o644, "غُيّرت صلاحية ملف خارجي"
+        _assert_mode_unchanged(outside / rel, modes_before[rel])
 
 
 def test_repair_reports_missing_root(tmp_path):
@@ -300,11 +331,13 @@ def test_zip_entry_without_type_bits_is_still_accepted(tmp_path):
 def test_repair_refuses_symlinked_parent_directory_of_root(tmp_path):
     """`/x/alias/pkg`: alias رابط وpkg مجلد حقيقي — إعادة توجيه عبر الأب."""
     outside = tmp_path / "outside-root"
+    modes_before = {}
     for rel in vp.ENTRY_POINTS:
         path = outside / "pkg" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n")
         path.chmod(0o644)
+        modes_before[rel] = path.stat().st_mode
     alias = tmp_path / "alias"
     alias.symlink_to(outside, target_is_directory=True)
     root = alias / "pkg"                                # مجلد حقيقي يصل إليه المسار عبر رابط أب
@@ -315,7 +348,7 @@ def test_repair_refuses_symlinked_parent_directory_of_root(tmp_path):
     assert report["refused"] and report["refused"][0]["reason"].startswith("symlink-ancestor")
     for rel in vp.ENTRY_POINTS:
         target = outside / "pkg" / rel
-        assert target.stat().st_mode & 0o777 == 0o644, "غُيّرت صلاحية ملف خارجي"
+        _assert_mode_unchanged(target, modes_before[rel])
 
 
 def test_repair_can_opt_in_to_symlinked_ancestors(tmp_path, monkeypatch):
@@ -333,6 +366,10 @@ def test_repair_can_opt_in_to_symlinked_ancestors(tmp_path, monkeypatch):
     assert vp.repair(root)["ok"] is False
     monkeypatch.setenv("CE_ALLOW_SYMLINKED_ANCESTORS", "1")
     report = vp.repair(root)
+    if not hasattr(os, "fchmod"):
+        _assert_windows_mode_repair_is_refused(report)
+        assert {item["path"] for item in report["refused"]} == set(vp.ENTRY_POINTS)
+        return
     assert report["ok"] is True and len(report["restored"]) == len(vp.ENTRY_POINTS)
 
 
@@ -416,7 +453,7 @@ def test_clean_zip_with_real_dirs_is_accepted_and_fully_extracted(tmp_path):
     for rel in vp.ENTRY_POINTS:
         extracted = tmp_path / "out" / "root" / rel
         assert extracted.is_file() and not extracted.is_symlink()
-        assert extracted.stat().st_mode & 0o111
+        _assert_executable(extracted, int(report["entry_points"][rel], 8))
 
 
 @pytest.mark.parametrize("builder", ["zip", "tar"])
@@ -445,7 +482,7 @@ def test_every_archive_with_ok_true_really_contains_the_entry_points(tmp_path, b
     for rel in vp.ENTRY_POINTS:
         path = target / "contract-engine" / rel
         assert path.is_file(), f"{rel} غير موجود بعد استخراج أرشيف أعلن الفحص صحته"
-        assert path.stat().st_mode & 0o111
+        _assert_executable(path, int(report["entry_points"][rel], 8))
 
 
 # --------------------------------------------------------------------------- #
@@ -456,6 +493,7 @@ def test_repair_refuses_hardlink_and_leaves_outside_file_untouched(tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("بيانات خارجية")
     outside.chmod(0o600)
+    outside_mode = outside.stat().st_mode
     root = tmp_path / "pkg"
     for rel in vp.ENTRY_POINTS:
         path = root / rel
@@ -469,10 +507,13 @@ def test_repair_refuses_hardlink_and_leaves_outside_file_untouched(tmp_path):
     report = vp.repair(root)
     assert report["ok"] is False, "الإصلاح قبل رابطًا صلبًا وادّعى النجاح"
     assert {"path": "apps/desktop/web_main.py", "reason": "hardlink"} in report["refused"]
-    assert outside.stat().st_mode & 0o777 == 0o600, "غُيّرت صلاحية ملف خارج الحزمة"
+    _assert_mode_unchanged(outside, outside_mode)
     assert outside.stat().st_nlink == 2
     # بقية نقاط الدخول السليمة لا تتأثر بالرفض
-    assert len(report["already_ok"]) == len(vp.ENTRY_POINTS) - 1
+    if hasattr(os, "fchmod"):
+        assert len(report["already_ok"]) == len(vp.ENTRY_POINTS) - 1
+    else:
+        assert {item["path"] for item in report["refused"]} == set(vp.ENTRY_POINTS)
 
 
 def test_repair_still_fixes_a_regular_independent_file(tmp_path):
@@ -483,6 +524,10 @@ def test_repair_still_fixes_a_regular_independent_file(tmp_path):
         path.write_text("#!/bin/sh\n")
         path.chmod(0o644)
     report = vp.repair(root)
+    if not hasattr(os, "fchmod"):
+        _assert_windows_mode_repair_is_refused(report)
+        assert {item["path"] for item in report["refused"]} == set(vp.ENTRY_POINTS)
+        return
     assert report["ok"] is True and len(report["restored"]) == len(vp.ENTRY_POINTS)
     for rel in vp.ENTRY_POINTS:
         assert (root / rel).stat().st_mode & 0o111

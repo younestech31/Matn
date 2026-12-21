@@ -227,6 +227,7 @@ def _fallback_pdf(paragraphs: list[str]) -> bytes:
         from fpdf import FPDF
         import arabic_reshaper
         from bidi.algorithm import get_display
+        from .receipt_pdf import _pick_font
     except ImportError:  # pragma: no cover - optional dependency
         raise RuntimeError(
             "PDF fallback requires fpdf2 + arabic-reshaper + python-bidi "
@@ -238,7 +239,7 @@ def _fallback_pdf(paragraphs: list[str]) -> bytes:
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
-    pdf.add_font("dejavu", "", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    pdf.add_font("dejavu", "", _pick_font())
     pdf.set_font("dejavu", size=11)
     for line in paragraphs:
         pdf.multi_cell(0, 7, shape(line) if line else "", align="R")

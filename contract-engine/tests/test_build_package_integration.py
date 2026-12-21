@@ -149,9 +149,14 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 self.assertIn("contract-engine/desktop_runtime/server/ce_methods.json", names)
 
             extracted = base / "extracted"
+            tar_report = vp.inspect(out_dir / "contract-engine.tar.gz")
             vp.extract(out_dir / "contract-engine.tar.gz", extracted)
             pkg = extracted / "contract-engine"
-            self.assertTrue((pkg / "apps" / "desktop" / "web_main.py").stat().st_mode & 0o111)
+            entrypoint = pkg / "apps" / "desktop" / "web_main.py"
+            archive_mode = int(tar_report["entry_points"]["apps/desktop/web_main.py"], 8)
+            self.assertTrue(archive_mode & 0o111)
+            if os.name != "nt":
+                self.assertTrue(entrypoint.stat().st_mode & 0o111)
             self.assertTrue((pkg / "desktop_runtime" / "web" / "dist" / "index.html").is_file())
 
             # Smoke-check packaged bridge imports ce.service.Engine from <pkg>/core.

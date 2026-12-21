@@ -145,8 +145,8 @@ def generate_keypair() -> tuple[str, str]:
 
 
 def issue_license(
-    *,
     private_key_b64: str,
+    *,
     device_id: str,
     office_name: str,
     edition: str = "commercial",
