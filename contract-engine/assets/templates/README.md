@@ -13,6 +13,12 @@ assets/templates/
 └── source/<key>.docx        17 ملفًا مرجعيًا قديمًا — مستبعدة من الحزم التجارية افتراضيًا
 ```
 
+## الحالة الحالية (معلنة بوضوح)
+
+- **`assets/templates/matn/` غير مُعبّأ بعد في هذا المستودع** (لا يوجد `manifest_matn.json` ولا `matn/acte.docx` حاليًا).
+- الدالة `library.install()` ترفض الرجوع الصامت إلى `assets/templates/source/` افتراضيًا (`allow_legacy_reference=False`)؛ ويحتاج التشخيص أو اختبارات المطابقة القديمة إلى تفعيل صريح (`allow_legacy_reference=True` أو `CE_ALLOW_LEGACY_TEMPLATES=1`).
+- السكربت `installer/build_package.py` **يرفض** بناء حزمة تجارية فارغة من القوالب عند غياب قوالب مَتْن إلا مع تمرير `--allow-empty-templates` صراحةً لأغراض التطوير/CI فقط.
+
 ## قواعد صارمة
 
 1. **التوزيع التجاري:** يعتمد حصريًا على `assets/templates/matn/`. السكربت `installer/build_package.py` **لا يشترط** ملفات `source/` الـ17 ويستبعدها افتراضيًا من الأرشيفات التجارية.

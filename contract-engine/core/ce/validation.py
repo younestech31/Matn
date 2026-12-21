@@ -82,15 +82,19 @@ def validate_draft(markdown: str, values: dict[str, str]) -> ValidationResult:
     return res
 
 
+TECHNICAL_ARTIFACT_MARKERS = ("النص المستورد", "بند مستورد", "⟦خطأ في قيمة")
+
+
 def validate_render(report: RenderReport, generated_bytes: bytes | None = None,
                     *, require_index: bool = True,
-                    require_signing_date: bool = True) -> ValidationResult:
-    """Checks applied to a rendered document (the real VAL-01 gate).
+                    require_signing_date: bool = True,
+                    check_static_page_labels: bool = True) -> ValidationResult:
+    """Checks applied to a rendered document (the mandatory post-render VAL-01 gate).
 
-    When generating a pre-approval working copy (``require_index=False,
-    require_signing_date=False``), index-only tokens and unentered signing date
-    tokens remain non-blocking warnings while unresolved draft variables, broken
-    template structure, and missing office/act metadata still block cleanly.
+    Always inspects ``generated_bytes`` itself when supplied — even if
+    ``report.unresolved`` looks empty — so no split ``${...}`` token, unfilled
+    ``[...]`` variable, technical importer placeholder, or stale static page
+    label can leak silently into an official contract.
     """
     res = ValidationResult()
     critical_set = set(ALWAYS_CRITICAL_TOKENS)
@@ -118,14 +122,57 @@ def validate_render(report: RenderReport, generated_bytes: bytes | None = None,
     for d in report.warnings:
         if d.code not in {"EMPTY_VALUE"}:
             res.issues.append(Issue(d.code, d.message, severity="warning"))
-    if generated_bytes is not None and report.unresolved:
-        from .docx_engine import template_tokens
-        tokens = template_tokens(generated_bytes)["tokens"]
-        leftover = [t for t in tokens if not t.startswith("${")]
-        if leftover:
-            res.issues.append(Issue("LEFTOVER_VARIABLE",
-                                    "الوثيقة النهائية تحتوي متغيرات غير معبّأة",
-                                    items=leftover))
+    if generated_bytes is not None:
+        from .docx_engine import rendered_paragraphs, rendered_text_tokens
+        from .docx_pagination import detect_static_page_labels
+
+        found = rendered_text_tokens(generated_bytes)
+        if found["dollar_tokens"]:
+            res.issues.append(Issue(
+                "LEFTOVER_TOKEN",
+                "الوثيقة الناتجة تحتوي رموز قالب غير مستبدلة (${...})",
+                items=found["dollar_tokens"],
+            ))
+        bracket_vars = list(found["bracket_vars"])
+        if bracket_vars and (not require_index or not require_signing_date):
+            allowed: set[str] = set()
+            if not require_index:
+                allowed |= {"[يُخصَّص عند الفهرسة]", "[قيد الفهرسة]", "[غير مفهرس بعد]"}
+            if not require_signing_date:
+                allowed |= {"[تاريخ الإمضاء]", "[السنة عند الإمضاء]", "[اليوم والشهر عند الإمضاء]"}
+            bracket_vars = [
+                tok for tok in bracket_vars
+                if tok not in allowed and not (not require_index and tok.startswith("[ملف رقم "))
+            ]
+        if bracket_vars:
+            res.issues.append(Issue(
+                "LEFTOVER_VARIABLE",
+                "الوثيقة النهائية تحتوي متغيرات غير معبّأة",
+                items=bracket_vars,
+            ))
+
+        leaked: list[str] = []
+        for para in rendered_paragraphs(generated_bytes):
+            txt = para["text"]
+            for marker in TECHNICAL_ARTIFACT_MARKERS:
+                if marker in txt and marker not in leaked:
+                    leaked.append(marker)
+        if leaked:
+            res.issues.append(Issue(
+                "TECHNICAL_ARTIFACT",
+                "تسرّبت عبارة تقنية غير مسموح بها داخل الوثيقة الرسمية",
+                items=leaked,
+            ))
+
+        if check_static_page_labels:
+            static_labels = detect_static_page_labels(generated_bytes)
+            if static_labels:
+                res.issues.append(Issue(
+                    "STATIC_PAGE_LABEL",
+                    "توجد تسميات ترقيم صفحات ثابتة قديمة داخل متن الوثيقة",
+                    severity="error" if require_index else "warning",
+                    items=[hit["text"] for hit in static_labels],
+                ))
     return res
 
 

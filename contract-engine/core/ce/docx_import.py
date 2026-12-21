@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any
 
-from . import editor_ops
+from . import docx_pagination, editor_ops
 
 MAX_ZIP_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_BYTES = 20 * 1024 * 1024
@@ -48,7 +48,13 @@ def _is_heading(p_el: ET.Element) -> bool:
     return bool(re.match(r"^(heading|titre|title|عنوان)[0-9_ -]*$", val))
 
 
-def parse_docx(payload: bytes, filename: str = "import.docx", current_markdown: str = "") -> dict[str, Any]:
+def parse_docx(
+    payload: bytes,
+    filename: str = "import.docx",
+    current_markdown: str = "",
+    *,
+    strip_static_page_labels: bool = False,
+) -> dict[str, Any]:
     if not payload:
         raise ValueError("ملف Word فارغ")
     if len(payload) > MAX_ZIP_BYTES:
@@ -97,15 +103,28 @@ def parse_docx(payload: bytes, filename: str = "import.docx", current_markdown: 
             warnings.append("تم رصد عناصر رسومية/أشكال داخل النص لا تُستورد.")
 
     clauses: list[dict[str, str]] = []
-    current_title = "النص المستورد"
+    current_title = ""
     current_lines: list[str] = []
+    detected_page_labels: list[str] = []
+    removed_page_labels: list[str] = []
+    had_unheaded_text = False
 
     def flush() -> None:
-        nonlocal current_lines
+        nonlocal current_lines, had_unheaded_text
         text = "\n".join(ln for ln in current_lines if ln.strip()).strip()
-        if text or clauses:
+        if text or current_title:
+            if not current_title and text:
+                had_unheaded_text = True
             clauses.append({"title": current_title, "body": text})
         current_lines = []
+
+    def append_line(txt: str) -> None:
+        if docx_pagination.is_static_page_label(txt):
+            detected_page_labels.append(txt)
+            if strip_static_page_labels:
+                removed_page_labels.append(txt)
+                return
+        current_lines.append(txt)
 
     for child in body:
         if child.tag == f"{W_NS}p":
@@ -113,21 +132,33 @@ def parse_docx(payload: bytes, filename: str = "import.docx", current_markdown: 
             if not txt:
                 continue
             if _is_heading(child) or txt.startswith("# "):
-                if current_lines:
+                if current_lines or current_title:
                     flush()
-                current_title = txt.lstrip("#").strip() or "بند مستورد"
+                # Never fabricate a technical placeholder heading for empty headings.
+                current_title = txt.lstrip("#").strip()
             else:
-                current_lines.append(txt)
+                append_line(txt)
         elif child.tag == f"{W_NS}tbl":
             for p_el in child.iter(f"{W_NS}p"):
                 txt = _paragraph_text(p_el)
                 if txt:
-                    current_lines.append(txt)
+                    append_line(txt)
 
-    if current_lines or not clauses:
+    if current_lines or current_title:
         flush()
 
-    markdown = editor_ops.serialize_clauses(clauses) if clauses else ""
+    if detected_page_labels:
+        if strip_static_page_labels:
+            warnings.append(
+                f"تمت إزالة {len(removed_page_labels)} تسمية ترقيم صفحات قديمة ثابتة من النص المستورد."
+            )
+        else:
+            warnings.append(
+                f"تم رصد {len(detected_page_labels)} تسمية ترقيم صفحات ثابتة داخل المتن "
+                "(يُفضّل حذفها ليعتمد الترقيم الديناميكي في التذييل)."
+            )
+
+    markdown = editor_ops.serialize_clauses(clauses, allow_untitled=True) if clauses else ""
     diff = editor_ops.structured_diff(current_markdown, markdown) if current_markdown else {
         "summary": {"added": len(clauses), "removed": 0, "modified": 0, "unchanged": 0},
         "items": [{"status": "added", "title": c["title"], "before": "", "after": c["body"]} for c in clauses],
@@ -139,4 +170,10 @@ def parse_docx(payload: bytes, filename: str = "import.docx", current_markdown: 
         "clause_count": len(clauses),
         "warnings": warnings,
         "diff": diff,
+        "metadata": {
+            "source_filename": filename,
+            "had_unheaded_text": had_unheaded_text,
+            "detected_page_labels": detected_page_labels,
+            "removed_page_labels": removed_page_labels,
+        },
     }

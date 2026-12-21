@@ -18,6 +18,9 @@ Technical design decisions:
     numeric fallback `{ IF { PAGE } > max_pages "{ PAGE }" "" }` beyond range.
   * Writes `<w:updateFields w:val="true"/>` in `word/settings.xml` so Word
     automatically refreshes fields on open / print / PDF export.
+  * IMPORTANT: The built-in Python field evaluator (`evaluate_word_fields`)
+    validates field syntax and structure ONLY — it does NOT replace actual
+    rendering verification inside Microsoft Word on Windows and/or LibreOffice.
   * Never mutates source templates on disk — operates strictly on DOCX bytes.
 """
 from __future__ import annotations
@@ -64,10 +67,25 @@ def _make_text_run(text: str, base_rpr: ET.Element | None = None) -> ET.Element:
     return r
 
 
+def _make_field_control_rpr(base_rpr: ET.Element | None = None) -> ET.Element:
+    """Copy base visual font/size styling for field control runs WITHOUT w:rtl.
+
+    Putting ``<w:rtl/>`` inside ``fldChar`` / ``instrText`` runs corrupts
+    bidirectional parsing of ``IF``, ``=``, ``<``, and quotes in Microsoft Word
+    and LibreOffice Writer. Keep RTL strictly on visible Arabic ``w:t`` runs.
+    """
+    rpr = copy.deepcopy(base_rpr) if base_rpr is not None else ET.Element(w("rPr"))
+    for tag in ("rtl", "cs"):
+        el = rpr.find(w(tag))
+        if el is not None:
+            rpr.remove(el)
+    return rpr
+
+
 def _make_fldchar_run(kind: str, base_rpr: ET.Element | None = None, *, dirty: bool = False) -> ET.Element:
     r = ET.Element(w("r"))
     if base_rpr is not None:
-        r.append(_make_rpr(base_rpr, rtl=True))
+        r.append(_make_field_control_rpr(base_rpr))
     fc = ET.SubElement(r, w("fldChar"))
     fc.set(w("fldCharType"), kind)
     if kind == "begin" and dirty:
@@ -78,7 +96,7 @@ def _make_fldchar_run(kind: str, base_rpr: ET.Element | None = None, *, dirty: b
 def _make_instr_run(instr: str, base_rpr: ET.Element | None = None) -> ET.Element:
     r = ET.Element(w("r"))
     if base_rpr is not None:
-        r.append(_make_rpr(base_rpr, rtl=True))
+        r.append(_make_field_control_rpr(base_rpr))
     it = ET.SubElement(r, w("instrText"))
     it.set(XML_SPACE, "preserve")
     it.text = instr
@@ -543,3 +561,91 @@ def apply_dynamic_pagination(
         "updated_footers": updated_footers,
         "update_fields_enabled": bool(updated_footers),
     }
+
+
+# --------------------------------------------------------------------------- #
+# Strict detector & opt-in cleaner for standalone legacy static page labels
+# --------------------------------------------------------------------------- #
+#: Matches ONLY a standalone paragraph whose ENTIRE trimmed text is a hardcoded
+#: Arabic page label (e.g. «الصفحة الثانية ../..», «الصفحة السادسة عشرة والأخيرة»,
+#: «الصفحة 2 ../..», or «1 من 1 صفحة»). Never matches legal sentences that merely
+#: mention the word «الصفحة».
+STATIC_PAGE_LABEL_RE = re.compile(
+    r"^(?:"
+    r"الصفحة\s+(?:[\u0621-\u064A]+\s+){1,5}(?:\.\./\.\.|والأخيرة|الأخيرة)"
+    r"|الصفحة\s+\d+\s*(?:\.\./\.\.|والأخيرة|الأخيرة|من\s+\d+)"
+    r"|\d+\s+من\s+\d+\s+صفحة"
+    r")$"
+)
+
+
+def is_static_page_label(text: str) -> bool:
+    """Return True iff ``text`` is an exact standalone legacy static page label."""
+    normalized = re.sub(r"\s+", " ", (text or "").strip())
+    return bool(normalized and STATIC_PAGE_LABEL_RE.fullmatch(normalized))
+
+
+def detect_static_page_labels(docx_bytes: bytes) -> list[dict[str, Any]]:
+    """Audit a DOCX for standalone hardcoded page labels inside body XML.
+
+    Skips paragraphs that contain active Word fields (``w:fldChar``/``w:fldSimple``)
+    so dynamic pagination footers are never mistaken for hardcoded text.
+    """
+    hits: list[dict[str, Any]] = []
+    zin = zipfile.ZipFile(io.BytesIO(docx_bytes))
+    if "word/document.xml" not in zf_names(zin):
+        return hits
+    root = parse_xml_preserving_ns(zin.read("word/document.xml"))
+    for idx, p in enumerate(root.iter(w("p"))):
+        if any(True for _ in p.iter(w("fldChar"))) or any(True for _ in p.iter(w("fldSimple"))):
+            continue
+        text = "".join(t.text or "" for t in p.iter(w("t"))).strip()
+        if is_static_page_label(text):
+            hits.append({"part": "word/document.xml", "paragraph_index": idx, "text": text})
+    return hits
+
+
+def zf_names(zin: zipfile.ZipFile) -> set[str]:
+    return set(zin.namelist())
+
+
+def strip_static_page_labels(docx_bytes: bytes) -> tuple[bytes, list[dict[str, Any]]]:
+    """Explicit opt-in removal of ONLY exact standalone static page-label paragraphs.
+
+    Never modifies paragraphs that contain Word fields or legal prose, and
+    returns ``(new_docx_bytes, removed_records)`` for complete auditability.
+    """
+    zin = zipfile.ZipFile(io.BytesIO(docx_bytes))
+    infos = zin.infolist()
+    removed: list[dict[str, Any]] = []
+    out_buf = io.BytesIO()
+    with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in infos:
+            data = zin.read(item.filename)
+            if item.filename == "word/document.xml":
+                root = parse_xml_preserving_ns(data)
+                para_index = 0
+                for parent in list(root.iter()):
+                    for child in list(parent):
+                        if child.tag != w("p"):
+                            continue
+                        cur_idx = para_index
+                        para_index += 1
+                        has_field = (
+                            any(True for _ in child.iter(w("fldChar")))
+                            or any(True for _ in child.iter(w("fldSimple")))
+                        )
+                        if has_field:
+                            continue
+                        text = "".join(t.text or "" for t in child.iter(w("t"))).strip()
+                        if is_static_page_label(text):
+                            parent.remove(child)
+                            removed.append({
+                                "part": item.filename,
+                                "paragraph_index": cur_idx,
+                                "text": text,
+                            })
+                data = serialize_xml(root)
+            zout.writestr(item, data)
+    return out_buf.getvalue(), removed
+

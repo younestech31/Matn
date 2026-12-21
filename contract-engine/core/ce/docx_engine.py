@@ -100,6 +100,24 @@ def serialize_xml(root: ET.Element) -> bytes:
 
 TEXT_PARTS = re.compile(r"^word/(document|header\d*|footer\d*)\.xml$")
 
+#: Paragraph-level markup tags that are transparent to token re-assembly
+#: (preserved untouched in XML, never flush the contiguous text segment).
+_PARA_TRANSPARENT_TAGS = frozenset({
+    w("pPr"),
+    w("proofErr"),
+    w("bookmarkStart"), w("bookmarkEnd"),
+    w("permStart"), w("permEnd"),
+    w("commentRangeStart"), w("commentRangeEnd"),
+})
+
+#: Run-level markup tags that are transparent to token re-assembly
+#: (preserved untouched in XML, never flush the contiguous text segment).
+_RUN_TRANSPARENT_TAGS = frozenset({
+    w("rPr"),
+    w("lastRenderedPageBreak"),
+    w("proofErr"),
+})
+
 #: Run-level children that act as structural barriers for token re-assembly.
 _RUN_BARRIER_TAGS = frozenset({
     w("tab"), w("br"), w("cr"), w("noBreakHyphen"), w("softHyphen"),
@@ -110,7 +128,7 @@ _RUN_BARRIER_TAGS = frozenset({
 
 #: Paragraph-level children that act as structural barriers between runs.
 _PARA_BARRIER_TAGS = frozenset({
-    w("fldSimple"), w("hyperlink"), w("bookmarkStart"), w("bookmarkEnd"),
+    w("fldSimple"), w("hyperlink"),
     w("ins"), w("del"), w("moveFrom"), w("moveTo"),
     w("oMath"), w("oMathPara"), w("sdt"),
 })
@@ -226,7 +244,9 @@ def _editable_text_segments(p: ET.Element) -> list[list[tuple[ET.Element, ET.Ele
 
     for child in p:
         tag = child.tag
-        if tag == w("pPr"):
+        if tag in _PARA_TRANSPARENT_TAGS:
+            # Proofing marks (w:proofErr), bookmarks, and properties must never
+            # split a token across runs; keep them intact in the XML tree.
             continue
         if tag in _PARA_BARRIER_TAGS:
             flush()
@@ -237,7 +257,7 @@ def _editable_text_segments(p: ET.Element) -> list[list[tuple[ET.Element, ET.Ele
 
         for node in child:
             ntag = node.tag
-            if ntag == w("rPr"):
+            if ntag in _RUN_TRANSPARENT_TAGS:
                 continue
             if ntag == w("fldChar"):
                 ftype = node.get(w("fldCharType"), "")
@@ -727,3 +747,50 @@ def template_tokens(template_bytes: bytes) -> dict:
     inventory["names"] = sorted({t.name for t in scan("".join(inventory["tokens"])).tokens
                                  if not t.is_control})
     return inventory
+
+
+def rendered_text_tokens(docx_bytes: bytes) -> dict[str, list[str]]:
+    """Inspect a rendered DOCX for ANY surviving visible ``${...}`` or ``[...]`` tokens.
+
+    Reads every editable text segment across ``document.xml``, headers, and
+    footers (skipping Word field instruction text ``w:instrText`` so real
+    ``PAGE`` / ``NUMPAGES`` / ``IF`` fields never cause false positives).
+    """
+    dollar_tokens: set[str] = set()
+    bracket_vars: set[str] = set()
+    zin = zipfile.ZipFile(io.BytesIO(docx_bytes))
+    for name in zin.namelist():
+        if not TEXT_PARTS.match(name):
+            continue
+        root = parse_xml_preserving_ns(zin.read(name))
+        for p in root.iter(w("p")):
+            for seg_nodes in _editable_text_segments(p):
+                joined = "".join(tnode.text or "" for _run, tnode in seg_nodes)
+                if not joined:
+                    continue
+                for tok in scan(joined).tokens:
+                    if tok.syntax == "primary":
+                        dollar_tokens.add(tok.raw)
+                    else:
+                        bracket_vars.add(tok.raw)
+    return {
+        "dollar_tokens": sorted(dollar_tokens),
+        "bracket_vars": sorted(bracket_vars),
+    }
+
+
+def rendered_paragraphs(docx_bytes: bytes) -> list[dict[str, Any]]:
+    """Return visible text of every paragraph across document, headers, and footers."""
+    out: list[dict[str, Any]] = []
+    zin = zipfile.ZipFile(io.BytesIO(docx_bytes))
+    for name in sorted(n for n in zin.namelist() if TEXT_PARTS.match(n)):
+        root = parse_xml_preserving_ns(zin.read(name))
+        for idx, p in enumerate(root.iter(w("p"))):
+            text = "".join(
+                tnode.text or ""
+                for seg in _editable_text_segments(p)
+                for _run, tnode in seg
+            )
+            out.append({"part": name, "paragraph_index": idx, "text": text})
+    return out
+

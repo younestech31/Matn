@@ -186,13 +186,18 @@ class ApprovalServiceMixin:
         render_unresolved: list[str] = []
         render_empty: list[str] = []
         if draft:
-            _, report = self.render_preview(depot_id, mode="official")
+            payload, report = self.render_preview(depot_id, mode="official")
             render_res = validate_render(
                 report,
+                payload,
                 require_index=bool(acte),
                 require_signing_date=bool(signing["date"]),
             )
-            render_unresolved = render_res.items_of("UNRESOLVED_TOKEN")
+            render_unresolved = sorted(set(
+                render_res.items_of("UNRESOLVED_TOKEN")
+                + render_res.items_of("LEFTOVER_TOKEN")
+                + render_res.items_of("TECHNICAL_ARTIFACT")
+            ))
             render_empty = render_res.items_of("EMPTY_CRITICAL")
         typed = self.validate_variables(depot_id) if draft else {"errors": []}
         attachments = self.verify_attachments(depot_id)

@@ -430,8 +430,21 @@ class DraftServiceMixin:
         }
 
     # ---------------------------------------------------------------- library
-    def install_library(self) -> library.InstallResult:
-        return library.install(self.db, self.source_dir, self.lib_dir, self.templates)
+    def install_library(self, *, allow_legacy_reference: bool | None = None) -> library.InstallResult:
+        import os
+
+        allow_legacy = (
+            os.environ.get("CE_ALLOW_LEGACY_TEMPLATES", "0").strip().lower() in ("1", "true", "yes")
+            if allow_legacy_reference is None
+            else bool(allow_legacy_reference)
+        )
+        return library.install(
+            self.db,
+            self.source_dir,
+            self.lib_dir,
+            self.templates,
+            allow_legacy_reference=allow_legacy,
+        )
 
     def parity(self) -> dict:
         return library.parity_report(self.templates, self.source_dir, self.lib_dir)

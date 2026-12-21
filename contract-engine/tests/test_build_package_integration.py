@@ -140,9 +140,24 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
             self.assertTrue(manifest["runtime_included"])
             self.assertEqual(manifest["template_policy"], "matn-independent")
             self.assertFalse(manifest["legacy_reference_bundled"])
+            self.assertTrue(manifest["matn_templates_present"])
+            self.assertTrue(manifest["template_library_complete"])
             self.assertEqual(manifest["matn_templates"]["count"], 1)
             self.assertIn("contract-engine.tar.gz", report["archives"])
             self.assertIn("contract-engine.zip", report["archives"])
+
+            # Verify commercial build REFUSES when zero Matn-owned templates exist.
+            empty_matn = base / "empty_matn"
+            empty_matn.mkdir()
+            old_root, old_tpl, old_matn = bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR
+            try:
+                bp.ROOT = ce
+                bp.TEMPLATES_DIR = legacy_dir
+                bp.MATN_TEMPLATES_DIR = empty_matn
+                with self.assertRaises(SystemExit):
+                    bp.build(base / "dist_empty")
+            finally:
+                bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR = old_root, old_tpl, old_matn
 
             for archive_name in ("contract-engine.tar.gz", "contract-engine.zip"):
                 archive_path = out_dir / archive_name

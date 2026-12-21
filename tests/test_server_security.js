@@ -8,6 +8,8 @@ const path = require('node:path');
 const { createMatnServer, ALLOWED_CE_METHODS } = require('../server');
 
 async function startTempServer(opts = {}) {
+  const prevLegacy = process.env.CE_ALLOW_LEGACY_TEMPLATES;
+  process.env.CE_ALLOW_LEGACY_TEMPLATES = '1';
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-srv-test-'));
   const srv = createMatnServer({
     dataDir: tmpDir,
@@ -26,6 +28,8 @@ async function startTempServer(opts = {}) {
       srv.closeBridge();
       await new Promise((resolve) => httpServer.close(resolve));
       fs.rmSync(tmpDir, { recursive: true, force: true });
+      if (prevLegacy === undefined) delete process.env.CE_ALLOW_LEGACY_TEMPLATES;
+      else process.env.CE_ALLOW_LEGACY_TEMPLATES = prevLegacy;
     },
   };
 }

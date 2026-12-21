@@ -144,14 +144,16 @@ def stage(
     out: pathlib.Path,
     *,
     include_legacy_reference: bool = False,
+    allow_empty_templates: bool = False,
 ) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
-    """نسخة HEAD في مجلد مؤقت + قوالب مَتْن المستقلة (إن وُجدت) + الواجهة الموحّدة + الـmanifest.
+    """نسخة HEAD في مجلد مؤقت + قوالب مَتْن المستقلة + الواجهة الموحّدة + الـmanifest.
 
     السياسة الافتراضية للحزم التجارية:
       * **لا تُشترَط** القوالب المرجعية الـ17 المستخرجة سابقًا لبناء الحزمة.
       * **يُستبعَد** ``assets/templates/source/`` من الحزم التجارية افتراضيًا
         (ويُتاح فقط داخليًا عبر ``--include-legacy-reference`` لأغراض التشخيص).
-      * تُدرَج قوالب مَتْن المملوكة (``assets/templates/matn/``) تلقائيًا عند توفّرها.
+      * تُدرَج قوالب مَتْن المملوكة (``assets/templates/matn/``) تلقائيًا عند توفّرها،
+        ويُرفَض بناء حزمة تجارية بلا قوالب مَتْن إلا مع ``--allow-empty-templates``.
     """
     stage_dir = out / "stage" / PREFIX
     if stage_dir.parent.exists():
@@ -204,6 +206,13 @@ def stage(
             legacy_entries = templates["entries"]
             legacy_bundled = bool(legacy_entries)
 
+    if not include_legacy_reference and not allow_empty_templates and matn_manifest["files"] == 0:
+        raise SystemExit(
+            "مرفوض: لا توجد قوالب مَتْن مملوكة داخل assets/templates/matn/ — "
+            "لا تُبنى حزمة تجارية فارغة من القوالب. "
+            "(أضف قوالب مَتْن مع manifest_matn.json، أو مرّر --allow-empty-templates للتطوير فقط)"
+        )
+
     files = {}
     for path in sorted(stage_dir.rglob("*")):
         if path.is_file():
@@ -222,6 +231,8 @@ def stage(
         "files": files,
         "template_policy": "matn-independent",
         "legacy_reference_bundled": legacy_bundled,
+        "matn_templates_present": matn_manifest["files"] > 0,
+        "template_library_complete": matn_manifest["files"] > 0 and not legacy_bundled and matn_manifest["ok"],
         "matn_templates": {
             "count": matn_manifest["files"],
             "sha256": {k: v["sha256"] for k, v in matn_manifest["entries"].items()},
@@ -309,10 +320,19 @@ def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
             zf.writestr(info, path.read_bytes())
 
 
-def build(out_dir: pathlib.Path, *, include_legacy_reference: bool = False) -> dict:
+def build(
+    out_dir: pathlib.Path,
+    *,
+    include_legacy_reference: bool = False,
+    allow_empty_templates: bool = False,
+) -> dict:
     refuse_dirty_tree()
     out_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir, staged_modes = stage(out_dir, include_legacy_reference=include_legacy_reference)
+    stage_dir, staged_modes = stage(
+        out_dir,
+        include_legacy_reference=include_legacy_reference,
+        allow_empty_templates=allow_empty_templates,
+    )
     tar_path = out_dir / f"{PREFIX}.tar.gz"
     zip_path = out_dir / f"{PREFIX}.zip"
     epoch = source_date_epoch()
@@ -356,10 +376,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="للتشخيص الداخلي فقط: تضمين القوالب المرجعية المستخرجة (مستبعدة افتراضيًا من الحزم التجارية)",
     )
+    parser.add_argument(
+        "--allow-empty-templates",
+        action="store_true",
+        help="للتطوير/CI فقط: السماح ببناء حزمة دون قوالب مَتْن مملوكة",
+    )
     args = parser.parse_args(argv)
     report = build(
         pathlib.Path(args.out),
         include_legacy_reference=args.include_legacy_reference,
+        allow_empty_templates=args.allow_empty_templates,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

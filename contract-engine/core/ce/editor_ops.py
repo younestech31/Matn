@@ -22,12 +22,17 @@ ALIGN_VALUES = ("right", "center", "left", "justify")
 RULE_OPS = ("nonempty", "empty", "eq", "neq", "gt", "gte", "lt", "lte")
 
 
-def serialize_clauses(clauses: list[dict[str, Any]]) -> str:
+def serialize_clauses(clauses: list[dict[str, Any]], *, allow_untitled: bool = False) -> str:
     """Serialize ordered clause dicts back into clean contract-engine Markdown."""
     blocks: list[str] = []
     for clause in clauses:
-        title = (str(clause.get("title") or "").replace("\n", " ").strip()) or "بند جديد"
+        raw_title = str(clause.get("title") or "").replace("\n", " ").strip()
         body = str(clause.get("body") or "").strip("\n")
+        if not raw_title and allow_untitled:
+            if body:
+                blocks.append(body)
+            continue
+        title = raw_title or "بند جديد"
         if body:
             blocks.append(f"# {title}\n{body}")
         else:

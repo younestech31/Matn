@@ -97,6 +97,7 @@ class UnifiedWebE2ETest(unittest.TestCase):
             env["CE_DATA_DIR"] = str(data_dir)
             env["MATN_DEMO_MODE"] = "0"
             env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
+            env.setdefault("CE_ALLOW_LEGACY_TEMPLATES", "1")
             env["CE_KDF_ITERATIONS"] = "1200"
 
             proc = subprocess.Popen(

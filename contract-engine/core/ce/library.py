@@ -144,9 +144,12 @@ def load_matn_manifest(matn_dir: pathlib.Path) -> dict:
 
 def install(db, source_dir: pathlib.Path, lib_dir: pathlib.Path,
             template_repo, *, matn_dir: pathlib.Path | None = None,
-            allow_legacy_reference: bool = True) -> InstallResult:
-    """Install templates into ``lib_dir``, preferring Matn-owned templates over legacy reference.
+            allow_legacy_reference: bool = False) -> InstallResult:
+    """Install Matn-owned templates into ``lib_dir`` (no silent legacy fallback).
 
+    By default ``allow_legacy_reference=False`` so legacy reference-extracted
+    files under ``assets/templates/source/`` are NEVER installed silently.
+    Callers running legacy-parity diagnostics must opt in explicitly.
     Never fabricates missing templates and verifies SHA-256 against the active manifest.
     """
     source_dir = pathlib.Path(source_dir)
@@ -253,10 +256,14 @@ def registry_report(source_dir: pathlib.Path, *, matn_dir: pathlib.Path | None =
             "clause_mode": recipe.clause_mode,
             "pagination_policy": recipe.pagination_policy,
         })
+    missing_matn_keys = [r["key"] for r in rows if r["origin"] != "matn_owned"]
     return {
         "total_doc_types": len(DOC_TYPES),
         "counts": counts,
+        "matn_templates_present": counts["matn_owned"] > 0,
         "commercial_package_ready": counts["legacy_reference"] == 0 and counts["matn_owned"] > 0,
+        "independence_complete": counts["matn_owned"] == len(DOC_TYPES) and counts["legacy_reference"] == 0,
+        "missing_matn_keys": missing_matn_keys,
         "rows": rows,
     }
 

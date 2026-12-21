@@ -20,26 +20,32 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CE_ROOT = ROOT / "contract-engine"
 sys.path.insert(0, str(CE_ROOT / "core"))
 
-from ce import letters, library, recipes  # noqa: E402
+from ce import docx_import, letters, library, recipes  # noqa: E402
 from ce.db import Database  # noqa: E402
 from ce.docx_engine import (  # noqa: E402
     MergeContext,
+    RenderReport,
     normalize_template,
     paragraph_text,
     render,
+    rendered_text_tokens,
     template_tokens,
     w,
 )
 from ce.docx_pagination import (  # noqa: E402
     apply_dynamic_pagination,
     build_pagination_paragraph,
+    detect_static_page_labels,
     evaluate_word_fields,
     field_nesting_depth,
     inspect_template_layout,
+    is_static_page_label,
+    strip_static_page_labels,
 )
 from ce.repos import TemplateRepo  # noqa: E402
 from ce.services.export_service import ExportServiceMixin  # noqa: E402
 from ce.services.common import EngineError  # noqa: E402
+from ce.validation import validate_render  # noqa: E402
 
 
 CONTENT_TYPES_XML = (
@@ -275,6 +281,10 @@ class DocxOOXMLPreservationTest(unittest.TestCase):
             )
             rendered, report = render(raw, ctx, [{"title": "بند", "body": "نص"}])
             self.assertEqual(report.unresolved, [], f"{key}: unresolved {report.unresolved}")
+            # Post-render scan must find ZERO leftover ${...} or [...] tokens across ALL 17 templates
+            # (catches tokens split by w:proofErr, w:lastRenderedPageBreak, bookmarks, etc.).
+            leftover = rendered_text_tokens(rendered)
+            self.assertEqual(leftover["dollar_tokens"], [], f"{key}: leftover {leftover['dollar_tokens']}")
             after_render = _node_counts(rendered, skip_control_markers=False)
             for metric in ("run_tabs", "tab_stops", "br", "fld"):
                 self.assertGreaterEqual(after_render[metric], before_render[metric], f"{key}:{metric}")
@@ -285,6 +295,37 @@ class DocxOOXMLPreservationTest(unittest.TestCase):
             normalized, _findings = normalize_template(raw)
             after_norm = _node_counts(normalized, skip_control_markers=False)
             self.assertEqual(after_norm, before_norm, f"{key}: normalize_template altered OOXML counts")
+
+    def test_proof_err_and_last_rendered_page_break_do_not_break_tokens(self) -> None:
+        body = (
+            '<w:p>'
+            '<w:r><w:rPr><w:rtl/></w:rPr><w:t>${</w:t></w:r>'
+            '<w:proofErr w:type="spellStart"/>'
+            '<w:r><w:lastRenderedPageBreak/><w:t>tasjil_acte</w:t></w:r>'
+            '<w:proofErr w:type="spellEnd"/>'
+            '<w:r><w:rPr><w:rtl/></w:rPr><w:t>}</w:t></w:r>'
+            '<w:r><w:tab/></w:r>'
+            '</w:p>'
+            '<w:sectPr/>'
+        )
+        raw = make_custom_docx(body)
+        ctx = MergeContext(values={"tasjil_acte": "مسجل تحت رقم 12/2026"})
+        out, report = render(raw, ctx)
+        self.assertTrue(report.ok, report.summary())
+        root = doc_root(out)
+        # Token replaced cleanly AND proofErr + lastRenderedPageBreak + tab preserved intact.
+        self.assertEqual(rendered_text_tokens(out)["dollar_tokens"], [])
+        self.assertEqual(paragraph_text(next(root.iter(w("p")))), "مسجل تحت رقم 12/2026")
+        self.assertEqual(len(list(root.iter(w("proofErr")))), 2)
+        self.assertEqual(len(list(root.iter(w("lastRenderedPageBreak")))), 1)
+        self.assertEqual(len(list(root.iter(w("tab")))), 1)
+
+        # normalize_template also re-assembles proofErr-split tokens cleanly.
+        norm, findings = normalize_template(raw)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["split_tokens"], 1)
+        norm_texts = [t.text or "" for t in doc_root(norm).iter(w("t"))]
+        self.assertIn("${tasjil_acte}", norm_texts)
 
 
 class ArabicFeminineOrdinalPaginationTest(unittest.TestCase):
@@ -438,6 +479,109 @@ class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
                 self.assertEqual(acte_row["version"], "2.0")
             finally:
                 db.conn.close()
+
+    def test_library_install_defaults_to_strict_no_legacy_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            source_dir = base / "source"
+            matn_dir = base / "matn"
+            lib_dir = base / "lib"
+            source_dir.mkdir()
+            matn_dir.mkdir()
+            (source_dir / "acte.docx").write_bytes(b"legacy-acte")
+
+            db = Database(base / "strict.db")
+            try:
+                repo = TemplateRepo(db)
+                res = library.install(db, source_dir, lib_dir, repo, matn_dir=matn_dir)
+                self.assertEqual(res.installed, 0)
+                self.assertFalse((lib_dir / "acte.docx").exists())
+                rep = library.registry_report(source_dir, matn_dir=matn_dir)
+                self.assertFalse(rep["matn_templates_present"])
+                self.assertFalse(rep["commercial_package_ready"])
+                self.assertFalse(rep["independence_complete"])
+            finally:
+                db.conn.close()
+
+    def test_pagination_field_control_and_instr_runs_have_no_rtl(self) -> None:
+        base_rpr = ET.fromstring(
+            '<w:rPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:rFonts w:cs="Arial"/><w:rtl/><w:cs/><w:sz w:val="20"/>'
+            '</w:rPr>'
+        )
+        p = build_pagination_paragraph(max_pages=5, base_rpr=base_rpr)
+        instr_runs = 0
+        fldchar_runs = 0
+        text_runs = 0
+        for r in p.findall(w("r")):
+            rpr = r.find(w("rPr"))
+            has_rtl = rpr is not None and rpr.find(w("rtl")) is not None
+            if r.find(w("instrText")) is not None:
+                instr_runs += 1
+                self.assertFalse(has_rtl, "w:instrText run must NOT carry w:rtl")
+            elif r.find(w("fldChar")) is not None:
+                fldchar_runs += 1
+                self.assertFalse(has_rtl, "w:fldChar run must NOT carry w:rtl")
+            elif r.find(w("t")) is not None:
+                text_runs += 1
+                self.assertTrue(has_rtl, "visible Arabic w:t run must keep w:rtl")
+        self.assertGreater(instr_runs, 0)
+        self.assertGreater(fldchar_runs, 0)
+        self.assertGreater(text_runs, 0)
+
+    def test_validate_render_blocks_leftover_tokens_artifacts_and_static_page_labels(self) -> None:
+        # 1. Leftover ${tasjil_acte} MUST fail even if report.unresolved is empty!
+        raw_tok = make_custom_docx('<w:p><w:r><w:t>ختام: ${tasjil_acte}</w:t></w:r></w:p><w:sectPr/>')
+        res = validate_render(RenderReport(), raw_tok, require_index=True)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.items_of("LEFTOVER_TOKEN"), ["${tasjil_acte}"])
+
+        # 2. Technical importer marker MUST fail official export.
+        raw_art = make_custom_docx('<w:p><w:r><w:t>النص المستورد</w:t></w:r></w:p><w:sectPr/>')
+        res_art = validate_render(RenderReport(), raw_art, require_index=True)
+        self.assertFalse(res_art.ok)
+        self.assertIn("النص المستورد", res_art.items_of("TECHNICAL_ARTIFACT"))
+
+        # 3. Standalone legacy static page label MUST fail official export,
+        #    while normal legal prose mentioning «الصفحة» MUST pass!
+        self.assertTrue(is_static_page_label("الصفحة الثانية ../.."))
+        self.assertTrue(is_static_page_label("الصفحة الرابعة عشرة ../.."))
+        self.assertTrue(is_static_page_label("الصفحة السادسة عشرة والأخيرة"))
+        self.assertFalse(is_static_page_label("كما ورد في الصفحة الأولى من دفتر الشروط."))
+
+        raw_pag = make_custom_docx(
+            '<w:p><w:r><w:t>كما ورد في الصفحة الأولى من دفتر الشروط.</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>الصفحة السادسة عشرة والأخيرة</w:t></w:r></w:p>'
+            '<w:sectPr/>'
+        )
+        res_pag = validate_render(RenderReport(), raw_pag, require_index=True)
+        self.assertFalse(res_pag.ok)
+        self.assertEqual(res_pag.items_of("STATIC_PAGE_LABEL"), ["الصفحة السادسة عشرة والأخيرة"])
+        self.assertEqual(len(detect_static_page_labels(raw_pag)), 1)
+
+        cleaned, removed = strip_static_page_labels(raw_pag)
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(removed[0]["text"], "الصفحة السادسة عشرة والأخيرة")
+        self.assertTrue(validate_render(RenderReport(), cleaned, require_index=True).ok)
+
+    def test_docx_import_omits_technical_headings_and_flags_static_page_labels(self) -> None:
+        raw = make_custom_docx(
+            '<w:p><w:r><w:t>حضر أمامنا البائع والمشتري.</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>الصفحة الثانية ../..</w:t></w:r></w:p>'
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>الثمن</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>اتفق الطرفان على مبلغ [الثمن].</w:t></w:r></w:p>'
+            '<w:sectPr/>'
+        )
+        imported = docx_import.parse_docx(raw, filename="contract.docx")
+        self.assertNotIn("النص المستورد", imported["markdown"])
+        self.assertNotIn("بند مستورد", imported["markdown"])
+        self.assertTrue(imported["metadata"]["had_unheaded_text"])
+        self.assertEqual(imported["metadata"]["detected_page_labels"], ["الصفحة الثانية ../.."])
+        self.assertTrue(any("ترقيم" in w for w in imported["warnings"]))
+
+        stripped = docx_import.parse_docx(raw, filename="contract.docx", strip_static_page_labels=True)
+        self.assertNotIn("الصفحة الثانية ../..", stripped["markdown"])
+        self.assertEqual(stripped["metadata"]["removed_page_labels"], ["الصفحة الثانية ../.."])
 
     def test_pdf_policy_rejects_fallback_for_official_only(self) -> None:
         class _DummyFiles:
