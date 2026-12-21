@@ -25,9 +25,9 @@ async function startTempServer(opts = {}) {
     baseUrl,
     tmpDir,
     close: async () => {
-      srv.closeBridge();
+      await srv.closeBridge();
       await new Promise((resolve) => httpServer.close(resolve));
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       if (prevLegacy === undefined) delete process.env.CE_ALLOW_LEGACY_TEMPLATES;
       else process.env.CE_ALLOW_LEGACY_TEMPLATES = prevLegacy;
     },
