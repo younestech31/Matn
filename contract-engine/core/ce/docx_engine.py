@@ -38,14 +38,82 @@ from .tokens import (EACH_RE, IF_RE, IFNOT_RE, REQ_RE, MergeContext, Token,
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-ET.register_namespace("w", W_NS)
+
+_STANDARD_OOXML_NS: dict[str, str] = {
+    "w": W_NS,
+    "wpc": "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "o": "urn:schemas-microsoft-com:office:office",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
+    "v": "urn:schemas-microsoft-com:vml",
+    "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "wp14": "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing",
+    "w10": "urn:schemas-microsoft-com:office:word",
+    "w14": "http://schemas.microsoft.com/office/word/2010/wordml",
+    "w15": "http://schemas.microsoft.com/office/word/2012/wordml",
+    "w16": "http://schemas.microsoft.com/office/word/2018/wordml",
+    "w16cid": "http://schemas.microsoft.com/office/word/2016/wordml/cid",
+    "w16se": "http://schemas.microsoft.com/office/word/2015/wordml/symex",
+    "w16sdtdh": "http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash",
+    "sl": "http://schemas.openxmlformats.org/schemaLibrary/2006/main",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "wps": "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "wpg": "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+    "cx": "http://schemas.microsoft.com/office/drawing/2014/chartex",
+    "cx1": "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+    "cx2": "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex",
+    "cx3": "http://schemas.microsoft.com/office/drawing/2016/5/9/chartex",
+    "cx4": "http://schemas.microsoft.com/office/drawing/2016/5/10/chartex",
+    "cx5": "http://schemas.microsoft.com/office/drawing/2016/5/11/chartex",
+    "cx6": "http://schemas.microsoft.com/office/drawing/2016/5/12/chartex",
+    "cx7": "http://schemas.microsoft.com/office/drawing/2016/5/13/chartex",
+    "cx8": "http://schemas.microsoft.com/office/drawing/2016/5/14/chartex",
+    "aink": "http://schemas.microsoft.com/office/drawing/2016/ink",
+    "am3d": "http://schemas.microsoft.com/office/drawing/2017/model3d",
+}
+for _prefix, _uri in _STANDARD_OOXML_NS.items():
+    ET.register_namespace(_prefix, _uri)
 
 
 def w(tag: str) -> str:
     return f"{{{W_NS}}}{tag}"
 
 
+def parse_xml_preserving_ns(data: bytes) -> ET.Element:
+    """Parse an OOXML part while registering all source namespace prefixes."""
+    for event, elem in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
+        prefix, uri = elem
+        if prefix and uri:
+            try:
+                ET.register_namespace(prefix, uri)
+            except ValueError:
+                pass
+    return ET.fromstring(data)
+
+
+def serialize_xml(root: ET.Element) -> bytes:
+    """Serialize an OOXML element tree cleanly with UTF-8 XML declaration."""
+    return ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+
+
 TEXT_PARTS = re.compile(r"^word/(document|header\d*|footer\d*)\.xml$")
+
+#: Run-level children that act as structural barriers for token re-assembly.
+_RUN_BARRIER_TAGS = frozenset({
+    w("tab"), w("br"), w("cr"), w("noBreakHyphen"), w("softHyphen"),
+    w("fldChar"), w("instrText"), w("delInstrText"),
+    w("drawing"), w("pict"), w("object"), w("sym"),
+    w("footnoteReference"), w("endnoteReference"), w("commentReference"),
+})
+
+#: Paragraph-level children that act as structural barriers between runs.
+_PARA_BARRIER_TAGS = frozenset({
+    w("fldSimple"), w("hyperlink"), w("bookmarkStart"), w("bookmarkEnd"),
+    w("ins"), w("del"), w("moveFrom"), w("moveTo"),
+    w("oMath"), w("oMathPara"), w("sdt"),
+})
 
 
 class MergeError(Exception):
@@ -103,25 +171,33 @@ class RenderReport:
 
 
 # --------------------------------------------------------------------------- #
-# paragraph helpers
+# paragraph helpers (node-level, field-aware, barrier-preserving)
 # --------------------------------------------------------------------------- #
 def paragraph_text(p: ET.Element) -> str:
     """Joined text of every ``w:t`` inside the paragraph (runs re-assembled)."""
     return "".join(t.text or "" for t in p.iter(w("t")))
 
 
+def _set_tnode_text(tnode: ET.Element, text: str) -> None:
+    """Write text to a single ``w:t`` element, maintaining ``xml:space`` accurately."""
+    tnode.text = text
+    if text and text != text.strip():
+        tnode.set(XML_SPACE, "preserve")
+    elif XML_SPACE in tnode.attrib:
+        del tnode.attrib[XML_SPACE]
+
+
 def _set_run_text(run: ET.Element, text: str) -> None:
-    tnodes = list(run.iter(w("t")))
+    """Legacy single-run text setter preserving non-text siblings inside ``w:r``."""
+    tnodes = run.findall(w("t"))
     if not tnodes:
         if text == "":
             return
         t = ET.SubElement(run, w("t"))
         tnodes = [t]
-    tnodes[0].text = text
-    if text != text.strip():
-        tnodes[0].set(XML_SPACE, "preserve")
+    _set_tnode_text(tnodes[0], text)
     for extra in tnodes[1:]:
-        extra.text = ""
+        _set_tnode_text(extra, "")
 
 
 def _paragraph_runs(p: ET.Element) -> list[ET.Element]:
@@ -129,113 +205,182 @@ def _paragraph_runs(p: ET.Element) -> list[ET.Element]:
     return [r for r in p.findall(w("r"))]
 
 
-def replace_in_paragraph(p: ET.Element, text_map: dict[str, str],
-                         context: MergeContext, report: RenderReport, part: str,
-                         only: set[str] | None = None) -> None:
-    """Replace tokens inside one paragraph, preserving run formatting.
+def _editable_text_segments(p: ET.Element) -> list[list[tuple[ET.Element, ET.Element]]]:
+    """Return contiguous editable ``(run, w:t)`` segments within a paragraph.
 
-    ``text_map`` maps token name → literal replacement (used by the control
-    layer for ``titre``/``clause``/``item``). Remaining tokens are resolved
-    through ``context``.
+    Strictly skips text inside active Word complex field instructions
+    (``begin .. separate``) and starts a new segment across any non-text
+    barrier (``w:tab``, ``w:br``, ``w:fldChar``, ``w:instrText``,
+    ``w:fldSimple``, ``w:hyperlink``, drawings, bookmarks, etc.) so
+    token replacement and normalization can never delete or cross those elements.
     """
-    runs = _paragraph_runs(p)
-    if not runs:
-        return
-    texts = []
-    for r in runs:
-        texts.append("".join(t.text or "" for t in r.findall(w("t"))))
-    joined = "".join(texts)
-    if not joined:
-        return
+    segments: list[list[tuple[ET.Element, ET.Element]]] = []
+    current: list[tuple[ET.Element, ET.Element]] = []
+    field_stack: list[str] = []  # tracks 'instr' | 'result' per active nested field
 
-    report_scan = scan(joined)
-    if not report_scan.tokens:
-        return
+    def flush() -> None:
+        nonlocal current
+        if current:
+            segments.append(current)
+            current = []
 
-    # char offset -> (run index, offset in run)
+    for child in p:
+        tag = child.tag
+        if tag == w("pPr"):
+            continue
+        if tag in _PARA_BARRIER_TAGS:
+            flush()
+            continue
+        if tag != w("r"):
+            flush()
+            continue
+
+        for node in child:
+            ntag = node.tag
+            if ntag == w("rPr"):
+                continue
+            if ntag == w("fldChar"):
+                ftype = node.get(w("fldCharType"), "")
+                flush()
+                if ftype == "begin":
+                    field_stack.append("instr")
+                elif ftype == "separate" and field_stack:
+                    field_stack[-1] = "result"
+                elif ftype == "end" and field_stack:
+                    field_stack.pop()
+                continue
+            if ntag in _RUN_BARRIER_TAGS:
+                flush()
+                continue
+            if ntag == w("t"):
+                if "instr" in field_stack:
+                    # Never edit or match tokens inside a Word field instruction.
+                    flush()
+                    continue
+                current.append((child, node))
+            else:
+                # Unknown non-text run child: treat as a safe barrier.
+                flush()
+    flush()
+    return segments
+
+
+def _segment_bounds(texts: list[str]) -> list[tuple[int, int]]:
     bounds: list[tuple[int, int]] = []
     cursor = 0
     for t in texts:
         bounds.append((cursor, cursor + len(t)))
         cursor += len(t)
+    return bounds
 
-    def locate(pos: int) -> tuple[int, int]:
-        for idx, (s, e) in enumerate(bounds):
-            if s <= pos < e or (pos == e and idx == len(bounds) - 1):
-                return idx, pos - s
-        return len(bounds) - 1, len(texts[-1])
 
-    replacements: list[tuple[int, int, str]] = []
-    for tok in report_scan.tokens:
-        if only is not None and tok.name not in only and tok.filters == []:
-            continue
-        if tok.name in text_map:
-            replacements.append((tok.start, tok.end, text_map[tok.name]))
-            continue
-        if tok.is_control:
-            report.add("STRAY_CONTROL",
-                       f"control marker {tok.raw} is outside any valid block/if/each",
-                       severity="error", token=tok.raw, part=part)
-            continue
-        if tok.name in text_map:
-            replacements.append((tok.start, tok.end, text_map[tok.name]))
-            continue
-        res = context.resolve(tok)
-        if res.source == "unresolved":
-            report.add("UNRESOLVED_TOKEN",
-                       f"token {tok.raw} could not be resolved ({tok.syntax})",
-                       severity="error", token=tok.raw, part=part)
-            report.unresolved.append(tok.name)
-            continue
-        if res.source == "context" and res.note == "empty-value":
-            report.add("EMPTY_VALUE", f"token {tok.raw} resolved to an empty value",
-                       severity="warning", token=tok.raw, part=part)
-            report.empty.append(tok.name)
-        report.resolved += 1
-        report.by_source[res.source] = report.by_source.get(res.source, 0) + 1
-        replacements.append((tok.start, tok.end, str(res.value)))
+def _locate_offset(bounds: list[tuple[int, int]], texts: list[str], pos: int) -> tuple[int, int]:
+    for idx, (s, e) in enumerate(bounds):
+        if s <= pos < e or (pos == e and idx == len(bounds) - 1):
+            return idx, pos - s
+    return len(bounds) - 1, len(texts[-1])
 
-    # apply right-to-left so offsets stay valid
+
+def _apply_span_replacements(
+    nodes: list[tuple[ET.Element, ET.Element]],
+    texts: list[str],
+    replacements: list[tuple[int, int, str]],
+) -> None:
+    """Apply character-span replacements right-to-left directly on ``w:t`` nodes."""
+    if not replacements:
+        return
+    bounds = _segment_bounds(texts)
     for start, end, value in sorted(replacements, key=lambda x: x[0], reverse=True):
-        ri, off = locate(start)
-        rj, off_end = locate(end - 1)
-        first = texts[ri]
+        ri, off = _locate_offset(bounds, texts, start)
+        rj, off_end = _locate_offset(bounds, texts, end - 1)
         if ri == rj:
-            end_off = off_end + 1
-            texts[ri] = first[:off] + value + first[end_off:]
+            texts[ri] = texts[ri][:off] + value + texts[ri][off_end + 1:]
         else:
-            texts[ri] = first[:off] + value
+            texts[ri] = texts[ri][:off] + value
             for k in range(ri + 1, rj):
                 texts[k] = ""
-            last = texts[rj]
-            texts[rj] = last[off_end + 1:]
-        # refresh bounds
-        cursor = 0
-        bounds = []
-        for t in texts:
-            bounds.append((cursor, cursor + len(t)))
-            cursor += len(t)
+            texts[rj] = texts[rj][off_end + 1:]
+        bounds = _segment_bounds(texts)
 
-    for run, text in zip(runs, texts):
-        _set_run_text(run, text)
+    for (_run, tnode), new_text in zip(nodes, texts):
+        _set_tnode_text(tnode, new_text)
+
+
+def replace_in_paragraph(p: ET.Element, text_map: dict[str, str],
+                         context: MergeContext, report: RenderReport, part: str,
+                         only: set[str] | None = None) -> None:
+    """Replace tokens inside one paragraph, preserving run formatting & OOXML.
+
+    Operates strictly on contiguous editable ``w:t`` segments outside Word
+    field instructions. Never deletes ``w:r`` nodes, ``w:tab``, ``w:br``,
+    ``w:fldChar``, ``w:instrText``, ``w:tabs``, or paragraph RTL properties.
+    """
+    for seg_nodes in _editable_text_segments(p):
+        texts = [tnode.text or "" for _run, tnode in seg_nodes]
+        joined = "".join(texts)
+        if not joined:
+            continue
+
+        report_scan = scan(joined)
+        if not report_scan.tokens:
+            continue
+
+        replacements: list[tuple[int, int, str]] = []
+        for tok in report_scan.tokens:
+            if only is not None and tok.name not in only and tok.filters == []:
+                continue
+            if tok.name in text_map:
+                replacements.append((tok.start, tok.end, text_map[tok.name]))
+                continue
+            if tok.is_control:
+                report.add("STRAY_CONTROL",
+                           f"control marker {tok.raw} is outside any valid block/if/each",
+                           severity="error", token=tok.raw, part=part)
+                continue
+            res = context.resolve(tok)
+            if res.source == "unresolved":
+                report.add("UNRESOLVED_TOKEN",
+                           f"token {tok.raw} could not be resolved ({tok.syntax})",
+                           severity="error", token=tok.raw, part=part)
+                report.unresolved.append(tok.name)
+                continue
+            if res.source == "context" and res.note == "empty-value":
+                report.add("EMPTY_VALUE", f"token {tok.raw} resolved to an empty value",
+                           severity="warning", token=tok.raw, part=part)
+                report.empty.append(tok.name)
+            report.resolved += 1
+            report.by_source[res.source] = report.by_source.get(res.source, 0) + 1
+            replacements.append((tok.start, tok.end, str(res.value)))
+
+        _apply_span_replacements(seg_nodes, texts, replacements)
 
 
 def _clear_paragraph_content(p: ET.Element, text: str) -> None:
-    """Replace the whole paragraph text, keeping the first run's formatting."""
+    """Safely replace editable text in a paragraph while preserving non-text OOXML.
+
+    Retains ``w:pPr`` (including ``w:tabs``, ``w:bidi``, spacing, alignment),
+    all run formatting (``w:rPr``), ``w:tab``, ``w:br``, and Word fields
+    (``w:fldChar``, ``w:instrText``). Only the first editable ``w:t`` receives
+    ``text`` and any remaining editable ``w:t`` nodes are emptied in place.
+    """
+    segments = _editable_text_segments(p)
+    flat_nodes = [node for seg in segments for _run, node in seg]
+    if flat_nodes:
+        _set_tnode_text(flat_nodes[0], text)
+        for extra in flat_nodes[1:]:
+            _set_tnode_text(extra, "")
+        return
+    # No editable text node exists yet: append one new run without deleting anything.
     runs = _paragraph_runs(p)
     template_rpr = None
     if runs:
         rpr = runs[0].find(w("rPr"))
         template_rpr = copy.deepcopy(rpr) if rpr is not None else None
-    for r in runs:
-        p.remove(r)
     new_run = ET.SubElement(p, w("r"))
     if template_rpr is not None:
         new_run.append(template_rpr)
     t = ET.SubElement(new_run, w("t"))
-    t.text = text
-    if text != text.strip():
-        t.set(XML_SPACE, "preserve")
+    _set_tnode_text(t, text)
 
 
 def _clone_paragraph_with_text(p: ET.Element, text: str) -> ET.Element:
@@ -392,11 +537,15 @@ def _expand_block_inner(inner: list[ET.Element], clause: dict, ctx: MergeContext
     for x in inner:
         mk = _marker(x)
         if mk == "titre":
-            produced.append(_clone_paragraph_with_text(x, title))
+            clone = copy.deepcopy(x)
+            replace_in_paragraph(clone, {"titre": title}, ctx, report, part)
+            produced.append(clone)
             continue
         if mk == "clause":
             for line in lines:
-                produced.append(_clone_paragraph_with_text(x, line))
+                clone = copy.deepcopy(x)
+                replace_in_paragraph(clone, {"clause": line}, ctx, report, part)
+                produced.append(clone)
             continue
         text = paragraph_text(x)
         if "${clause}" in text or "[clause]" in text:
@@ -456,12 +605,12 @@ def render(template_bytes: bytes, context: MergeContext,
         for item in zin.infolist():
             data = zin.read(item.filename)
             if TEXT_PARTS.match(item.filename):
-                root = ET.fromstring(data)
+                root = parse_xml_preserving_ns(data)
                 _expand_container(root, context, clauses, report, item.filename)
                 # single text pass over every paragraph (headers/footers included)
                 for p in root.iter(w("p")):
                     replace_in_paragraph(p, {}, context, report, item.filename)
-                data = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+                data = serialize_xml(root)
             zout.writestr(item, data)
     payload = out_buf.getvalue()
     if strict and not report.ok:
@@ -469,12 +618,39 @@ def render(template_bytes: bytes, context: MergeContext,
     return payload, report
 
 
+def _normalize_paragraph(p: ET.Element) -> tuple[int, str]:
+    """Re-assemble ONLY split token spans inside editable segments of ``p``.
+
+    Never collapses the entire paragraph into a single run; preserves every
+    unrelated run's ``w:rPr``, plus ``w:tab``, ``w:br``, ``w:fldChar``,
+    ``w:instrText``, ``w:tabs``, and RTL properties.
+    """
+    split_total = 0
+    preview_parts: list[str] = []
+    for seg_nodes in _editable_text_segments(p):
+        texts = [tnode.text or "" for _run, tnode in seg_nodes]
+        joined = "".join(texts)
+        if not joined:
+            continue
+        preview_parts.append(joined)
+        report_scan = scan(joined)
+        replacements: list[tuple[int, int, str]] = []
+        for tok in report_scan.tokens:
+            if _runs_covered(tok.start, tok.end, texts) > 1:
+                split_total += 1
+                replacements.append((tok.start, tok.end, tok.raw))
+        if replacements:
+            _apply_span_replacements(seg_nodes, texts, replacements)
+    return split_total, "".join(preview_parts)
+
+
 def normalize_template(template_bytes: bytes) -> tuple[bytes, list[dict]]:
     """Re-assemble split tokens and report template health (REQ-TPL-02).
 
-    Word splits ``${office_name}`` across runs on any edit. Instead of asking
-    the user to "type the token in one shot", the checker rebuilds every
-    paragraph: tokens that span runs are rewritten as a single run segment.
+    Word splits ``${office_name}`` across runs on any edit. Each split token
+    is re-assembled into the first ``w:t`` node of its span while leaving
+    surrounding runs, formatting (``w:rPr``), tabs, line breaks, and Word
+    fields untouched.
     """
     findings: list[dict] = []
     zin = zipfile.ZipFile(io.BytesIO(template_bytes))
@@ -483,25 +659,13 @@ def normalize_template(template_bytes: bytes) -> tuple[bytes, list[dict]]:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if TEXT_PARTS.match(item.filename):
-                root = ET.fromstring(data)
+                root = parse_xml_preserving_ns(data)
                 for p in root.iter(w("p")):
-                    runs = _paragraph_runs(p)
-                    if not runs:
-                        continue
-                    texts = ["".join(t.text or "" for t in r.findall(w("t"))) for r in runs]
-                    joined = "".join(texts)
-                    report_scan = scan(joined)
-                    split = 0
-                    for tok in report_scan.tokens:
-                        # walk runs to know how many runs the token covers
-                        covered = _runs_covered(tok.start, tok.end, texts)
-                        if covered > 1:
-                            split += 1
+                    split, preview = _normalize_paragraph(p)
                     if split:
-                        _collapse_paragraph(p, joined)
                         findings.append({"part": item.filename, "split_tokens": split,
-                                         "text": joined[:120]})
-                data = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+                                         "text": preview[:120]})
+                data = serialize_xml(root)
             zout.writestr(item, data)
     return out_buf.getvalue(), findings
 
@@ -535,7 +699,7 @@ def template_token_stream(template_bytes: bytes) -> list[str]:
         n for n in sorted(names) if n != primary]
     stream: list[str] = []
     for name in ordered:
-        root = ET.fromstring(zin.read(name))
+        root = parse_xml_preserving_ns(zin.read(name))
         text = "".join(t.text or "" for t in root.iter(w("t")))
         stream.extend(token.raw for token in scan(text).tokens)
     return stream
@@ -548,7 +712,7 @@ def template_tokens(template_bytes: bytes) -> dict:
     for name in zin.namelist():
         if not TEXT_PARTS.match(name):
             continue
-        root = ET.fromstring(zin.read(name))
+        root = parse_xml_preserving_ns(zin.read(name))
         text = "".join(t.text or "" for t in root.iter(w("t")))
         rep = scan(text)
         inventory["parts"][name] = {

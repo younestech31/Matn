@@ -276,3 +276,114 @@ def _as_date(value: date | str) -> date:
 def normalize_digits(text: str) -> str:
     """Arabic-Indic / Persian digits → Western digits (for numeric parsing)."""
     return str(text).translate(_DIGITS)
+
+
+# --------------------------------------------------------------------------- #
+# Arabic feminine ordinal pagination (الصفحة الأولى / الثانية / الحادية عشرة…)
+# --------------------------------------------------------------------------- #
+_FEM_ORD_UNITS = {
+    1: "الأولى",
+    2: "الثانية",
+    3: "الثالثة",
+    4: "الرابعة",
+    5: "الخامسة",
+    6: "السادسة",
+    7: "السابعة",
+    8: "الثامنة",
+    9: "التاسعة",
+}
+
+_FEM_ORD_UNITS_COMPOUND = {
+    1: "الحادية",
+    2: "الثانية",
+    3: "الثالثة",
+    4: "الرابعة",
+    5: "الخامسة",
+    6: "السادسة",
+    7: "السابعة",
+    8: "الثامنة",
+    9: "التاسعة",
+}
+
+_FEM_ORD_TENS = {
+    20: "العشرون",
+    30: "الثلاثون",
+    40: "الأربعون",
+    50: "الخمسون",
+    60: "الستون",
+    70: "السبعون",
+    80: "الثمانون",
+    90: "التسعون",
+}
+
+_FEM_ORD_HUNDREDS = {
+    100: "المائة",
+    200: "المائتان",
+    300: "الثلاثمائة",
+    400: "الأربعمائة",
+    500: "الخمسمائة",
+    600: "الستمائة",
+    700: "السبعمائة",
+    800: "الثمانمائة",
+    900: "التسعمائة",
+}
+
+
+def page_ordinal_feminine(number: int, *, max_supported: int = 999) -> str:
+    """Convert a 1-based page number to a Modern Standard Arabic feminine ordinal with «ال».
+
+    Examples:
+      1 -> الأولى, 2 -> الثانية, 10 -> العاشرة,
+      11 -> الحادية عشرة, 12 -> الثانية عشرة, 13 -> الثالثة عشرة,
+      20 -> العشرون, 21 -> الحادية والعشرون, 30 -> الثلاثون,
+      100 -> المائة, 101 -> المائة والأولى, 111 -> المائة والحادية عشرة,
+      200 -> المائتان, 999 -> التسعمائة والتاسعة والتسعون.
+    """
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise ValueError("رقم الصفحة يجب أن يكون عددًا صحيحًا موجبًا")
+    if number < 1:
+        raise ValueError("رقم الصفحة يجب أن يكون 1 على الأقل")
+    limit = min(999, max(1, int(max_supported)))
+    if number > limit:
+        raise ValueError(f"رقم الصفحة {number} يتجاوز الحد المدعوم ({limit})")
+
+    hundreds = (number // 100) * 100
+    rest = number % 100
+    parts: list[str] = []
+    if hundreds:
+        parts.append(_FEM_ORD_HUNDREDS[hundreds])
+    if rest:
+        if rest <= 9:
+            parts.append(_FEM_ORD_UNITS[rest])
+        elif rest == 10:
+            parts.append("العاشرة")
+        elif 11 <= rest <= 19:
+            unit = rest - 10
+            parts.append(f"{_FEM_ORD_UNITS_COMPOUND[unit]} عشرة")
+        else:
+            unit = rest % 10
+            tens = (rest // 10) * 10
+            if unit == 0:
+                parts.append(_FEM_ORD_TENS[tens])
+            else:
+                parts.append(f"{_FEM_ORD_UNITS_COMPOUND[unit]} و{_FEM_ORD_TENS[tens]}")
+    return " و".join(parts)
+
+
+def format_page_label(current_page: int, total_pages: int) -> str:
+    """Format the mandatory Matn Arabic pagination wording for ``(current_page, total_pages)``.
+
+    - 1 page : «الصفحة الأولى والأخيرة»
+    - Page < N: «الصفحة <ordinal> ../..»
+    - Page == N: «الصفحة <ordinal> والأخيرة»
+    """
+    if not isinstance(total_pages, int) or isinstance(total_pages, bool) or total_pages < 1:
+        raise ValueError("إجمالي الصفحات يجب أن يكون عددًا صحيحًا موجبًا")
+    if not isinstance(current_page, int) or isinstance(current_page, bool) or current_page < 1:
+        raise ValueError("رقم الصفحة الحالية يجب أن يكون عددًا صحيحًا موجبًا")
+    if current_page > total_pages:
+        raise ValueError("رقم الصفحة الحالية لا يتجاوز إجمالي الصفحات")
+    ordinal = page_ordinal_feminine(current_page) if current_page <= 999 else str(current_page)
+    suffix = "والأخيرة" if current_page == total_pages else "../.."
+    return f"الصفحة {ordinal} {suffix}"
+

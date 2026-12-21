@@ -36,7 +36,8 @@ sys.path.insert(0, str(ROOT / "installer"))
 import verify_package as vp  # noqa: E402
 
 TEMPLATES_DIR = ROOT / "assets" / "templates" / "source"
-EXPECTED_TEMPLATES = 17
+MATN_TEMPLATES_DIR = ROOT / "assets" / "templates" / "matn"
+EXPECTED_TEMPLATES = 17  # legacy reference count (retained only for --include-legacy-reference diagnostics)
 PREFIX = "contract-engine"
 
 
@@ -139,8 +140,19 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
     return True
 
 
-def stage(out: pathlib.Path) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
-    """نسخة HEAD في مجلد مؤقت + مكتبة القوالب + حزمة الواجهة الموحّدة + الـmanifest."""
+def stage(
+    out: pathlib.Path,
+    *,
+    include_legacy_reference: bool = False,
+) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
+    """نسخة HEAD في مجلد مؤقت + قوالب مَتْن المستقلة (إن وُجدت) + الواجهة الموحّدة + الـmanifest.
+
+    السياسة الافتراضية للحزم التجارية:
+      * **لا تُشترَط** القوالب المرجعية الـ17 المستخرجة سابقًا لبناء الحزمة.
+      * **يُستبعَد** ``assets/templates/source/`` من الحزم التجارية افتراضيًا
+        (ويُتاح فقط داخليًا عبر ``--include-legacy-reference`` لأغراض التشخيص).
+      * تُدرَج قوالب مَتْن المملوكة (``assets/templates/matn/``) تلقائيًا عند توفّرها.
+    """
     stage_dir = out / "stage" / PREFIX
     if stage_dir.parent.exists():
         shutil.rmtree(stage_dir.parent)
@@ -158,17 +170,39 @@ def stage(out: pathlib.Path) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
         _extract_git_tar(repo_root, "HEAD", stage_dir, modes=staged_modes)
         runtime_included = False
 
-    templates = vp.template_manifest(TEMPLATES_DIR)
-    if templates["files"] != EXPECTED_TEMPLATES:
-        raise SystemExit(
-            f"مكتبة القوالب ناقصة: {templates['files']}/{EXPECTED_TEMPLATES} — "
-            "شغّل خطوة استخراج القوالب قبل بناء الحزمة")
-    if not templates["ok"]:
-        raise SystemExit(f"بصمات القوالب لا تطابق المرجع: {templates['problems'][:3]}")
-    dest = stage_dir / "assets" / "templates" / "source"
-    dest.mkdir(parents=True, exist_ok=True)
-    for path in sorted(TEMPLATES_DIR.glob("*.docx")):
-        shutil.copy2(path, dest / path.name)
+    # Always strip any legacy extracted source templates from commercial builds
+    # unless explicitly opted in for internal diagnostics.
+    staged_legacy_dir = stage_dir / "assets" / "templates" / "source"
+    if not include_legacy_reference and staged_legacy_dir.exists():
+        shutil.rmtree(staged_legacy_dir)
+
+    matn_manifest = vp.template_manifest(MATN_TEMPLATES_DIR, manifest_name="manifest_matn.json")
+    if MATN_TEMPLATES_DIR.is_dir():
+        if not matn_manifest["ok"]:
+            raise SystemExit(
+                f"بصمات قوالب مَتْن لا تطابق manifest_matn.json: {matn_manifest['problems'][:3]}"
+            )
+        matn_dest = stage_dir / "assets" / "templates" / "matn"
+        matn_dest.mkdir(parents=True, exist_ok=True)
+        for path in sorted(MATN_TEMPLATES_DIR.glob("*.docx")):
+            shutil.copy2(path, matn_dest / path.name)
+        src_matn_manifest = MATN_TEMPLATES_DIR.parent / "manifest_matn.json"
+        if src_matn_manifest.is_file():
+            shutil.copy2(src_matn_manifest, matn_dest.parent / "manifest_matn.json")
+
+    legacy_entries: dict[str, dict] = {}
+    legacy_bundled = False
+    if include_legacy_reference:
+        templates = vp.template_manifest(TEMPLATES_DIR)
+        if not templates["ok"]:
+            raise SystemExit(f"بصمات القوالب المرجعية لا تطابق المرجع: {templates['problems'][:3]}")
+        if TEMPLATES_DIR.is_dir():
+            dest = stage_dir / "assets" / "templates" / "source"
+            dest.mkdir(parents=True, exist_ok=True)
+            for path in sorted(TEMPLATES_DIR.glob("*.docx")):
+                shutil.copy2(path, dest / path.name)
+            legacy_entries = templates["entries"]
+            legacy_bundled = bool(legacy_entries)
 
     files = {}
     for path in sorted(stage_dir.rglob("*")):
@@ -186,8 +220,21 @@ def stage(out: pathlib.Path) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
         "commit_subject": git("log", "-1", "--pretty=%s"),
         "source_date_epoch": source_date_epoch(),
         "files": files,
-        "templates": {"count": templates["files"],
-                      "sha256": {k: v["sha256"] for k, v in templates["entries"].items()}},
+        "template_policy": "matn-independent",
+        "legacy_reference_bundled": legacy_bundled,
+        "matn_templates": {
+            "count": matn_manifest["files"],
+            "sha256": {k: v["sha256"] for k, v in matn_manifest["entries"].items()},
+        },
+        "templates": {
+            "count": matn_manifest["files"] + len(legacy_entries),
+            "matn_count": matn_manifest["files"],
+            "legacy_count": len(legacy_entries),
+            "sha256": {
+                **{f"matn/{k}": v["sha256"] for k, v in matn_manifest["entries"].items()},
+                **{k: v["sha256"] for k, v in legacy_entries.items()},
+            },
+        },
     }
     (stage_dir / "PACKAGE-MANIFEST.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -262,10 +309,10 @@ def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
             zf.writestr(info, path.read_bytes())
 
 
-def build(out_dir: pathlib.Path) -> dict:
+def build(out_dir: pathlib.Path, *, include_legacy_reference: bool = False) -> dict:
     refuse_dirty_tree()
     out_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir, staged_modes = stage(out_dir)
+    stage_dir, staged_modes = stage(out_dir, include_legacy_reference=include_legacy_reference)
     tar_path = out_dir / f"{PREFIX}.tar.gz"
     zip_path = out_dir / f"{PREFIX}.zip"
     epoch = source_date_epoch()
@@ -304,8 +351,16 @@ def build(out_dir: pathlib.Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="بناء حزمة تسليم من الالتزام")
     parser.add_argument("--out", default=str(ROOT / "build" / "dist"))
+    parser.add_argument(
+        "--include-legacy-reference",
+        action="store_true",
+        help="للتشخيص الداخلي فقط: تضمين القوالب المرجعية المستخرجة (مستبعدة افتراضيًا من الحزم التجارية)",
+    )
     args = parser.parse_args(argv)
-    report = build(pathlib.Path(args.out))
+    report = build(
+        pathlib.Path(args.out),
+        include_legacy_reference=args.include_legacy_reference,
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

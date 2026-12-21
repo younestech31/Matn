@@ -152,9 +152,13 @@ def _archive_prefix(names: list[str]) -> str:
     return f"{tops.pop()}/" if len(tops) == 1 else ""
 
 
-def template_manifest(source_dir: pathlib.Path) -> dict:
-    """بصمات مكتبة القوالب داخل الحزمة (17 قالبًا) — تُطابق manifest_source.json."""
-    manifest_path = source_dir.parent / "manifest_source.json"
+def template_manifest(
+    source_dir: pathlib.Path,
+    *,
+    manifest_name: str = "manifest_source.json",
+) -> dict:
+    """بصمات مكتبة القوالب داخل الحزمة — تُطابق manifest_matn.json أو manifest_source.json."""
+    manifest_path = source_dir.parent / manifest_name
     expected = {}
     if manifest_path.exists():
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -176,8 +180,9 @@ def template_manifest(source_dir: pathlib.Path) -> dict:
     missing = sorted(set(expected) - set(entries))
     for name in missing:
         problems.append({"file": name, "reason": "missing"})
-    return {"root": str(source_dir), "files": len(entries), "entries": entries,
-            "expected": len(expected), "problems": problems, "ok": not problems}
+    return {"root": str(source_dir), "manifest": manifest_name, "files": len(entries),
+            "entries": entries, "expected": len(expected), "problems": problems,
+            "ok": not problems}
 
 
 def inspect(archive: pathlib.Path) -> dict:

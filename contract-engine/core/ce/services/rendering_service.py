@@ -5,8 +5,9 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import os
 
-from .. import authoring, letters
+from .. import authoring, letters, recipes
 from ..docx_engine import MergeContext, RenderReport, render
+from ..docx_pagination import apply_dynamic_pagination
 from ..persons import entity_tags
 from .common import EngineError, _fmt_date
 
@@ -123,6 +124,8 @@ class RenderingServiceMixin:
                 "repertoire": f"{acte['year']}/{acte['num']}",
                 "repertoire_ar": f"{acte['num']}/{acte['year']}",
                 "repertoire_paren": f"({acte['year']}/{acte['num']})",
+                # Metadata from SQLite `acte.pages` (indexed register count),
+                # NOT dynamic Word layout pagination (which uses OOXML PAGE/NUMPAGES/IF fields).
                 "pages_acte": str(acte["pages"]),
                 "pages2lettre_acte": f"{letters.number_to_words(acte['pages'])} ({acte['pages']})",
             })
@@ -238,11 +241,27 @@ class RenderingServiceMixin:
         return path.read_bytes()
 
     def render_preview(
-        self, depot_id: int, template_key: str = "acte", mode: str = "official"
+        self,
+        depot_id: int,
+        template_key: str = "acte",
+        mode: str = "official",
+        *,
+        apply_pagination: bool | None = None,
     ) -> tuple[bytes, RenderReport]:
+        recipe = recipes.get_recipe(template_key)
         context = self.build_context(depot_id, mode=mode)
-        clauses = self._clauses_for(depot_id)
-        return render(self.template_bytes(template_key), context, clauses)
+        clauses = self._clauses_for(depot_id) if recipe.include_clauses else []
+        payload, report = render(self.template_bytes(template_key), context, clauses)
+        should_paginate = (
+            recipe.pagination_policy == "arabic_ordinal_footer"
+            if apply_pagination is None
+            else apply_pagination
+        )
+        if should_paginate:
+            payload, _pag_meta = apply_dynamic_pagination(
+                payload, policy=recipe.pagination_policy
+            )
+        return payload, report
 
     def _clauses_for(self, depot_id: int) -> list[dict]:
         draft = self.brouillons.by_depot(depot_id)

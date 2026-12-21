@@ -114,31 +114,70 @@ class InstallResult:
     mismatched: list[str] = field(default_factory=list)
 
 
-def load_source_manifest(source_dir: pathlib.Path) -> dict:
-    manifest_path = pathlib.Path(source_dir).parent / "manifest_source.json"
+MATN_TEMPLATES_SUBDIR = "matn"
+MATN_MANIFEST_NAME = "manifest_matn.json"
+
+
+def _read_manifest_entries(manifest_path: pathlib.Path) -> dict[str, dict]:
     if not manifest_path.exists():
         return {}
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return {row["key"]: row for row in data}
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    rows = raw.get("files", []) if isinstance(raw, dict) else list(raw)
+    out: dict[str, dict] = {}
+    for row in rows:
+        key = row.get("key") or pathlib.Path(row.get("file", "")).stem
+        if key:
+            out[key] = row
+    return out
+
+
+def load_source_manifest(source_dir: pathlib.Path) -> dict:
+    manifest_path = pathlib.Path(source_dir).parent / "manifest_source.json"
+    return _read_manifest_entries(manifest_path)
+
+
+def load_matn_manifest(matn_dir: pathlib.Path) -> dict:
+    """Load Matn-owned template manifest (version, sha256, origin, recipe_key)."""
+    manifest_path = pathlib.Path(matn_dir).parent / MATN_MANIFEST_NAME
+    return _read_manifest_entries(manifest_path)
 
 
 def install(db, source_dir: pathlib.Path, lib_dir: pathlib.Path,
-            template_repo) -> InstallResult:
-    """Copy extracted templates into the library dir, verifying sha256 literally."""
+            template_repo, *, matn_dir: pathlib.Path | None = None,
+            allow_legacy_reference: bool = True) -> InstallResult:
+    """Install templates into ``lib_dir``, preferring Matn-owned templates over legacy reference.
+
+    Never fabricates missing templates and verifies SHA-256 against the active manifest.
+    """
     source_dir = pathlib.Path(source_dir)
     lib_dir = pathlib.Path(lib_dir)
     lib_dir.mkdir(parents=True, exist_ok=True)
-    manifest = load_source_manifest(source_dir)
+    resolved_matn_dir = pathlib.Path(matn_dir) if matn_dir is not None else source_dir.parent / MATN_TEMPLATES_SUBDIR
+    matn_manifest = load_matn_manifest(resolved_matn_dir)
+    source_manifest = load_source_manifest(source_dir)
     result = InstallResult()
 
     for dt in DOC_TYPES:
         row = template_repo.by_key(dt.key)
-        src = source_dir / f"{dt.key}.docx"
-        expected = manifest.get(dt.key, {}).get("sha256")
+        matn_src = resolved_matn_dir / f"{dt.key}.docx"
+        legacy_src = source_dir / f"{dt.key}.docx"
+        src: pathlib.Path | None = None
+        expected: str | None = None
+        origin = "missing"
+
+        if matn_src.exists():
+            src = matn_src
+            expected = matn_manifest.get(dt.key, {}).get("sha256")
+            origin = "matn_owned"
+        elif allow_legacy_reference and legacy_src.exists():
+            src = legacy_src
+            expected = source_manifest.get(dt.key, {}).get("sha256")
+            origin = "legacy_reference"
+
         status = "MISSING_IN_REFERENCE"
         dest = lib_dir / f"{dt.key}.docx"
 
-        if src.exists():
+        if src is not None:
             data = src.read_bytes()
             actual = sha256_hex(data)
             if expected and actual != expected:
@@ -151,6 +190,7 @@ def install(db, source_dir: pathlib.Path, lib_dir: pathlib.Path,
                 result.installed += 1
         elif dt.key == "reference":
             status = "BROKEN_PATH"
+            origin = "broken_path"
             result.broken_paths.append(dt.reference_path or dt.key)
         else:
             status = "MISSING_IN_REFERENCE"
@@ -164,11 +204,61 @@ def install(db, source_dir: pathlib.Path, lib_dir: pathlib.Path,
             "file_sha256": sha256_hex(dest.read_bytes()) if status == "INSTALLED" and dest.exists() else "",
             "status": status, "installed_at": utcnow() if status == "INSTALLED" else None,
         }
+        # Record origin metadata only when column exists in legacy/new schema
+        if hasattr(template_repo, "db"):
+            cols = {r[1] for r in template_repo.db.execute("PRAGMA table_info(template_registry)")}
+            if "origin" in cols:
+                payload["origin"] = origin
         if row:
             template_repo.update(row["id"], **payload)
         else:
             template_repo.create(**payload)
     return result
+
+
+def registry_report(source_dir: pathlib.Path, *, matn_dir: pathlib.Path | None = None) -> dict:
+    """Return a clean template independence & production-recipe report without inventing files."""
+    from . import recipes
+
+    source_dir = pathlib.Path(source_dir)
+    resolved_matn_dir = pathlib.Path(matn_dir) if matn_dir is not None else source_dir.parent / MATN_TEMPLATES_SUBDIR
+    matn_manifest = load_matn_manifest(resolved_matn_dir)
+    rows = []
+    counts = {"matn_owned": 0, "legacy_reference": 0, "broken_path": 0, "missing": 0}
+    for dt in DOC_TYPES:
+        recipe = recipes.get_recipe(dt.key)
+        matn_file = resolved_matn_dir / f"{dt.key}.docx"
+        legacy_file = source_dir / f"{dt.key}.docx"
+        if matn_file.exists():
+            origin = "matn_owned"
+            version = str(matn_manifest.get(dt.key, {}).get("version", recipe.template_version))
+        elif legacy_file.exists():
+            origin = "legacy_reference"
+            version = "legacy-ref"
+        elif dt.key == "reference":
+            origin = "broken_path"
+            version = ""
+        else:
+            origin = "missing"
+            version = ""
+        counts[origin] += 1
+        rows.append({
+            "key": dt.key,
+            "label": dt.label,
+            "group": dt.group,
+            "doc_type": dt.doc_type,
+            "origin": origin,
+            "version": version,
+            "include_clauses": recipe.include_clauses,
+            "clause_mode": recipe.clause_mode,
+            "pagination_policy": recipe.pagination_policy,
+        })
+    return {
+        "total_doc_types": len(DOC_TYPES),
+        "counts": counts,
+        "commercial_package_ready": counts["legacy_reference"] == 0 and counts["matn_owned"] > 0,
+        "rows": rows,
+    }
 
 
 def verify_literal(db, key: str, source_dir: pathlib.Path, lib_dir: pathlib.Path) -> dict:

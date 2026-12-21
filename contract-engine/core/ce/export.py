@@ -202,10 +202,13 @@ def docx_text(docx_bytes: bytes) -> list[str]:
 def to_pdf(docx_bytes: bytes) -> tuple[bytes, str]:
     """Return (pdf_bytes, renderer_name).
 
-    Preferred renderer is LibreOffice when installed (true DOCX fidelity);
-    otherwise a text-faithful RTL fallback is produced and flagged as such —
-    the study's scope is the engine, and a silent fidelity loss would be worse
-    than a declared one (ADR-007).
+    PDF fidelity policy (ADR-007):
+      * Microsoft Word on Windows is the primary reference for final visual
+        layout, Word field updates (PAGE/NUMPAGES/IF), and official PDF export.
+      * LibreOffice headless conversion is used when available inside Matn
+        (returns ``"libreoffice"``), pending Word-side field/layout verification.
+      * ``"fallback-text-rtl"`` is strictly an **unofficial text preview** and
+        must never be delivered or advertised as layout-faithful.
     """
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if soffice:

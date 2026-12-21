@@ -82,6 +82,7 @@ def main() -> None:
         run(sys.executable, "tests/test_bridge_contract.py")
         run(sys.executable, "tests/test_web_e2e.py")
         run(sys.executable, "tests/test_desktop_web_shell.py")
+        run(sys.executable, "tests/test_docx_ooxml_and_pagination.py")
         run(sys.executable, "contract-engine/tests/test_build_package_integration.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if importlib.util.find_spec("ruff") is not None:

@@ -93,17 +93,31 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
 
-            # Create synthetic 17-template source + matching manifest_source.json.
-            tpl_dir = ce / "assets" / "templates" / "source"
-            tpl_dir.mkdir(parents=True, exist_ok=True)
-            entries = []
-            for idx in range(1, bp.EXPECTED_TEMPLATES + 1):
-                name = f"tpl_{idx:02d}.docx"
-                payload = f"synthetic-template-{idx}".encode("utf-8")
-                (tpl_dir / name).write_bytes(payload)
-                entries.append({"file": name, "sha256": hashlib.sha256(payload).hexdigest()})
-            (ce / "assets" / "templates" / "manifest_source.json").write_text(
-                json.dumps({"files": entries}, ensure_ascii=False, indent=2),
+            # Verify commercial build succeeds WITHOUT 17 legacy reference files
+            # and strictly excludes assets/templates/source/ even if present on disk.
+            legacy_dir = ce / "assets" / "templates" / "source"
+            legacy_dir.mkdir(parents=True, exist_ok=True)
+            (legacy_dir / "legacy_only.docx").write_bytes(b"legacy-ref-do-not-bundle")
+
+            matn_dir = ce / "assets" / "templates" / "matn"
+            matn_dir.mkdir(parents=True, exist_ok=True)
+            matn_payload = b"matn-owned-template-v1"
+            (matn_dir / "acte.docx").write_bytes(matn_payload)
+            (ce / "assets" / "templates" / "manifest_matn.json").write_text(
+                json.dumps(
+                    {
+                        "files": [
+                            {
+                                "key": "acte",
+                                "file": "acte.docx",
+                                "version": "1.0",
+                                "sha256": hashlib.sha256(matn_payload).hexdigest(),
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
 
@@ -112,17 +126,21 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
             _git(repo, "commit", "-m", "fixture monorepo")
 
             out_dir = base / "dist"
-            old_root, old_tpl = bp.ROOT, bp.TEMPLATES_DIR
+            old_root, old_tpl, old_matn = bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR
             try:
                 bp.ROOT = ce
-                bp.TEMPLATES_DIR = tpl_dir
+                bp.TEMPLATES_DIR = legacy_dir
+                bp.MATN_TEMPLATES_DIR = matn_dir
                 report = bp.build(out_dir)
             finally:
-                bp.ROOT, bp.TEMPLATES_DIR = old_root, old_tpl
+                bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR = old_root, old_tpl, old_matn
 
             manifest = json.loads((out_dir / "PACKAGE-MANIFEST.json").read_text("utf-8"))
             self.assertEqual(manifest["entrypoint"], "apps/desktop/web_main.py")
             self.assertTrue(manifest["runtime_included"])
+            self.assertEqual(manifest["template_policy"], "matn-independent")
+            self.assertFalse(manifest["legacy_reference_bundled"])
+            self.assertEqual(manifest["matn_templates"]["count"], 1)
             self.assertIn("contract-engine.tar.gz", report["archives"])
             self.assertIn("contract-engine.zip", report["archives"])
 
@@ -143,6 +161,11 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                     any(n.startswith("contract-engine/contract-engine/") for n in names),
                     f"double-nested prefix found in {archive_name}",
                 )
+                self.assertFalse(
+                    any("assets/templates/source/" in n for n in names),
+                    f"legacy reference template leaked into commercial archive {archive_name}",
+                )
+                self.assertIn("contract-engine/assets/templates/matn/acte.docx", names)
                 self.assertIn("contract-engine/apps/desktop/web_main.py", names)
                 self.assertIn("contract-engine/desktop_runtime/web/dist/index.html", names)
                 self.assertIn("contract-engine/desktop_runtime/server/ce_bridge.py", names)

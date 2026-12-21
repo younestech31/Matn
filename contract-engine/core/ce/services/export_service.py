@@ -127,7 +127,13 @@ class ExportServiceMixin:
             "idempotent": False,
         }
 
-    def export_pdf(self, depot_id: int, generated_id: int) -> dict:
+    def export_pdf(
+        self,
+        depot_id: int,
+        generated_id: int,
+        *,
+        official_only: bool = False,
+    ) -> dict:
         self._require("export")
         self.require_active_license("تصدير ملف PDF")
         acte = self.actes.by_depot(depot_id)
@@ -135,6 +141,13 @@ class ExportServiceMixin:
         if not row or int(row["depot_id"]) != int(depot_id):
             raise EngineError("ملف غير موجود لهذا العقد")
         pdf, renderer = to_pdf(self.vault.read(row["rel_path"]))
+        faithful = renderer == "libreoffice"
+        if official_only and not faithful:
+            raise EngineError(
+                "التصدير الرسمي لملف PDF يتطلب محرّك تحويل معتمدًا "
+                "(مرجع القبول النهائي: Microsoft Word على Windows، أو LibreOffice بعد التحقق). "
+                "المُصيِّر النصي البديل مخصّص للمعاينة غير الرسمية فقط."
+            )
         stored = self.vault.store(pdf, "pdf")
         file_id = self.files.create(
             depot_id=depot_id,
@@ -152,7 +165,6 @@ class ExportServiceMixin:
             created_at=utcnow(),
             created_by="local",
         )
-        faithful = renderer == "libreoffice"
         entity = "acte" if acte else "depot"
         entity_id = acte["id"] if acte else depot_id
         self.audit.append(
@@ -160,17 +172,20 @@ class ExportServiceMixin:
             "file.pdf",
             entity,
             entity_id,
-            f"renderer={renderer} faithful={int(faithful)} uuid={stored.uuid}",
+            f"renderer={renderer} faithful={int(faithful)} official_only={int(official_only)} uuid={stored.uuid}",
             "REQ-SEC-01",
         )
         return {
             "id": file_id,
             "renderer": renderer,
             "faithful": faithful,
+            "official_pdf": faithful,
+            "delivery_allowed": faithful,
+            "word_verified": False,
             "note": (
-                "PDF مطابق للقالب (LibreOffice)"
+                "PDF مُحوّل عبر LibreOffice — يُنصح بالتحقق النهائي من الحقول والتنسيق عبر Microsoft Word على Windows قبل الاعتماد الرسمي."
                 if faithful
-                else "PDF بنسخة نصية بديلة — التنسيق ليس مطابقًا للقالب، لا تُسلّمه كأصل رسمي بلا تنبيه"
+                else "معاينة نصية غير رسمية فقط (fallback-text-rtl) — لا تطابق قالب DOCX ولا يُسمح بتسليمها كأصل رسمي."
             ),
             **stored.as_dict(),
         }
