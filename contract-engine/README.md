@@ -131,11 +131,11 @@ contract-engine/
 │   ├── ai.py                المساعد (معطّل افتراضيًا)
 │   └── service.py           الواجهة الوحيدة: Engine
 ├── apps/desktop/            PySide6: 5 شاشات عربية RTL
-├── tools/                   extract_library · cli · verify_library · screenshot
-├── tests/                   509 اختبارًا (بيانات وهمية فقط) + goldens
+├── tools/                   cli · verify_library · screenshot
+├── tests/                   535 اختبارًا (بيانات وهمية فقط) + goldens
 ├── docs/                    ADRs · تتبّع · مطابقة المكتبة · أسئلة مفتوحة · لقطات
 ├── installer/               تثبيت محلي + قائمة .desktop
-└── assets/templates/        القوالب المستخرجة (خارج git) + manifest بالبصمات
+└── assets/templates/        القوالب الرسمية الـ17 (`matn/`) + بيانها `manifest_matn.json`
 ```
 
 ---
@@ -182,7 +182,7 @@ python3 tools/check_env.py --strict                # هل يمكن جمع الم
 make test                                          # = الفحص أعلاه + CE_STRICT_ENV=1 + المجموعة
 # verify.py صارم افتراضيًا (بلا تشفير احتياطي). للتطوير فقط، وبصراحة:
 #   python3 verify.py --dev-fallback              # يسمح بـ CE_ALLOW_FALLBACK_CRYPTO=1 — ليس إعداد إصدار
-python3 -m pytest -q                    # 509 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
+python3 -m pytest -q                    # 535 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا)
 python3 tools/verify_library.py         # 17/17 مطابقة حرفية
 python3 tools/cli.py --data-dir /tmp/ce check   # فحص تشغيلي (يفشل بلا تشفير)
 CE_PASSPHRASE=… python3 tools/cli.py --data-dir /tmp/ce check
@@ -191,7 +191,7 @@ python3 tools/cli.py --data-dir /tmp/ce template-check f.docx   # فاحص بن�
 
 ماذا تُثبت الاختبارات تحديدًا:
 
-- **مطابقة حرفية**: `source/*.docx` = `library/*.docx` بايتًا ببايت (SHA‑256).
+- **مطابقة حرفية**: `assets/templates/matn/*.docx` = `library/*.docx` بايتًا ببايت (SHA‑256).
 - **تطبيع المقاطع**: رمز مقسوم على 3 مقاطع (`${off|ice_|name}`) يُحلّ ويبقى تنسيقه.
 - **لا وثيقة نهائية ناقصة**: كل تصدير يمرّ ببوّابة `[متغير]`/رقم فهرس فارغ.
 - **الثبات**: كل اعتماد يترك SHA‑256 + رقم إشهاد، والمسوّدة تُقفل.
@@ -228,7 +228,7 @@ python3 tools/cli.py --data-dir /tmp/ce template-check f.docx   # فاحص بن�
 ## 7. القواعد التي التزم بها المستودع
 
 - لا ملفات جلسة ولا بيانات اعتماد (`.gitignore` يمنع `lnauth/`, `*.session`, `.env`)؛
-  مساحة العمل لا تحتوي أي ملف جلسة الآن، وأداة الاستخراج ترفض مسار جلسة داخل المستودع.
+  مساحة العمل لا تحتوي أي ملف جلسة الآن.
 - لا أسماء أطراف حقيقية: كل الاختبارات والعيّنات ببيانات وهمية.
-- القوالب المستخرجة خارج git (`assets/templates/source/`) — تُنقل يدويًا عند الحاجة.
+- لمَتْن مكتبة قوالب رسمية واحدة (`assets/templates/matn/`)؛ القوالب الـ17 هي مصدر الإنتاج.
 - النظام المرجعي **لم يُعدَّل**؛ الاستخراج من حسابنا فقط وبوتيرة هادئة.

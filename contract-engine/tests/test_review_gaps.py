@@ -396,7 +396,7 @@ def test_reopening_a_database_after_unclean_shutdown_is_consistent(engine):
     prepared(engine)
     engine.db.conn.close()                     # إغلاق غير نظيف محاكى
     reopened = Engine(data_dir=engine.data_dir,
-                      source_dir=engine.source_dir)
+                      templates_dir=engine.templates_dir)
     assert reopened.db.integrity == "ok"
     assert reopened.depots.all()
     reopened.close()
@@ -483,7 +483,7 @@ def test_locked_database_fails_loudly_instead_of_leaking_ciphertext(tmp_path):
     assert eng.depot(depot)["party1"]
 
     # محاكاة إعادة التشغيل: كائن جديد بلا عبارة مرور
-    again = Engine(tmp_path / "data", source_dir=eng.source_dir)
+    again = Engine(tmp_path / "data", templates_dir=eng.templates_dir)
     assert again.locked is True
     with pytest.raises(crypto.LockedError):
         again.depot(depot)

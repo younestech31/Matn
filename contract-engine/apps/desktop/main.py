@@ -133,7 +133,7 @@ class DashboardPage(QWidget):
         self.lay.addLayout(self.kpis)
         mid = QHBoxLayout()
         self.parity_card = Card("مكتبة القوالب — مطابقة حرفية",
-                                "26 نوعًا معروضًا في المرجع · 17 ملفًا مستخرجًا · "
+                                "26 نوعًا معروضًا في المرجع · 17 قالبًا رسميًا · "
                                 "1 مسار معطوب · 8 بلا ملف")
         self.parity_table = table(["البند", "العدد"], stretch_column=0)
         self.parity_card.add(self.parity_table)
@@ -213,7 +213,7 @@ class DashboardPage(QWidget):
 
         parity = eng.parity()
         rows = [["الصفوف المعروضة في المرجع", str(parity["observed_rows"])],
-                ["ملفات DOCX مستخرجة", str(parity["extracted_files"])],
+                ["قوالب DOCX الرسمية", str(parity["official_files"])],
                 ["مثبّتة في المكتبة", str(parity["installed"])],
                 ["صفوف بلا ملف", str(parity["no_file_in_reference"])],
                 ["مسار معطوب (404)", "1"],
@@ -1239,7 +1239,7 @@ class FilePage(QWidget):
             self.var_table.selectRow(first_bad_row)
 
     def _refresh_preview_combos(self) -> None:
-        keys = [d.key for d in library.DOC_TYPES if d.key in library.EXTRACTED_KEYS]
+        keys = [d.key for d in library.DOC_TYPES if d.key in library.OFFICIAL_KEYS]
         for combo in (self.preview_combo, self.export_combo):
             current = combo.currentText()
             combo.clear()

@@ -31,7 +31,9 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
+from weakref import WeakKeyDictionary
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
 
 from .tokens import (EACH_RE, IF_RE, IFNOT_RE, REQ_RE, MergeContext, Token,
                      scan)
@@ -81,21 +83,50 @@ def w(tag: str) -> str:
     return f"{{{W_NS}}}{tag}"
 
 
+#: ``xmlns`` declarations of every root parsed from an existing OOXML part.
+#: ElementTree drops declarations that no element or attribute uses, yet Word
+#: refuses a part whose ``mc:Ignorable`` names an undeclared prefix, so
+#: :func:`serialize_xml` writes them back. Weak keys: nothing outlives its tree.
+_ROOT_NS: WeakKeyDictionary[ET.Element, tuple[tuple[str, str], ...]] = WeakKeyDictionary()
+
+
 def parse_xml_preserving_ns(data: bytes) -> ET.Element:
-    """Parse an OOXML part while registering all source namespace prefixes."""
-    for event, elem in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
-        prefix, uri = elem
+    """Parse an OOXML part, keeping its prefixes and root ``xmlns`` declarations."""
+    pending: list[tuple[str, str]] = []
+    root: ET.Element | None = None
+    for event, payload in ET.iterparse(io.BytesIO(data), events=("start-ns", "start")):
+        if event == "start":
+            if root is None:
+                root = payload
+                _ROOT_NS[root] = tuple(pending)
+            continue
+        prefix, uri = payload
+        if root is None:
+            pending.append((prefix, uri))
         if prefix and uri:
             try:
                 ET.register_namespace(prefix, uri)
             except ValueError:
                 pass
-    return ET.fromstring(data)
+    if root is None:  # pragma: no cover - iterparse raises ParseError first
+        raise ET.ParseError("empty XML part")
+    return root
 
 
 def serialize_xml(root: ET.Element) -> bytes:
-    """Serialize an OOXML element tree cleanly with standard standalone UTF-8 declaration."""
+    """Serialize an OOXML tree without losing any namespace its source declared."""
     body = ET.tostring(root, encoding="UTF-8", xml_declaration=False)
+    declared = _ROOT_NS.get(root, ())
+    if declared:
+        end = body.index(b">")
+        head = body[:end]
+        extra = b"".join(
+            f' xmlns:{prefix}="{escape(uri, {chr(34): "&quot;"})}"'.encode("utf-8")
+            for prefix, uri in declared
+            if prefix and f" xmlns:{prefix}=".encode("utf-8") not in head
+        )
+        cut = end - 1 if head.endswith(b"/") else end
+        body = body[:cut] + extra + body[cut:]
     return b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + body
 
 
@@ -459,6 +490,7 @@ def _expand_container(container: ET.Element, ctx: MergeContext,
     children = list(container)
     out: list[ET.Element] = []
     i = 0
+    frame_ends: set[int] = set()
     while i < len(children):
         el = children[i]
         mk = _marker(el)
@@ -474,10 +506,21 @@ def _expand_container(container: ET.Element, ctx: MergeContext,
             if any(_marker(x) == "block" for x in inner):
                 report.add("NESTED_BLOCK", "nested ${block} is not supported (ADR-004)",
                            part=part)
+            if not _holds_clause_tokens(inner):
+                # The official accounting receipt wraps its whole page in the
+                # markers: that is a frame, not a clause loop, so its content
+                # stays and only the two marker paragraphs go.
+                frame_ends.add(id(children[end]))
+                i += 1
+                continue
             for clause in clauses:
                 out.extend(_expand_block_inner(inner, clause, ctx, report, part))
                 report.clauses_rendered += 1
             i = end + 1
+            continue
+
+        if id(el) in frame_ends:
+            i += 1
             continue
 
         if mk is not None and (IF_RE.match(mk) or IFNOT_RE.match(mk)):
@@ -543,6 +586,11 @@ def _expand_container(container: ET.Element, ctx: MergeContext,
         container.append(el)
 
 
+def _holds_clause_tokens(inner: list[ET.Element]) -> bool:
+    return any(token.name in ("titre", "clause")
+               for el in inner for p in el.iter(w("p")) for token in scan(paragraph_text(p)).tokens)
+
+
 def _expand_block_inner(inner: list[ET.Element], clause: dict, ctx: MergeContext,
                         report: RenderReport, part: str) -> list[ET.Element]:
     """Expand one loop iteration.
@@ -602,6 +650,11 @@ def _pick_template_paragraph(inner: list[ET.Element], marker: str) -> ET.Element
 # --------------------------------------------------------------------------- #
 # public API
 # --------------------------------------------------------------------------- #
+def _may_hold_tokens(data: bytes) -> bool:
+    """False when a part cannot contain ``${…}`` or ``[…]`` in any run split."""
+    return b"$" in data or b"[" in data
+
+
 def render(template_bytes: bytes, context: MergeContext,
            clauses: Sequence[dict] | None = None,
            strict: bool = False,
@@ -625,7 +678,8 @@ def render(template_bytes: bytes, context: MergeContext,
     with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
-            if TEXT_PARTS.match(item.filename):
+            # A part with nothing to merge is copied through byte for byte.
+            if TEXT_PARTS.match(item.filename) and _may_hold_tokens(data):
                 root = parse_xml_preserving_ns(data)
                 _expand_container(root, context, clauses, report, item.filename)
                 # single text pass over every paragraph (headers/footers included)
@@ -681,12 +735,15 @@ def normalize_template(template_bytes: bytes) -> tuple[bytes, list[dict]]:
             data = zin.read(item.filename)
             if TEXT_PARTS.match(item.filename):
                 root = parse_xml_preserving_ns(data)
+                part_findings = []
                 for p in root.iter(w("p")):
                     split, preview = _normalize_paragraph(p)
                     if split:
-                        findings.append({"part": item.filename, "split_tokens": split,
-                                         "text": preview[:120]})
-                data = serialize_xml(root)
+                        part_findings.append({"part": item.filename, "split_tokens": split,
+                                              "text": preview[:120]})
+                if part_findings:
+                    findings.extend(part_findings)
+                    data = serialize_xml(root)
             zout.writestr(item, data)
     return out_buf.getvalue(), findings
 
@@ -756,6 +813,9 @@ def rendered_text_tokens(docx_bytes: bytes) -> dict[str, list[str]]:
     Reads every editable text segment across ``document.xml``, headers, and
     footers (skipping Word field instruction text ``w:instrText`` so real
     ``PAGE`` / ``NUMPAGES`` / ``IF`` fields never cause false positives).
+    Text wrapped in hyperlinks, content controls, tracked insertions or simple
+    fields is scanned too: the merge pass leaves it alone, so a token there
+    would otherwise reach the client unnoticed.
     """
     dollar_tokens: set[str] = set()
     bracket_vars: set[str] = set()
@@ -765,8 +825,11 @@ def rendered_text_tokens(docx_bytes: bytes) -> dict[str, list[str]]:
             continue
         root = parse_xml_preserving_ns(zin.read(name))
         for p in root.iter(w("p")):
-            for seg_nodes in _editable_text_segments(p):
-                joined = "".join(tnode.text or "" for _run, tnode in seg_nodes)
+            texts = ["".join(tnode.text or "" for _run, tnode in seg_nodes)
+                     for seg_nodes in _editable_text_segments(p)]
+            texts.extend("".join(t.text or "" for t in child.iter(w("t")))
+                         for child in p if child.tag in _PARA_BARRIER_TAGS)
+            for joined in texts:
                 if not joined:
                     continue
                 for tok in scan(joined).tokens:

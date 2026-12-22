@@ -99,14 +99,16 @@ __all__ = [
 
 
 def default_templates_dir() -> pathlib.Path:
-    """جذر مكتبة القوالب: في التشغيل المجمّع يُقرأ من حزمة PyInstaller.
+    """مجلد مكتبة القوالب الرسمية الوحيدة، وبيانها ``manifest_matn.json`` بجانبه.
 
-    التطوير: ``contract-engine/assets/templates`` (مسار الشجرة).
-    التجميد: ``sys._MEIPASS/assets/templates`` حيث يُضمّن spec القوالب المملوكة.
+    التطوير: ``contract-engine/assets/templates/matn`` (مسار الشجرة).
+    التجميد: ``sys._MEIPASS/assets/templates/matn`` كما يضمّنه ملف spec.
     """
     if getattr(sys, "frozen", False):
-        return pathlib.Path(getattr(sys, "_MEIPASS", "")) / "assets" / "templates"
-    return pathlib.Path(__file__).resolve().parents[2] / "assets" / "templates"
+        root = pathlib.Path(getattr(sys, "_MEIPASS", ""))
+    else:
+        root = pathlib.Path(__file__).resolve().parents[2]
+    return root / "assets" / "templates" / "matn"
 
 
 class Engine(
@@ -136,17 +138,15 @@ class Engine(
     def __init__(
         self,
         data_dir: pathlib.Path | str | None = None,
-        source_dir: pathlib.Path | str | None = None,
+        templates_dir: pathlib.Path | str | None = None,
         auto_vault: bool = False,
         enforce_license: bool | None = None,
     ) -> None:
         self.data_dir = pathlib.Path(data_dir) if data_dir else app_data_dir()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.enforce_license = licensing.license_enforcement_enabled(enforce_license)
-        self.source_dir = (
-            pathlib.Path(source_dir)
-            if source_dir
-            else default_templates_dir() / "source"
+        self.templates_dir = (
+            pathlib.Path(templates_dir) if templates_dir else default_templates_dir()
         )
         self.lib_dir = self.data_dir / "library"
         new_office = not any(self.data_dir.iterdir())

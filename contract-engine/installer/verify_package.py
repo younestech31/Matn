@@ -34,7 +34,6 @@ ENTRY_POINTS = (
     "installer/build_package.py",
     "installer/verify_package.py",
     "tools/cli.py",
-    "tools/extract_library.py",
     "tools/run_tests.py",
     "tools/screenshot_ui.py",
     "tools/verify_library.py",
@@ -152,37 +151,15 @@ def _archive_prefix(names: list[str]) -> str:
     return f"{tops.pop()}/" if len(tops) == 1 else ""
 
 
-def template_manifest(
-    source_dir: pathlib.Path,
-    *,
-    manifest_name: str = "manifest_source.json",
-) -> dict:
-    """بصمات مكتبة القوالب داخل الحزمة — تُطابق manifest_matn.json أو manifest_source.json."""
-    manifest_path = source_dir.parent / manifest_name
-    expected = {}
-    if manifest_path.exists():
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        entries = raw.get("files", []) if isinstance(raw, dict) else list(raw)
-        for item in entries:
-            name = item.get("file") or item.get("name") or item.get("path", "")
-            digest = item.get("sha256") or item.get("file_sha256", "")
-            if name and digest:
-                expected[pathlib.Path(name).name] = digest
-    files = sorted(p for p in source_dir.glob("*.docx")) if source_dir.is_dir() else []
-    entries = {}
-    problems = []
-    for path in files:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        entries[path.name] = {"sha256": digest, "bytes": path.stat().st_size}
-        want = expected.get(path.name)
-        if want and want != digest:
-            problems.append({"file": path.name, "reason": "hash-mismatch"})
-    missing = sorted(set(expected) - set(entries))
-    for name in missing:
-        problems.append({"file": name, "reason": "missing"})
-    return {"root": str(source_dir), "manifest": manifest_name, "files": len(entries),
-            "entries": entries, "expected": len(expected), "problems": problems,
-            "ok": not problems}
+def template_manifest(templates_dir: pathlib.Path) -> dict:
+    """فحص مكتبة القوالب الرسمية داخل حزمة مستخرجة (الـ17 مقابل manifest_matn.json)."""
+    core = str(pathlib.Path(__file__).resolve().parents[1] / "core")
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from ce import library
+
+    report = library.check_library(templates_dir)
+    return {"root": str(templates_dir), **report, "ok": report["complete"]}
 
 
 def inspect(archive: pathlib.Path) -> dict:

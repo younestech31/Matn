@@ -11,7 +11,7 @@
 | 3 | Word يقسم الرمز على مقاطع عند أي تعديل ⇒ رمز «ميت» | إعادة تجميع تلقائية قبل الاستبدال + تقرير | `test_token_split_across_runs_is_resolved` |
 | 4 | `#` يفتح بندًا، `[اسم]` متغيّر تفاعلي، تكرار الاسم = تعبئة واحدة | `authoring.parse` + `Variable.occurrences` | `test_authoring.py` |
 | 5 | لا ديباجة قبل «حضر»، لا فواصل منقّطة، «إثباتاً لما ذكر» من القالب | تحذيرات صياغة صريحة | `PREAMBLE_PRESENT`, `SEPARATOR_PRESENT`, `CLOSING_PRESENT` |
-| 6 | `copie_acte` مطابق بايتًا لـ`acte` في المرجع | يحفظ الاثنان كما هما؛ لا دمج | `manifest_source.json` |
+| 6 | `copie_acte` مطابق بايتًا لـ`acte` في المرجع | يحفظ الاثنان كما هما؛ لا دمج | `manifest_matn.json` |
 | 7 | أنماط الترقيم `{num}/{year}`، الحروف، التصفير، «مكرر» | `numbering.py` بأربعة أنماط | `test_numbering.py` |
 | 8 | المبالغ والتواريخ بالحروف | `letters.py` (موسوم «مستنتج»: الصياغة غير موثّقة في المرجع) | `test_letters.py` |
 | 9 | وسوم الكيانات من سجل الأشخاص/المركبات | `persons.py` بنفس مفردات الوسوم | `NATURAL_TAGS`, `LEGAL_TAGS` |

@@ -66,7 +66,8 @@ class RenderingServiceMixin:
             "prix_vente": letters.amount_to_words(declared_val, with_numbers=True),
             "khoms_value": letters.amount_to_words(khoms, with_numbers=True),
             "valeur_khoms": letters.amount_to_words(khoms, with_numbers=True),
-            "total": f"{declared_val:,.2f} دج",
+            # القوالب الرسمية تطبع العملة بنفسها بجانب ${total}
+            "total": f"{declared_val:,.2f}",
             "total_chiffre": f"{declared_val:,.2f}",
             "numtolettre": letters.amount_to_words(declared_val, with_numbers=True),
             "totalLettre": letters.amount_to_words(declared_val, with_numbers=True),
@@ -236,7 +237,8 @@ class RenderingServiceMixin:
 
     def template_bytes(self, key: str) -> bytes:
         path = self.lib_dir / f"{key}.docx"
-        if not path.exists():
+        row = self.templates.by_key(key)
+        if not path.exists() or (row and row["status"] != "INSTALLED"):
             raise EngineError(f"القالب «{key}» غير مثبّت — راجع المكتبة")
         return path.read_bytes()
 

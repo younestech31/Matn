@@ -33,9 +33,7 @@ def test_render_budget_for_a_large_act(engine):
     payload, report = engine.render_preview(depot, "acte")
     elapsed = time.perf_counter() - start
     assert report.clauses_rendered == 200
-    # الحد الأدنى معايَر على قالب مَتْن الأصلي المضغوط (بلا تضخيم مقصود):
-    # الوثيقة الناتجة يجب أن تكون مستندة حقيقية بعد بنود الـ200.
-    assert len(payload) > 4_000
+    assert len(payload) > 10_000
     assert elapsed < 5.0, f"render took {elapsed:.2f}s (budget 5s)"
 
 

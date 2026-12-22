@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def fresh(tmp_path) -> Engine:
-    engine = Engine(data_dir=tmp_path / "data", source_dir=ROOT / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     return engine
 

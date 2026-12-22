@@ -164,20 +164,16 @@ class BridgeDispatcher:
         if self.engine.locked:
             return
         self.engine.seed_baseline()
-        # إعادة التثبيت معلّقة فقط على حالة القوالب المملوكة (ADR-018) —
-        # لا على عدد الملفات المرجعية التاريخية الـ17.
-        status = self.engine.library_status()
-        if status["pending"]:
+        # الجاهزية = القوالب الرسمية الـ17 كلها مطابقة للبيان ومثبّتة (ADR-018).
+        if self.engine.library_status()["pending"]:
             self.engine.install_library()
-            status = self.engine.library_status()
-        if status["owned"] == 0:
+        status = self.engine.library_status()
+        if not status["ready"]:
+            faults = [f"{name} ({reason})" for name, reason in status["problems"].items()]
+            faults += [key for key in status["pending"] if key not in status["problems"]]
             raise EngineError(
-                "مكتبة قوالب مَتْن غير موجودة — لا يُشغَّل مسار الإنتاج بلا قوالب مملوكة "
-                "(assets/templates/matn + manifest_matn.json)"
-            )
-        if status["pending"]:
-            raise EngineError(
-                "تعذّر تثبيت قوالب مَتْن: " + "، ".join(status["pending"][:8])
+                "مكتبة القوالب الرسمية غير مكتملة — لا يُشغَّل البرنامج قبل إصلاحها "
+                f"({status['installed']}/{status['expected']}): " + "، ".join(faults[:8])
             )
         if self.demo_mode and not self.engine.depots.all():
             self.engine.seed_demo_full()
@@ -913,12 +909,15 @@ class BridgeDispatcher:
             rows.append({
                 "key": d.key, "label": d.label, "group": d.group, "doc_type": d.doc_type,
                 "reference_path": d.reference_path or "", "note": d.note,
-                "status": st.get("status", "UNKNOWN"), "sha256": st.get("sha256", ""), "bytes": st.get("bytes", 0),
+                "status": st.get("status", "UNKNOWN"), "sha256": st.get("file_sha256", ""), "bytes": st.get("bytes", 0),
             })
         return {"parity": parity, "rows": rows}
 
     def op_install_library(self) -> dict[str, Any]:
-        self.engine.install_library()
+        result = self.engine.install_library()
+        if not result.complete:
+            raise EngineError("تعذّر تثبيت بعض القوالب الرسمية: " + "، ".join(
+                f"{key} ({reason})" for key, reason in result.problems.items()))
         return self.op_library()
 
     def op_template_report(self, key: str) -> dict[str, Any]:

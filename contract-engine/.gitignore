@@ -9,7 +9,6 @@ storage_state*.json
 *.key
 
 # reference material extracted for analysis only — not redistributable
-assets/templates/source/
 study/
 
 # runtime data of the app

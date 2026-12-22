@@ -16,9 +16,7 @@ PASS = "عبارة-مرور-قوية-777"
 
 
 def _healthy(tmp_path) -> Engine:
-    engine = Engine(data_dir=tmp_path / "data",
-                    source_dir=pathlib.Path(__file__).resolve().parents[1]
-                    / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     engine.seed_demo_office()
     return engine

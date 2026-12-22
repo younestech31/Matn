@@ -30,8 +30,7 @@ MARKERS = (MARK_PARTY, MARK_RECIPIENT, MARK_FILE, MARK_REASON, MARK_NOTE)
 
 
 def _full_case(tmp_path, *, encrypt: bool = True) -> Engine:
-    engine = Engine(data_dir=tmp_path / "data",
-                    source_dir=ROOT / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     engine.seed_demo_office()
     if encrypt:
@@ -130,8 +129,7 @@ def test_tampering_with_a_sealed_detail_is_still_detected(tmp_path):
     conn.commit()
     conn.close()
 
-    reopened = Engine(data_dir=tmp_path / "data",
-                      source_dir=ROOT / "assets" / "templates" / "source")
+    reopened = Engine(data_dir=tmp_path / "data")
     try:
         reopened.unlock_encryption(PASS)
         ok, detail = reopened.verify_audit()
@@ -209,8 +207,7 @@ def test_sql_default_values_are_sealed_too(tmp_path):
     `create_person` بلا `nationality` كان يُنشئ صفًّا تملأ SQLite جنسيته بعد
     التشفير، فتبقى «جزائرية» نصًّا صريحًا في عمود مختوم.
     """
-    engine = Engine(data_dir=tmp_path / "data",
-                    source_dir=ROOT / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     engine.setup_encryption(PASS)
     engine.create_person(kind="natural", first_name="أحمد", last_name="الاختبار",

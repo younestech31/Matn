@@ -18,9 +18,7 @@ DRAFT = """# موضوع العقد
 
 
 def _approved(tmp_path) -> tuple[Engine, int]:
-    engine = Engine(data_dir=tmp_path / "data",
-                    source_dir=pathlib.Path(__file__).resolve().parents[1]
-                    / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     engine.seed_demo_office()
     engine.create_person(kind="natural", first_name="أحمد", last_name="الاختبار",

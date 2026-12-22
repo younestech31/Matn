@@ -29,22 +29,6 @@ import os
 from ce import arabic_linguist, docx_import, editor_ops  # noqa: E402
 from server.ce_bridge import BridgeDispatcher  # noqa: E402
 
-_PREV_LEGACY_ENV: str | None = None
-
-
-def setUpModule() -> None:
-    global _PREV_LEGACY_ENV
-    _PREV_LEGACY_ENV = os.environ.get("CE_ALLOW_LEGACY_TEMPLATES")
-    # Legacy parity test module explicitly opts into reference templates.
-    os.environ["CE_ALLOW_LEGACY_TEMPLATES"] = "1"
-
-
-def tearDownModule() -> None:
-    if _PREV_LEGACY_ENV is None:
-        os.environ.pop("CE_ALLOW_LEGACY_TEMPLATES", None)
-    else:
-        os.environ["CE_ALLOW_LEGACY_TEMPLATES"] = _PREV_LEGACY_ENV
-
 
 def _make_sample_docx() -> bytes:
     """Create a minimal valid DOCX ZIP in memory with heading, [var], table, header, comment."""
@@ -1018,8 +1002,7 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
             eng = Engine(pathlib.Path(td) / "lic_engine.db", enforce_license=True)
             try:
                 eng.seed_baseline()
-                # Legacy parity test explicitly opts into reference templates.
-                eng.install_library(allow_legacy_reference=True)
+                eng.install_library()
                 eng.save_office_identity({"name_ar": "مكتب الاختبار", "addr_ar": "العنوان", "wilaya": "الجزائر"})
                 did = eng.create_depot("أحمد", "بدر", "بيع عقار")
                 eng.start_draft(did, markdown="# البند\n[أ] و[ب].")
@@ -1058,7 +1041,6 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
                 eng.close()
 
     def test_p0_frozen_build_pins_vendor_key_disables_env_bypass_and_locks_rbac(self) -> None:
-        import os
         from ce import licensing
         from ce.service import Engine, EngineError
 

@@ -2,7 +2,7 @@
 """Headless CLI for the contract engine (the same façade the desktop uses).
 
 Examples
-    python3 tools/cli.py library            # install + verify the 26 document types
+    python3 tools/cli.py library            # install + verify the 17 official templates
     python3 tools/cli.py parity             # reconciliation report
     python3 tools/cli.py demo               # create a fictional demo act
     python3 tools/cli.py render 1 acte out.docx
@@ -26,8 +26,7 @@ from ce.service import Engine, EngineError  # noqa: E402
 
 
 def build(args) -> Engine:
-    engine = Engine(data_dir=args.data_dir,
-                    source_dir=ROOT / "assets" / "templates" / "source")
+    engine = Engine(data_dir=args.data_dir)
     engine.install_library()
     passphrase = os.environ.get("CE_PASSPHRASE")
     if passphrase and engine.locked:
@@ -182,7 +181,9 @@ def _dispatch(parser, args) -> int:
 
     if args.cmd == "library":
         result = engine.install_library()
-        print(json.dumps(result.__dict__, ensure_ascii=False, indent=2))
+        print(json.dumps({**result.__dict__, "complete": result.complete},
+                         ensure_ascii=False, indent=2))
+        return 0 if result.complete else 2
     elif args.cmd == "parity":
         print(json.dumps(engine.parity(), ensure_ascii=False, indent=2))
     elif args.cmd == "demo":

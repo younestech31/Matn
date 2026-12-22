@@ -575,9 +575,7 @@ def test_receipt_in_pdf_from_the_screen(monkeypatch, engine, app, demo, tmp_path
 def test_first_run_wizard_saves_the_office_identity(tmp_path, app):
     from ce.service import Engine
 
-    engine = Engine(data_dir=tmp_path / "fresh",
-                    source_dir=pathlib.Path(ui.__file__).resolve().parents[2]
-                    / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "fresh")
     engine.install_library()
     wizard = ui.FirstRunWizard(engine)
     try:
@@ -599,9 +597,7 @@ def test_first_run_wizard_refuses_an_incomplete_identity(tmp_path, app, monkeypa
     from ce.service import Engine
 
     monkeypatch.setattr(ui, "msg", lambda *a, **k: None)
-    engine = Engine(data_dir=tmp_path / "fresh2",
-                    source_dir=pathlib.Path(ui.__file__).resolve().parents[2]
-                    / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "fresh2")
     engine.install_library()
     wizard = ui.FirstRunWizard(engine)
     try:

@@ -589,8 +589,7 @@ def test_shipped_entry_points_are_executable():
 
     root = pathlib.Path(__file__).resolve().parents[1]
     entries = ("installer/install.sh", "apps/desktop/web_main.py", "tools/cli.py",
-               "tools/verify_library.py", "tools/screenshot_ui.py",
-               "tools/extract_library.py")
+               "tools/verify_library.py", "tools/screenshot_ui.py")
     if os.name == "nt":
         repo = root.parent
         for rel in entries:
@@ -628,7 +627,7 @@ def test_production_kdf_default_is_strong_and_stored_value_wins(tmp_path):
     eng.seed_demo_full()
     stored = eng.settings.get("crypto.kdf")
     assert stored and int(stored.split("$")[1]) >= 1000
-    again = Engine(tmp_path / "data", source_dir=eng.source_dir)
+    again = Engine(tmp_path / "data", templates_dir=eng.templates_dir)
     assert again.locked is True
     again.unlock_encryption("passphrase-acceptance")
     assert again.depots.all()

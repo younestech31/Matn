@@ -18,8 +18,7 @@ DRAFT = """# موضوع العقد
 
 
 def _engine(tmp_path) -> Engine:
-    engine = Engine(data_dir=tmp_path / "data",
-                    source_dir=ROOT / "assets" / "templates" / "source")
+    engine = Engine(data_dir=tmp_path / "data")
     engine.install_library()
     engine.seed_demo_office()
     return engine

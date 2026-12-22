@@ -115,10 +115,10 @@ def test_templates_are_normalised_when_tokens_are_split():
     assert paragraphs_of(fixed) == ["${office_name} و ${type_acte}"]
 
 
-@pytest.mark.parametrize("key", library.EXTRACTED_KEYS)
+@pytest.mark.parametrize("key", library.OFFICIAL_KEYS)
 def test_every_extracted_template_renders_without_leftover_tokens(key):
     """No template in the library may survive rendering with a live token."""
-    raw = (ROOT / "assets" / "templates" / "source" / f"{key}.docx").read_bytes()
+    raw = (ROOT / "assets" / "templates" / "matn" / f"{key}.docx").read_bytes()
     inventory = template_tokens(raw)
     # every token of the template is filled with an inert dummy value: the test
     # proves the *engine* leaves no live token behind, not that the data is real

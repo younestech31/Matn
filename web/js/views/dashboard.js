@@ -53,7 +53,7 @@
             </div>
             <div class="ce-kpi ${parity.all_identical ? 'ok' : 'warn'}">
               <span>قوالب Word الرسمية</span>
-              <strong>${parity.installed || 0} / ${parity.extracted_files || 0}</strong>
+              <strong>${parity.installed || 0} / ${parity.official_files || 0}</strong>
               <small>${parity.all_identical ? 'ثابتة ومطابقة (SHA-256)' : 'تحتاج تثبيت أو تحقق'}</small>
             </div>
             <div class="ce-kpi ${auditOk && numOk ? 'ok' : 'warn'}">

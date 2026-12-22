@@ -7,10 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import pathlib
 import sys
-import tempfile
 import unittest
 from unittest import mock
 import zipfile
@@ -21,7 +19,6 @@ CE_ROOT = ROOT / "contract-engine"
 sys.path.insert(0, str(CE_ROOT / "core"))
 
 from ce import docx_import, letters, library, recipes  # noqa: E402
-from ce.db import Database  # noqa: E402
 from ce.docx_engine import (  # noqa: E402
     MergeContext,
     RenderReport,
@@ -33,6 +30,7 @@ from ce.docx_engine import (  # noqa: E402
     template_tokens,
     w,
 )
+from ce.docx_package import package_problems  # noqa: E402
 from ce.docx_pagination import (  # noqa: E402
     apply_dynamic_pagination,
     build_pagination_paragraph,
@@ -43,7 +41,6 @@ from ce.docx_pagination import (  # noqa: E402
     is_static_page_label,
     strip_static_page_labels,
 )
-from ce.repos import TemplateRepo  # noqa: E402
 from ce.services.export_service import ExportServiceMixin  # noqa: E402
 from ce.services.common import EngineError  # noqa: E402
 from ce.validation import Issue, assert_exportable, format_issue, validate_render  # noqa: E402
@@ -240,12 +237,10 @@ class DocxOOXMLPreservationTest(unittest.TestCase):
         tbl_text = "".join(t.text or "" for t in next(root.iter(w("tbl"))).iter(w("t")))
         self.assertEqual(tbl_text, "خلية جدول: السيد أحمد")
 
-    def test_all_17_reference_templates_preserve_ooxml_node_counts_on_render(self) -> None:
+    def test_all_17_official_templates_preserve_ooxml_node_counts_on_render(self) -> None:
         from ce.docx_engine import _marker
 
-        source_dir = CE_ROOT / "assets" / "templates" / "source"
-        if not source_dir.is_dir():
-            self.skipTest("legacy reference source templates not present")
+        source_dir = CE_ROOT / "assets" / "templates" / "matn"
 
         def _node_counts(docx_bytes: bytes, *, skip_control_markers: bool) -> dict[str, int]:
             root = doc_root(docx_bytes)
@@ -269,10 +264,8 @@ class DocxOOXMLPreservationTest(unittest.TestCase):
                 "sections": len(list(root.iter(w("sectPr")))),
             }
 
-        for key in library.EXTRACTED_KEYS:
+        for key in library.OFFICIAL_KEYS:
             path = source_dir / f"{key}.docx"
-            if not path.is_file():
-                continue
             raw = path.read_bytes()
             before_render = _node_counts(raw, skip_control_markers=True)
             inv = template_tokens(raw)
@@ -404,11 +397,9 @@ class ArabicFeminineOrdinalPaginationTest(unittest.TestCase):
         self.assertTrue(all(s["continuous_numbering"] for s in layout["sections"]))
 
     def test_preserves_legal_footnote_footers_on_br4bis_and_proce_verbal(self) -> None:
-        source_dir = CE_ROOT / "assets" / "templates" / "source"
+        source_dir = CE_ROOT / "assets" / "templates" / "matn"
         for key in ("br4bis", "proce_verbal"):
             path = source_dir / f"{key}.docx"
-            if not path.is_file():
-                continue
             recipe = recipes.get_recipe(key)
             self.assertEqual(recipe.pagination_policy, "preserve_template")
             raw = path.read_bytes()
@@ -417,9 +408,7 @@ class ArabicFeminineOrdinalPaginationTest(unittest.TestCase):
             self.assertEqual(out, raw)
 
     def test_upgrades_acte_footer_without_mutating_source_on_disk(self) -> None:
-        acte_path = CE_ROOT / "assets" / "templates" / "source" / "acte.docx"
-        if not acte_path.is_file():
-            self.skipTest("acte.docx not present")
+        acte_path = CE_ROOT / "assets" / "templates" / "matn" / "acte.docx"
         original = acte_path.read_bytes()
         before_sha = hashlib.sha256(original).hexdigest()
         out, meta = apply_dynamic_pagination(original, policy="arabic_ordinal_footer")
@@ -463,6 +452,148 @@ class ArabicFeminineOrdinalPaginationTest(unittest.TestCase):
         self.assertEqual(evaluate_word_fields(p, page=29, numpages=29), "الصفحة التاسعة والعشرون والأخيرة")
 
 
+NUMBERING = (
+    '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PA</w:instrText></w:r>'
+    '<w:r><w:instrText>GE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+    '<w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    '<w:r><w:t xml:space="preserve"> من </w:t></w:r>'
+    '<w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>1</w:t></w:r></w:fldSimple>'
+    '<w:r><w:t xml:space="preserve"> صفحة</w:t></w:r>'
+)
+
+
+def footer_xml(*paragraphs: str) -> str:
+    return ('<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            + "".join(paragraphs) + "</w:ftr>")
+
+
+def with_footers(*footers: str, styles: str = "") -> bytes:
+    """Document with one section per footer, all parts correctly wired."""
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ct = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+    body, rels, types, parts = "", "", "", {}
+    for n, footer in enumerate(footers, start=1):
+        sect = f'<w:sectPr><w:footerReference w:type="default" r:id="rIdF{n}"/></w:sectPr>'
+        body += sect if n == len(footers) else f"<w:p><w:pPr>{sect}</w:pPr></w:p>"
+        rels += f'<Relationship Id="rIdF{n}" Type="{rel}/footer" Target="footer{n}.xml"/>'
+        types += f'<Override PartName="/word/footer{n}.xml" ContentType="{ct}.footer+xml"/>'
+        parts[f"word/footer{n}.xml"] = footer
+    if styles:
+        rels += f'<Relationship Id="rIdSt" Type="{rel}/styles" Target="styles.xml"/>'
+        types += f'<Override PartName="/word/styles.xml" ContentType="{ct}.styles+xml"/>'
+        parts["word/styles.xml"] = styles
+    files = {}
+    with zipfile.ZipFile(io.BytesIO(make_custom_docx(body, parts))) as zf:
+        files = {n: zf.read(n) for n in zf.namelist()}
+    files["word/_rels/document.xml.rels"] = DOC_RELS_XML.replace(
+        "</Relationships>", rels + "</Relationships>").encode()
+    files["[Content_Types].xml"] = CONTENT_TYPES_XML.replace("</Types>", types + "</Types>").encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def part(docx: bytes, name: str) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(docx)) as zf:
+        return zf.read(name)
+
+
+class OfficialContractPaginationTest(unittest.TestCase):
+    """Field structure of the real official footers (not a Word rendering proof)."""
+
+    CONTRACTS = ("acte", "copie_acte", "publication")
+
+    def _paginated(self, key: str) -> tuple[bytes, bytes]:
+        raw = (CE_ROOT / "assets" / "templates" / "matn" / f"{key}.docx").read_bytes()
+        out, meta = apply_dynamic_pagination(raw, policy=recipes.get_recipe(key).pagination_policy)
+        self.assertTrue(meta["applied"], key)
+        self.assertEqual(meta["updated_footers"], ["word/footer1.xml"], key)
+        return raw, out
+
+    def test_wording_for_every_page_of_short_long_and_out_of_range_contracts(self) -> None:
+        for key in self.CONTRACTS:
+            footer = ET.fromstring(part(self._paginated(key)[1], "word/footer1.xml")).find(w("p"))
+            for total in (1, 2, 3, 12, 60, 61, 75):
+                labels = [evaluate_word_fields(footer, page=n, numpages=total).strip()
+                          for n in range(1, total + 1)]
+                with self.subTest(key=key, total=total):
+                    self.assertEqual([x for x in labels if "والأخيرة" in x], labels[-1:])
+                    self.assertTrue(all(x.endswith("../..") for x in labels[:-1]))
+                    self.assertEqual(len(set(labels)), total)
+                    if total == 1:
+                        self.assertEqual(labels, ["الصفحة الأولى والأخيرة"])
+                    if total == 3:
+                        self.assertEqual(labels, ["الصفحة الأولى ../..", "الصفحة الثانية ../..",
+                                                  "الصفحة الثالثة والأخيرة"])
+                    if total > 60:
+                        self.assertEqual(labels[60].split()[1], "61")
+
+    def test_only_footer_and_settings_change_and_side_of_page_is_kept(self) -> None:
+        for key in self.CONTRACTS:
+            raw, out = self._paginated(key)
+            self.assertEqual(package_problems(out), [], key)
+            with zipfile.ZipFile(io.BytesIO(raw)) as a, zipfile.ZipFile(io.BytesIO(out)) as b:
+                self.assertEqual(a.namelist(), b.namelist())
+                changed = {n for n in a.namelist() if a.read(n) != b.read(n)}
+            self.assertEqual(changed, {"word/footer1.xml", "word/settings.xml"}, key)
+            # The official style is already RTL, so jc=right means the left side there.
+            jc = ET.fromstring(part(out, "word/footer1.xml")).find(f"{w('p')}/{w('pPr')}/{w('jc')}")
+            self.assertEqual(jc.get(w("val")), "right", key)
+
+    def test_ltr_footer_keeps_its_side_when_turned_rtl(self) -> None:
+        p = f'<w:p><w:pPr><w:jc w:val="right"/></w:pPr>{NUMBERING}</w:p>'
+        rtl_style = ('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                     '<w:style w:type="paragraph" w:default="1" w:styleId="N"><w:pPr><w:bidi/></w:pPr>'
+                     '</w:style></w:styles>')
+        for styles, expected in (("", "left"), (rtl_style, "right")):
+            out, _ = apply_dynamic_pagination(with_footers(footer_xml(p), styles=styles))
+            ppr = ET.fromstring(part(out, "word/footer1.xml")).find(f"{w('p')}/{w('pPr')}")
+            self.assertEqual(ppr.find(w("jc")).get(w("val")), expected)
+            self.assertIsNotNone(ppr.find(w("bidi")))
+
+    def test_all_sections_are_numbered_and_other_footers_stay_untouched(self) -> None:
+        legal = footer_xml("<w:p><w:r><w:t>المادة 93 مكرر</w:t></w:r></w:p>")
+        doc = with_footers(footer_xml(f"<w:p>{NUMBERING}</w:p>"), legal,
+                           footer_xml(f"<w:p>{NUMBERING}</w:p>"))
+        out, meta = apply_dynamic_pagination(doc)
+        self.assertEqual(meta["updated_footers"], ["word/footer1.xml", "word/footer3.xml"])
+        self.assertEqual(part(out, "word/footer2.xml"), part(doc, "word/footer2.xml"))
+        self.assertEqual(part(out, "word/document.xml"), part(doc, "word/document.xml"))
+        self.assertEqual(package_problems(out), [])
+
+    def test_text_tokens_and_foreign_fields_beside_the_numbering_survive(self) -> None:
+        extra = ('<w:r><w:t>ملاحظة ${x}</w:t></w:r><w:r><w:tab/></w:r>'
+                 '<w:fldSimple w:instr=" SECTIONPAGES "><w:r><w:t>4</w:t></w:r></w:fldSimple>'
+                 '<w:fldSimple w:instr=" PAGEREF ref "><w:r><w:t>7</w:t></w:r></w:fldSimple>'
+                 '<w:r><w:tab/></w:r>')
+        out, _ = apply_dynamic_pagination(with_footers(footer_xml(f"<w:p>{extra}{NUMBERING}</w:p>")))
+        root = ET.fromstring(part(out, "word/footer1.xml"))
+        self.assertIn("ملاحظة ${x}", "".join(t.text or "" for t in root.iter(w("t"))))
+        self.assertEqual([f.get(w("instr")) for f in root.iter(w("fldSimple"))],
+                         [" SECTIONPAGES ", " PAGEREF ref "])
+        self.assertEqual(len([t for r in root.iter(w("r")) for t in r.findall(w("tab"))]), 2)
+        self.assertTrue(evaluate_word_fields(root.find(w("p")), page=2, numpages=2)
+                        .endswith("الصفحة الثانية والأخيرة"))
+
+    def test_render_keeps_namespaces_that_ignorable_relies_on(self) -> None:
+        payload, _ = render(make_custom_docx("<w:p><w:r><w:t>${a}</w:t></w:r></w:p>"),
+                            MergeContext(values={"a": "ب"}))
+        self.assertIn(b"xmlns:w14=", part(payload, "word/document.xml"))
+        self.assertEqual(package_problems(payload), [])
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            files = {n: zf.read(n) for n in zf.namelist()}
+        files["word/document.xml"] = files["word/document.xml"].replace(
+            b'mc:Ignorable="w14"', b'mc:Ignorable="w14 w99"')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, data in files.items():
+                zf.writestr(name, data)
+        self.assertEqual(package_problems(buf.getvalue()),
+                         ["word/document.xml: undeclared mc:Ignorable prefix w99"])
+
+
 class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
     def test_recipes_separate_administrative_docs_and_exclude_contract_types(self) -> None:
         self.assertNotIn("بيع على التصاميم", recipes.DOCUMENT_RECIPES)
@@ -472,69 +603,6 @@ class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
         for key in ("acte", "copie_acte"):
             self.assertTrue(recipes.get_recipe(key).include_clauses, key)
             self.assertEqual(recipes.get_recipe(key).clause_mode, "full_draft")
-
-    def test_library_prefers_matn_owned_templates_over_legacy_reference(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            base = pathlib.Path(td)
-            source_dir = base / "source"
-            matn_dir = base / "matn"
-            lib_dir = base / "lib"
-            source_dir.mkdir()
-            matn_dir.mkdir()
-
-            legacy_bytes = b"legacy-acte"
-            matn_bytes = b"matn-acte-v2"
-            (source_dir / "acte.docx").write_bytes(legacy_bytes)
-            (matn_dir / "acte.docx").write_bytes(matn_bytes)
-            (base / "manifest_matn.json").write_text(
-                json.dumps(
-                    {
-                        "files": [
-                            {
-                                "key": "acte",
-                                "file": "acte.docx",
-                                "version": "2.0",
-                                "sha256": hashlib.sha256(matn_bytes).hexdigest(),
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            db = Database(base / "test.db")
-            try:
-                repo = TemplateRepo(db)
-                library.install(db, source_dir, lib_dir, repo, matn_dir=matn_dir)
-                self.assertEqual((lib_dir / "acte.docx").read_bytes(), matn_bytes)
-                rep = library.registry_report(source_dir, matn_dir=matn_dir)
-                acte_row = next(r for r in rep["rows"] if r["key"] == "acte")
-                self.assertEqual(acte_row["origin"], "matn_owned")
-                self.assertEqual(acte_row["version"], "2.0")
-            finally:
-                db.conn.close()
-
-    def test_library_install_defaults_to_strict_no_legacy_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            base = pathlib.Path(td)
-            source_dir = base / "source"
-            matn_dir = base / "matn"
-            lib_dir = base / "lib"
-            source_dir.mkdir()
-            matn_dir.mkdir()
-            (source_dir / "acte.docx").write_bytes(b"legacy-acte")
-
-            db = Database(base / "strict.db")
-            try:
-                repo = TemplateRepo(db)
-                res = library.install(db, source_dir, lib_dir, repo, matn_dir=matn_dir)
-                self.assertEqual(res.installed, 0)
-                self.assertFalse((lib_dir / "acte.docx").exists())
-                rep = library.registry_report(source_dir, matn_dir=matn_dir)
-                self.assertFalse(rep["matn_templates_present"])
-                self.assertFalse(rep["commercial_package_ready"])
-                self.assertFalse(rep["independence_complete"])
-            finally:
-                db.conn.close()
 
     def test_pagination_field_control_and_instr_runs_have_no_rtl(self) -> None:
         base_ppr = ET.fromstring(
@@ -563,8 +631,11 @@ class RecipesDecouplingAndPdfPolicyTest(unittest.TestCase):
             if r.find(w("instrText")) is not None:
                 instr_runs += 1
                 self.assertFalse(has_rtl, "w:instrText run must NOT carry w:rtl")
-                self.assertIsNone(rpr, "w:instrText run should omit redundant w:rPr")
                 instr_val = r.find(w("instrText")).text or ""
+                # Word formats the refreshed IF result after its quoted text, so only
+                # those instructions carry the footer's formatting (never w:rtl).
+                holds_label = any("\u0600" <= ch <= "\u06FF" for ch in instr_val)
+                self.assertEqual(rpr is not None, holds_label or '"../.."' in instr_val, instr_val)
                 self.assertNotIn("  ", instr_val, f"double space in instrText: {instr_val!r}")
             elif r.find(w("fldChar")) is not None:
                 fldchar_runs += 1
