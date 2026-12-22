@@ -8,7 +8,6 @@ from typing import Iterable
 from .. import authoring, library, lifecycle, tokens, working_copies
 from ..db import sha256_hex, utcnow
 from ..docx_engine import normalize_template, template_token_stream, template_tokens
-from ..export import safe_human_name
 from ..validation import format_issue, validate_render
 from .common import (
     VARIABLE_REASON_AR,
