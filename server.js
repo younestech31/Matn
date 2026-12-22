@@ -280,15 +280,16 @@ function createMatnServer(options = {}) {
       const finish = () => {
         if (settled) return;
         settled = true;
-        clearTimeout(guard);
+        clearTimeout(killGuard);
+        clearTimeout(safetyGuard);
         resolve();
       };
-      const guard = setTimeout(() => {
+      const killGuard = setTimeout(() => {
         // A healthy bridge exits when stdin reaches EOF. Force-kill only if it
         // cannot complete graceful Engine/SQLite cleanup within the deadline.
         if (proc.exitCode === null && !proc.killed) proc.kill();
-        finish();
       }, 10000);
+      const safetyGuard = setTimeout(finish, 15000);
       proc.once('exit', finish);
       if (proc.stdin && !proc.stdin.destroyed && proc.exitCode === null) {
         proc.stdin.once('error', () => {

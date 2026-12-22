@@ -260,7 +260,7 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 # listener, sends EOF to Python, and waits for Engine.close().
                 try:
                     if proc.poll() is None and proc.stdin:
-                        proc.stdin.write("MATN_TEST_SHUTDOWN\\n")
+                        proc.stdin.write("MATN_TEST_SHUTDOWN\n")
                         proc.stdin.flush()
                         proc.stdin.close()
                     proc.wait(timeout=15)
