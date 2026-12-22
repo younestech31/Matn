@@ -394,7 +394,7 @@
       };
     }
 
-    bindClick('#btnPrintA4', () => window.print());
+    bindClick('#btnPrintA4', () => toast('الطباعة والإخراج المعتمد يتمان عبر تصدير Word / PDF من محرك مَتْن'));
     bindClick('#btnAddClause', () => features.openClauseModal(null, null));
 
     const btnAddField = root.querySelector('#btnAddField');
