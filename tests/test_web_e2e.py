@@ -210,10 +210,11 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 preview = rpc("preview_draft_text", depot_id=depot_id)
                 self.assertIn("ألفان وستة وعشرون (2026)", json.dumps(preview, ensure_ascii=False))
 
-                # 5. Signing date + working-copy DOCX export before approval.
+                # 5. Signing date + working-copy DOCX export before approval (single local file, no browser Blob).
                 rpc("set_signing_dates", depot_id=depot_id, items=[{"signed_at": "2026-03-04", "label": "التوقيع"}])
                 wc = rpc("download_working_copy", depot_id=depot_id)
-                _assert_valid_docx(base64.b64decode(wc["download"]["content_b64"]))
+                self.assertIsNone(wc["download"])
+                _assert_valid_docx(pathlib.Path(wc["file"]["abs_path"]).read_bytes())
 
                 # 6. Approval + draft freeze.
                 approved = rpc("approve", depot_id=depot_id, signer="الأستاذة نادية")
