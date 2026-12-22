@@ -126,6 +126,8 @@ class QtCEBridge(QObject):
                     QStandardPaths.StandardLocation.DocumentsLocation
                 )
                 start_dir = pathlib.Path(documents) if documents else pathlib.Path.home()
+            if not start_dir.is_dir():
+                start_dir = pathlib.Path.home()
             initial_path = start_dir / safe_name
 
             target, _selected_filter = QFileDialog.getSaveFileName(
@@ -164,7 +166,7 @@ class QtCEBridge(QObject):
                 },
                 ensure_ascii=False,
             )
-        except (binascii.Error, ValueError, OSError, RuntimeError) as exc:
+        except Exception as exc:  # Qt/OS dialog failures must return through QWebChannel
             return json.dumps(
                 {"ok": False, "error": str(exc) or "تعذّر حفظ الملف"},
                 ensure_ascii=False,
