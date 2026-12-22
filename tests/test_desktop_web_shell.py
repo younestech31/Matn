@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DESKTOP_DIR = ROOT / "contract-engine" / "apps" / "desktop"
@@ -35,6 +36,7 @@ try:
     if str(DESKTOP_DIR) not in sys.path:
         sys.path.insert(0, str(DESKTOP_DIR))
     import web_main  # noqa: E402
+    import web_bridge  # noqa: E402
     HAVE_QT_WEBENGINE = True
 except Exception:
     HAVE_QT_WEBENGINE = False
@@ -144,6 +146,44 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
         win.show()
         self.assertTrue(_pump_until(lambda: loaded["ok"], 15000), "Local web bundle failed to load")
         self.assertTrue(self._run_js(win, "Boolean(globalThis.CE && globalThis.CE.isQt())"))
+
+    def test_native_save_slot_writes_exact_bytes_and_reports_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bridge = web_bridge.QtCEBridge(pathlib.Path(td) / "office")
+            payload = b"MATN-NATIVE-SAVE-TEST\x00\x01\x02"
+            encoded = base64.b64encode(payload).decode("ascii")
+            target = pathlib.Path(td) / "working-copy.docx"
+            try:
+                with patch.object(
+                    web_bridge.QFileDialog,
+                    "getSaveFileName",
+                    return_value=(str(target), "مستند Word (*.docx)"),
+                ):
+                    saved = json.loads(
+                        bridge.saveFile("working-copy.docx", "application/docx", encoded)
+                    )
+                self.assertTrue(saved["ok"], saved)
+                self.assertTrue(saved["saved"], saved)
+                self.assertFalse(saved["canceled"], saved)
+                self.assertEqual(saved["path"], str(target.resolve()))
+                self.assertEqual(saved["bytes"], len(payload))
+                self.assertEqual(target.read_bytes(), payload)
+
+                canceled_target = pathlib.Path(td) / "canceled.docx"
+                with patch.object(
+                    web_bridge.QFileDialog,
+                    "getSaveFileName",
+                    return_value=("", ""),
+                ):
+                    canceled = json.loads(
+                        bridge.saveFile("canceled.docx", "application/docx", encoded)
+                    )
+                self.assertTrue(canceled["ok"], canceled)
+                self.assertFalse(canceled["saved"], canceled)
+                self.assertTrue(canceled["canceled"], canceled)
+                self.assertFalse(canceled_target.exists())
+            finally:
+                bridge.close()
 
     def test_desktop_window_isolation_async_docx_and_persistence(self) -> None:
         self.assertTrue(WEB_DIST.is_file(), "Run python3 web/build_web.py first")
