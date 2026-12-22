@@ -51,12 +51,6 @@
           content.querySelector('#partyForm').onsubmit = async (ev) => {
             ev.preventDefault();
             const fd = new FormData(ev.currentTarget);
-            const members = String(fd.get('members_raw') || '')
-              .split('\n').map((l) => l.trim()).filter(Boolean)
-              .map((l) => {
-                const [name, identifier, share] = l.split('|').map((x) => (x || '').trim());
-                return { name, identifier: identifier || '', share: share || '' };
-              });
             const repName = String(fd.get('rep_name') || '').trim();
             try {
               await CE.call('party_save', {
@@ -67,7 +61,7 @@
                   identifier: fd.get('identifier'),
                   capacity: fd.get('capacity'),
                   address: fd.get('address'),
-                  members,
+                  members_raw: String(fd.get('members_raw') || ''),
                   representative: repName ? { name: repName, role: fd.get('rep_role'), basis: fd.get('rep_basis') } : null,
                 },
               });

@@ -17,6 +17,8 @@
   "set_exclusions",
   "clause_add",
   "clause_update",
+  "insert_variable",
+  "append_grammar_phrase",
   "clause_duplicate",
   "clause_delete",
   "clause_move",

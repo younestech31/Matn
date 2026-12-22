@@ -327,10 +327,10 @@
               if (!name) return;
               const cl = clauses[state.activeClausePos || 0] || clauses[0];
               try {
-                await CE.call('clause_update', {
+                await CE.call('insert_variable', {
                   depot_id: state.depotId,
                   pos: cl.position,
-                  body: `${cl.body} [${name}]`.trim(),
+                  name,
                 });
                 state.dirtyMd = false;
                 toast(`تم إدراج [${name}] في البند`);
