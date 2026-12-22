@@ -6,7 +6,7 @@ DATA ?= /tmp/ce-dev
 help:
 	@echo "make deps-test   - تثبيت متطلبات الاختبار (requirements-test.txt)"
 	@echo "make check-env   - فحص بيئة الاختبار (PySide6/pytest/cryptography)"
-	@echo "make test        - 535 اختبارًا (يفشل إن كانت البيئة ناقصة)"
+	@echo "make test        - 539 اختبارًا (يفشل إن كانت البيئة ناقصة)"
 	@echo "make run         - تشغيل الواجهة الموحّدة (web_main.py + web/dist)"
 	@echo "make demo        - الواجهة الموحّدة مع بيانات تجريبية"
 	@echo "make run-legacy  - الواجهة القديمة (Qt widgets للمراجعة فقط)"
