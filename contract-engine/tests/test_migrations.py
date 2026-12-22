@@ -52,7 +52,7 @@ def test_pending_migrations_only_include_newer_files():
     assert numbers[0] == 1
     assert numbers[-1] == int(SCHEMA_VERSION.split(".")[0]) or numbers[-1] == max(numbers)
     assert [n for n, _ in db_module._pending_migrations(SCHEMA_VERSION)] == []
-    assert [n for n, _ in db_module._pending_migrations("4")] == [5, 6, 7]
+    assert [n for n, _ in db_module._pending_migrations("4")] == [5, 6, 7, 8]
 
 
 @pytest.mark.parametrize("version", [2, 3, 4, 5])

@@ -305,6 +305,11 @@ class DraftServiceMixin:
                 "type_acte_id": depot.get("type_acte_id"),
             },
         }
+        # قالب المكتب الفعّال يدخل البصمة: تغييره يجعل نسخ العمل القديمة غير محدثة.
+        # لا يُضاف المفتاح إطلاقًا عند عدم وجود تخصيص، فتبقى بصمات المكاتب كما هي.
+        office = self.office_template_fingerprints()
+        if office:
+            canonical["office_templates"] = office
         encoded = json.dumps(
             canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
@@ -426,7 +431,7 @@ class DraftServiceMixin:
             status = "stale"
             reason = (
                 "تم تعديل المسوّدة أو المتغيرات أو تواريخ الإمضاء بعد إنشاء نسخة العمل"
-                " — حدّث نسخة العمل للمطابقة قبل الاعتماد"
+                " أو تغيّر قالب المكتب — حدّث نسخة العمل للمطابقة قبل الاعتماد"
             )
         elif up_to_date:
             status = "up_to_date"

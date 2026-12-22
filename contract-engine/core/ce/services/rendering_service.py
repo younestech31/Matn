@@ -9,7 +9,7 @@ from .. import authoring, letters, recipes
 from ..docx_engine import MergeContext, RenderReport, render
 from ..docx_pagination import apply_dynamic_pagination
 from ..persons import entity_tags
-from .common import EngineError, _fmt_date
+from .common import _fmt_date
 
 
 class RenderingServiceMixin:
@@ -236,11 +236,8 @@ class RenderingServiceMixin:
         }
 
     def template_bytes(self, key: str) -> bytes:
-        path = self.lib_dir / f"{key}.docx"
-        row = self.templates.by_key(key)
-        if not path.exists() or (row and row["status"] != "INSTALLED"):
-            raise EngineError(f"القالب «{key}» غير مثبّت — راجع المكتبة")
-        return path.read_bytes()
+        """القالب الفعّال: قالب المكتب إن كان سليمًا، وإلا الافتراضي المثبّت."""
+        return self.effective_template_bytes(key)
 
     def render_preview(
         self,

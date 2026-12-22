@@ -263,38 +263,67 @@
 
           <div class="ce-card" id="settingsLibrarySection" style="margin-top:14px;">
             <div class="ce-card-head">
-              <h2>${ic('doc', 18)}<span>القوالب المرجعية الرسمية (ثابتة)</span></h2>
+              <h2>${ic('doc', 18)}<span>مكتبة القوالب وتخصيصها</span></h2>
               <div class="inline" style="gap:8px;flex-wrap:wrap;">
                 <button class="btn outline small" type="button" id="libGoModels">${ic('list', 15)}<span>إدارة نماذج العقود</span></button>
-                <button class="btn primary small" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق SHA-256</span></button>
+                <button class="btn primary small" type="button" id="libInstall">${ic('checkCircle', 15)}<span>إعادة تثبيت وتحقق</span></button>
               </div>
             </div>
             ${p.reconciliation ? `<p class="muted" style="margin-bottom:10px;">${esc(p.reconciliation)}</p>` : ''}
-            <div class="notice warm" style="margin-bottom:14px;">
-              <strong>للقراءة والتحقق فقط:</strong>
-              القالب المرجعي موحّد وثابت في محرك Python (ملفات <code>.docx</code> الرسمية للترويسة والإطار والخاتمة)، ولا يتغيّر من داخل البرنامج — تعديله يتم برمجيًا أو خارج البرنامج فقط.
-              لإضافة أو تعديل <strong>صياغة العقود وبنودها</strong> استخدم شاشة <strong>نماذج العقود</strong>.
+            <div class="notice" style="margin-bottom:14px;">
+              <strong>كيف تعمل المكتبة:</strong>
+              لكل نوع وثيقة <strong>قالب افتراضي</strong> يأتي مع البرنامج ولا يُعدَّل.
+              يمكن لمكتبك أن يضيف <strong>قالب مكتب</strong> واحدًا: نزّل الأصل، عدّله في Word، ثم استورده،
+              فيُستخدم مباشرة في الوثائق الجديدة. يتحقق البرنامج من الملف قبل تفعيله، وإن فشل الفحص يبقى القالب السابق كما هو.
+              ويمكنك في أي وقت <strong>استعادة الافتراضي</strong> لنوع بعينه.
             </div>
             <div class="ce-kpis" style="margin-bottom:14px;">
               <div class="ce-kpi"><span>الأنواع المعروضة</span><strong>${p.observed_rows || 0}</strong></div>
-              <div class="ce-kpi ok"><span>مثبّتة بايت-ببايت</span><strong>${p.installed || 0}</strong></div>
-              <div class="ce-kpi warn"><span>بلا ملف في المرجع</span><strong>${p.no_file_in_reference || 0}</strong></div>
-              <div class="ce-kpi warn"><span>مسارات معطوبة (404)</span><strong>${(p.broken_path || []).length}</strong></div>
+              <div class="ce-kpi ok"><span>قوالب افتراضية متاحة</span><strong>${libRows.filter((r) => r.default_available).length}</strong></div>
+              <div class="ce-kpi"><span>مخصّصة للمكتب</span><strong>${libRows.filter((r) => r.office_state === 'active').length}</strong></div>
+              <div class="ce-kpi warn"><span>تالفة (تُستخدم الافتراضي)</span><strong>${libRows.filter((r) => r.office_state === 'damaged').length}</strong></div>
             </div>
             <div class="ce-table-wrap">
               <table class="ce-table">
-                <thead><tr><th>المجموعة</th><th>النوع</th><th>المفتاح</th><th>الحالة</th><th>البصمة</th><th></th></tr></thead>
+                <thead><tr><th>المجموعة</th><th>نوع الوثيقة</th><th>الاستخدام الحالي</th><th>الإجراءات</th></tr></thead>
                 <tbody>
                   ${libRows.map((r) => {
-                    const cls = r.status === 'INSTALLED' ? 'ok' : r.status === 'BROKEN_PATH' ? 'bad' : 'warn';
+                    if (!r.default_available && r.office_state === undefined) {
+                      return `
+                      <tr>
+                        <td class="muted">${esc(r.group)}</td>
+                        <td><strong>${esc(r.label)}</strong>${r.note ? `<div class="muted" style="font-size:12px;">${esc(r.note)}</div>` : ''}</td>
+                        <td><span class="ce-tag">لا قالب رسمي</span></td>
+                        <td>—</td>
+                      </tr>`;
+                    }
+                    let usage;
+                    if (r.office_state === 'active') usage = { cls: 'ok', label: 'قالب المكتب' };
+                    else if (r.office_state === 'damaged') usage = { cls: 'bad', label: 'قالب المكتب تالف — يُستخدم الافتراضي' };
+                    else if (r.default_available) usage = { cls: '', label: 'القالب الافتراضي' };
+                    else usage = { cls: 'bad', label: 'القالب الافتراضي غير متاح' };
+                    const actions = [];
+                    if (r.default_available) {
+                      actions.push(`<button class="btn outline small" type="button" data-lib-dl-default="${esc(r.key)}">${ic('download', 14)}<span>تنزيل الافتراضي</span></button>`);
+                    }
+                    if (r.office_state === 'active') {
+                      actions.push(`<button class="btn outline small" type="button" data-lib-dl-office="${esc(r.key)}">${ic('download', 14)}<span>تنزيل قالب المكتب</span></button>`);
+                    }
+                    if (r.default_available) {
+                      actions.push(`<button class="btn primary small" type="button" data-lib-import="${esc(r.key)}">${ic('upload', 14)}<span>استيراد قالب معدّل</span></button>`);
+                    }
+                    if (r.office_state === 'active' || r.office_state === 'damaged') {
+                      actions.push(`<button class="btn outline small" type="button" data-lib-restore="${esc(r.key)}">${ic('undo', 14)}<span>استعادة الافتراضي</span></button>`);
+                    }
+                    if (r.status === 'INSTALLED') {
+                      actions.push(`<button class="btn outline small" type="button" data-tpl-report="${esc(r.key)}">فحص</button>`);
+                    }
                     return `
                       <tr>
                         <td class="muted">${esc(r.group)}</td>
                         <td><strong>${esc(r.label)}</strong>${r.note ? `<div class="muted" style="font-size:12px;">${esc(r.note)}</div>` : ''}</td>
-                        <td><span class="mono">${esc(r.key)}</span></td>
-                        <td><span class="ce-tag ${cls}">${esc(r.status)}</span></td>
-                        <td>${r.sha256 ? `<span class="mono">${esc(r.sha256.slice(0, 14))}…</span>` : '—'}</td>
-                        <td>${r.status === 'INSTALLED' ? `<button class="btn outline small" type="button" data-tpl-report="${esc(r.key)}">فحص</button>` : ''}</td>
+                        <td><span class="ce-tag ${usage.cls}">${esc(usage.label)}</span>${r.office_imported_at ? `<div class="muted" style="font-size:12px;">استيراد: ${shortDate(r.office_imported_at)}</div>` : ''}</td>
+                        <td><div class="inline" style="gap:6px;flex-wrap:wrap;">${actions.join('')}</div></td>
                       </tr>
                     `;
                   }).join('')}
@@ -643,6 +672,84 @@
             bodyHtml: `<pre style="direction:ltr;text-align:left;background:#f5f7f8;padding:14px;border-radius:8px;overflow:auto;font-size:12.5px;max-height:55vh;">${esc(JSON.stringify(rep, null, 2))}</pre>`,
             footHtml: `<button class="btn outline" type="button" data-close-dlg>إغلاق</button>`,
           });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    // ---- مكتبة القوالب: Python يقرأ ويكتب الملفات بالمسار؛ JavaScript يختار ويعرض فقط.
+    const libRowsByKey = Object.fromEntries(libRows.map((r) => [r.key, r]));
+    const libLabel = (key) => (libRowsByKey[key] && libRowsByKey[key].label) || key;
+    const refreshLibrary = async (anchor) => {
+      if (anchor) M.state.settingsAnchor = 'library';
+      await M.views.settings(root);
+    };
+
+    root.querySelectorAll('[data-lib-dl-default]').forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.dataset.libDlDefault;
+        try {
+          const dest = await CE.pickSaveFile({
+            suggestedName: `${libLabel(key)} - الأصلي.docx`,
+            filter: 'مستند Word (*.docx)',
+          });
+          if (dest === null) return;
+          const res = await CE.call('download_default_template', { key, dest_path: dest || '' });
+          await CE.triggerStagedDownload(res && res.staged_rel);
+          toast('تم تنزيل القالب الافتراضي');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-lib-dl-office]').forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.dataset.libDlOffice;
+        try {
+          const dest = await CE.pickSaveFile({
+            suggestedName: `${libLabel(key)} - قالب المكتب.docx`,
+            filter: 'مستند Word (*.docx)',
+          });
+          if (dest === null) return;
+          const res = await CE.call('download_office_template', { key, dest_path: dest || '' });
+          await CE.triggerStagedDownload(res && res.staged_rel);
+          toast('تم تنزيل قالب المكتب');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-lib-import]').forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.dataset.libImport;
+        try {
+          const picked = await CE.pickOpenFile({
+            caption: 'اختر القالب المعدّل',
+            accept: '.docx',
+            filter: 'مستند Word (*.docx)',
+          });
+          if (!picked) return;
+          const res = await CE.call('import_office_template', { key, source_path: picked.source_path });
+          const warn = (res && res.warnings && res.warnings.length) ? ` (${res.warnings.join('؛ ')})` : '';
+          toast(`تم تفعيل قالب المكتب لـ«${libLabel(key)}»${warn}`);
+          await refreshLibrary(true);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-lib-restore]').forEach((btn) => {
+      btn.onclick = async () => {
+        const key = btn.dataset.libRestore;
+        if (!window.confirm(`استعادة القالب الافتراضي لـ«${libLabel(key)}»؟ سيُزال تخصيص هذا النوع فقط.`)) return;
+        try {
+          await CE.call('restore_default_template', { key });
+          toast('تمت استعادة القالب الافتراضي');
+          await refreshLibrary(true);
         } catch (err) {
           toast(err.message, 'error');
         }

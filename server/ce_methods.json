@@ -105,5 +105,9 @@
   "docs_policy_list",
   "set_type_docs_policy",
   "save_required_document",
-  "delete_required_document"
+  "delete_required_document",
+  "import_office_template",
+  "restore_default_template",
+  "download_default_template",
+  "download_office_template"
 ]
