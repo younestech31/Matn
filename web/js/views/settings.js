@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64 } = globalThis.UI;
+  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64, savedFileMessage } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -403,15 +403,23 @@
         if (!window.confirm('هل تريد إلغاء تفعيل الترخيص على هذا الجهاز وإصدار وصل النقل؟')) return;
         try {
           const res = await CE.call('deactivate_license');
+          let receiptMessage = 'تم إلغاء تفعيل الترخيص';
           if (res && res.transfer_receipt) {
             const jsonStr = JSON.stringify(res.transfer_receipt, null, 2);
             const bytes = new TextEncoder().encode(jsonStr);
             let bin = '';
             bytes.forEach((b) => { bin += String.fromCharCode(b); });
-            downloadBase64(btoa(bin), `matn-transfer-receipt-${res.transfer_receipt.license_id || 'device'}.json`, 'application/json');
+            const saved = await downloadBase64(
+              btoa(bin),
+              `matn-transfer-receipt-${res.transfer_receipt.license_id || 'device'}.json`,
+              'application/json',
+            );
+            receiptMessage = saved.canceled
+              ? 'تم إلغاء تفعيل الترخيص، لكن لم يُحفظ وصل النقل لأن نافذة الحفظ أُلغيت'
+              : savedFileMessage(saved, 'تم حفظ وصل نقل الترخيص');
           }
           if (M.state.meta) M.state.meta.license = await CE.call('license_status').catch(() => M.state.meta.license);
-          toast('تم إلغاء تفعيل الترخيص وتنزيل وصل النقل');
+          toast(receiptMessage);
           await M.views.settings(root);
         } catch (err) {
           toast(err.message, 'error');
