@@ -86,10 +86,10 @@
               const pos = getState().activeClausePos || 0;
               const cl = clauses[pos];
               if (!cl) return;
-              await CE.call('clause_update', {
+              await CE.call('append_grammar_phrase', {
                 depot_id: getState().depotId,
                 pos,
-                body: `${cl.body} ${last.phrase}`.trim(),
+                phrase: last.phrase,
               });
               getState().dirtyMd = false;
               toast('تم إدراج الصياغة في البند');

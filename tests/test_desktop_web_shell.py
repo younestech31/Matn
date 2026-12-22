@@ -14,8 +14,6 @@ Verifies:
 """
 from __future__ import annotations
 
-import base64
-import io
 import json
 import os
 import pathlib
@@ -23,6 +21,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DESKTOP_DIR = ROOT / "contract-engine" / "apps" / "desktop"
@@ -148,6 +147,12 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
     def test_desktop_window_isolation_async_docx_and_persistence(self) -> None:
         self.assertTrue(WEB_DIST.is_file(), "Run python3 web/build_web.py first")
         with tempfile.TemporaryDirectory() as td:
+            working_root = pathlib.Path(td) / "working-copies"
+            working_root_patch = patch.dict(
+                os.environ, {"MATN_WORKING_DIR": str(working_root)}
+            )
+            working_root_patch.start()
+            self.addCleanup(working_root_patch.stop)
             data_dir = pathlib.Path(td) / "office"
 
             win = web_main.MatnWebWindow(data_dir, WEB_DIST)
@@ -223,8 +228,17 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
                     track_ticks=True,
                 )
                 self.assertGreaterEqual(ticks, 1)
-                raw_docx = base64.b64decode(wc["download"]["content_b64"])
-                with zipfile.ZipFile(io.BytesIO(raw_docx)) as zf:
+                self.assertIsNone(wc["download"])
+                working_copy = wc["file"]
+                docx_path = pathlib.Path(working_copy["abs_path"])
+                self.assertTrue(docx_path.is_file(), working_copy)
+                self.assertTrue(
+                    docx_path.resolve().is_relative_to(working_root.resolve()),
+                    working_copy,
+                )
+                raw_docx = docx_path.read_bytes()
+                self.assertEqual(len(raw_docx), int(working_copy["bytes"]))
+                with zipfile.ZipFile(docx_path) as zf:
                     self.assertIn("word/document.xml", zf.namelist())
             finally:
                 win.close()

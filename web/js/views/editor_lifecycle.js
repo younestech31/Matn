@@ -13,6 +13,7 @@
     const currentIdx = states.findIndex((s) => s.key === depot.state);
     const docs = detail.documents || [];
     const files = detail.files || [];
+    const officialFiles = files.filter((f) => f.mode !== 'working');
     const regs = (detail.integrations || []).filter((i) => i.kind === 'registration');
     const pubs = (detail.integrations || []).filter((i) => i.kind === 'publication');
     const deliveries = detail.deliveries || [];
@@ -62,24 +63,34 @@
         <div class="ce-grid-2" style="margin-bottom:14px;">
           <div class="ce-card">
             <div class="ce-card-head">
-              <h2>${ic('download', 18)}<span>نسخة العمل للمراجعة (قبل الاعتماد)</span></h2>
-              <span class="ce-tag ${wc.up_to_date ? 'ok' : wc.downloaded ? 'bad' : 'warn'}">${wc.up_to_date ? 'مطابقة للمسوّدة' : wc.downloaded ? 'منتهية بعد التعديل' : 'غير محمّلة'}</span>
+              <h2>${ic('download', 18)}<span>نسخة العمل الحالية (ملف محلي واحد)</span></h2>
+              <span class="ce-tag ${wc.status === 'externally_modified' ? 'bad' : wc.up_to_date ? 'ok' : wc.downloaded ? 'warn' : ''}">${wc.status === 'externally_modified' ? 'معدّلة خارجيًا' : wc.status === 'missing' ? 'مفقودة' : wc.up_to_date ? 'مطابقة للمسوّدة' : wc.downloaded ? 'منتهية بعد التعديل' : 'غير مُنشأة'}</span>
             </div>
-            <p class="explain">تُستخرج من قالب أصل العقد بصيغة Word لتُراجع وتُوقَّع دون تجميد المسوّدة أو فهرستها مسبقًا. أي تعديل بعد التحميل يُلزم إعادة التحميل قبل الاعتماد.</p>
+            <p class="explain">تُحفظ نسخة عمل واحدة ثابتة لكل عقد في مجلد مَتْن المحلي وتُحدَّث تلقائيًا دون إنشاء نسخ مكررة. أي تعديل خارجي في Word محمي ولا يُستبدل بصمت.</p>
             ${
               wc.downloaded
-                ? `<div class="notice" style="margin-top:10px;">
-                    <div>بصمة نسخة العمل المحمّلة: <span class="mono">${esc(String(wc.downloaded_fingerprint || '').slice(0, 20))}…</span></div>
-                    <div>البصمة الحالية للمسوّدة: <span class="mono">${esc(String(wc.current_fingerprint || '').slice(0, 20))}…</span></div>
-                    ${wc.working_copy_at ? `<div class="muted">آخر تحميل: ${shortDate(wc.working_copy_at)}</div>` : ''}
+                ? `<div class="notice ${wc.status === 'externally_modified' ? 'warm' : ''}" style="margin-top:10px;">
+                    <div><strong>الملف:</strong> ${esc(wc.filename || 'نسخة العمل.docx')}${wc.file_bytes ? ` · ${fmtBytes(wc.file_bytes)}` : ''}</div>
+                    ${wc.abs_path ? `<div class="muted" style="word-break:break-all;"><strong>المسار:</strong> <span class="mono">${esc(wc.abs_path)}</span></div>` : ''}
+                    <div>بصمة نسخة العمل: <span class="mono">${esc(String(wc.working_copy_docx_sha || wc.downloaded_fingerprint || '').slice(0, 16))}…</span></div>
+                    ${wc.last_generated_at || wc.working_copy_at ? `<div class="muted">آخر تحديث: ${shortDate(wc.last_generated_at || wc.working_copy_at)}</div>` : ''}
+                    ${wc.reason ? `<div style="margin-top:6px;">${esc(wc.reason)}</div>` : ''}
                   </div>`
-                : `<div class="notice warm" style="margin-top:10px;">لم تُحمَّل نسخة العمل للمراجعة بعد.</div>`
+                : `<div class="notice warm" style="margin-top:10px;">لم تُنشأ نسخة العمل للمراجعة بعد.</div>`
             }
-            ${
-              draft && !isFrozen
-                ? `<div style="margin-top:12px;"><button class="btn primary small" type="button" id="lcWorkingCopyBtn">${ic('download', 15)}<span>تحميل أصل العقد (نسخة العمل DOCX)</span></button></div>`
-                : ''
-            }
+            <div class="inline" style="margin-top:12px;gap:8px;flex-wrap:wrap;">
+              ${
+                draft && !isFrozen
+                  ? `<button class="btn primary small" type="button" id="lcWorkingCopyBtn">${ic('download', 15)}<span>${wc.downloaded ? 'تحديث نسخة العمل' : 'إنشاء نسخة العمل'}</span></button>`
+                  : ''
+              }
+              ${
+                wc.exists_on_disk
+                  ? `<button class="btn outline small" type="button" id="lcOpenWorkingCopyBtn">فتح في Word</button>
+                     <button class="btn outline small" type="button" id="lcRevealWorkingCopyBtn">فتح المجلد</button>`
+                  : ''
+              }
+            </div>
           </div>
 
           <div class="ce-card">
@@ -180,23 +191,23 @@
               : ''
           }
           ${
-            files.length
-              ? files.map((f) => `
+            officialFiles.length
+              ? officialFiles.map((f) => `
                   <div class="ce-doc-row">
                     <div>
                       <div class="inline" style="gap:6px;">
                         <strong>${esc(f.original_name || f.doc_type)}</strong>
-                        <span class="ce-tag ${f.mode === 'working' ? 'gold' : 'ok'}">${f.mode === 'working' ? 'نسخة عمل' : 'وثيقة رسمية'}</span>
+                        <span class="ce-tag ok">أصل رسمي</span>
                       </div>
                       <div class="muted"><span class="mono">${esc(String(f.sha256 || '').slice(0, 18))}…</span> · ${fmtBytes(f.bytes)}</div>
                     </div>
                     <div class="inline" style="gap:6px;">
-                      ${!String(f.doc_type || '').endsWith('_pdf') && f.mode !== 'working' ? `<button class="btn outline small" type="button" data-export-pdf="${f.id}">PDF</button>` : ''}
-                      <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>تنزيل</span></button>
+                      ${!String(f.doc_type || '').endsWith('_pdf') ? `<button class="btn outline small" type="button" data-export-pdf="${f.id}">PDF</button>` : ''}
+                      <button class="btn outline small" type="button" data-download-file="${f.id}">${ic('download', 14)}<span>استخراج</span></button>
                     </div>
                   </div>
                 `).join('')
-              : `<div class="muted">لم يُولَّد أي ملف بعد.</div>`
+              : `<div class="muted">لا توجد أصول رسمية مُصدَّرة بعد.</div>`
           }
         </div>
 

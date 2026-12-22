@@ -103,9 +103,10 @@ class UnifiedWebE2ETest(unittest.TestCase):
             env["CE_KDF_ITERATIONS"] = "1200"
 
             proc = subprocess.Popen(
-                ["node", "server.js"],
+                ["node", "tests/web_e2e_server.js"],
                 cwd=ROOT,
                 env=env,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -210,10 +211,11 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 preview = rpc("preview_draft_text", depot_id=depot_id)
                 self.assertIn("ألفان وستة وعشرون (2026)", json.dumps(preview, ensure_ascii=False))
 
-                # 5. Signing date + working-copy DOCX export before approval.
+                # 5. Signing date + working-copy DOCX export before approval (single local file, no browser Blob).
                 rpc("set_signing_dates", depot_id=depot_id, items=[{"signed_at": "2026-03-04", "label": "التوقيع"}])
                 wc = rpc("download_working_copy", depot_id=depot_id)
-                _assert_valid_docx(base64.b64decode(wc["download"]["content_b64"]))
+                self.assertIsNone(wc["download"])
+                _assert_valid_docx(pathlib.Path(wc["file"]["abs_path"]).read_bytes())
 
                 # 6. Approval + draft freeze.
                 approved = rpc("approve", depot_id=depot_id, signer="الأستاذة نادية")
@@ -253,15 +255,24 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 self.assertEqual(counts.get("attestation"), 1, report)
                 self.assertEqual(counts.get("signing_date"), 1, report)
             finally:
-                proc.terminate()
+                # Do not terminate Node abruptly: its Python bridge owns SQLite
+                # connections in a child process. The harness closes the HTTP
+                # listener, sends EOF to Python, and waits for Engine.close().
                 try:
+                    if proc.poll() is None and proc.stdin:
+                        proc.stdin.write("MATN_TEST_SHUTDOWN\n")
+                        proc.stdin.flush()
+                        proc.stdin.close()
+                    proc.wait(timeout=15)
+                except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
+                    if proc.poll() is None:
+                        proc.kill()
                     proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                if proc.stdout:
-                    proc.stdout.close()
-                if proc.stderr:
-                    proc.stderr.close()
+                finally:
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stderr:
+                        proc.stderr.close()
 
 
 if __name__ == "__main__":

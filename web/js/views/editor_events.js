@@ -327,10 +327,10 @@
               if (!name) return;
               const cl = clauses[state.activeClausePos || 0] || clauses[0];
               try {
-                await CE.call('clause_update', {
+                await CE.call('insert_variable', {
                   depot_id: state.depotId,
                   pos: cl.position,
-                  body: `${cl.body} [${name}]`.trim(),
+                  name,
                 });
                 state.dirtyMd = false;
                 toast(`تم إدراج [${name}] في البند`);
@@ -394,7 +394,7 @@
       };
     }
 
-    bindClick('#btnPrintA4', () => window.print());
+    bindClick('#btnPrintA4', () => toast('الطباعة والإخراج المعتمد يتمان عبر تصدير Word / PDF من محرك مَتْن'));
     bindClick('#btnAddClause', () => features.openClauseModal(null, null));
 
     const btnAddField = root.querySelector('#btnAddField');
@@ -531,25 +531,93 @@
       };
     }
 
+    const announceWorkingCopySaved = (res) => {
+      const action = res.file && res.file.action;
+      if (action === 'reused') {
+        toast('نسخة العمل الحالية مطابقة وموجودة بالفعل — لم يُنشأ ملف مكرر');
+      } else if (action === 'updated') {
+        toast('تم تحديث نسخة العمل الحالية في مسارها المحلي الثابت');
+      } else {
+        toast('تم إنشاء نسخة العمل المحلية للمراجعة (دون تجميد المسوّدة)');
+      }
+    };
+
+    const askToPreserveExternalWorkingCopy = () => openModal({
+      title: 'تم اكتشاف تعديل خارجي',
+      icon: 'alert',
+      bodyHtml: `
+        <div class="stack">
+          <p>اكتشف مَتْن أن ملف نسخة العمل عُدّل خارج البرنامج، غالبًا في Microsoft Word.</p>
+          <p>لن يستبدل البرنامج هذا التعديل تلقائيًا.</p>
+          <p>عند المتابعة، سيحفظ مَتْن نسخة مستقلة من الملف المعدّل بجانب نسخة العمل، ثم يحدّث نسخة العمل من بيانات المسوّدة الحالية.</p>
+        </div>
+      `,
+      footHtml: `
+        <button class="btn outline" type="button" data-close-dlg>إلغاء</button>
+        <button class="btn primary" type="button" data-preserve-external>الاحتفاظ بنسخة خارجية والتحديث</button>
+      `,
+      onMount(content, { setError, close }) {
+        const confirmButton = content.querySelector('[data-preserve-external]');
+        confirmButton.onclick = async () => {
+          confirmButton.disabled = true;
+          try {
+            const res = await CE.call('save_working_copy', {
+              depot_id: state.depotId,
+              template_key: 'acte',
+              backup_external: true,
+            });
+            close();
+            announceWorkingCopySaved(res);
+            if (res.file && res.file.backup_path) {
+              toast(`تم الاحتفاظ بالتعديل الخارجي في: ${res.file.backup_path}`);
+            }
+            await M.views.editor(root);
+          } catch (err) {
+            confirmButton.disabled = false;
+            setError(err.message);
+          }
+        };
+      },
+    });
+
     const downloadWorkingCopyHandler = async () => {
       try {
         if (state.dirtyMd) {
-          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحميل نسخة العمل' });
+          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحديث نسخة العمل' });
           state.dirtyMd = false;
         }
-        const res = await CE.call('download_working_copy', { depot_id: state.depotId, template_key: 'acte' });
-        if (res.download) {
-          downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
-        }
-        toast('تم توليد وتحميل نسخة العمل للمراجعة (دون تجميد المسوّدة)');
+        const res = await CE.call('save_working_copy', {
+          depot_id: state.depotId,
+          template_key: 'acte',
+          backup_external: false,
+        });
+        announceWorkingCopySaved(res);
         await M.views.editor(root);
       } catch (err) {
+        if (String(err && err.message || err).includes('الاحتفاظ بنسخة خارجية والتحديث')) {
+          askToPreserveExternalWorkingCopy();
+          return;
+        }
         toast(err.message, 'error');
       }
     };
     bindClick('#btnDownloadWorkingCopy', downloadWorkingCopyHandler);
     bindClick('#railWorkingCopyBtn', downloadWorkingCopyHandler);
     bindClick('#lcWorkingCopyBtn', downloadWorkingCopyHandler);
+    bindClick('#lcOpenWorkingCopyBtn', async () => {
+      try {
+        await CE.call('open_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    bindClick('#lcRevealWorkingCopyBtn', async () => {
+      try {
+        await CE.call('reveal_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
 
     const openSigningDatesHandler = () => M.modals.openSigningDatesModal(detail);
     bindClick('#btnSigningDates', openSigningDatesHandler);

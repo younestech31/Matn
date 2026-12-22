@@ -536,6 +536,34 @@ class BridgeDispatcher:
         self.engine.save_draft(int(depot_id), md, reason=f"تعديل البند {int(pos) + 1}")
         return self.op_depot_detail(depot_id=int(depot_id))
 
+    def op_insert_variable(self, depot_id: int, pos: int, name: str) -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            raise EngineError("اسم المتغير مطلوب")
+        clauses = authoring.parse(draft["markdown"]).clauses
+        target = next((c for c in clauses if c.position == int(pos)), None)
+        if target is None:
+            raise EngineError(f"البند رقم {int(pos) + 1} غير موجود")
+        new_body = f"{target.body} [{clean_name}]".strip()
+        md = editor_ops.update_clause(draft["markdown"], int(pos), body=new_body)
+        self.engine.save_draft(int(depot_id), md, reason=f"إدراج متغير [{clean_name}] في البند {int(pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
+    def op_append_grammar_phrase(self, depot_id: int, pos: int, phrase: str) -> dict[str, Any]:
+        _, draft = self._require_editable_draft(depot_id)
+        clean_phrase = str(phrase or "").strip()
+        if not clean_phrase:
+            raise EngineError("العبارة اللغوية مطلوبة")
+        clauses = authoring.parse(draft["markdown"]).clauses
+        target = next((c for c in clauses if c.position == int(pos)), None)
+        if target is None:
+            raise EngineError(f"البند رقم {int(pos) + 1} غير موجود")
+        new_body = f"{target.body} {clean_phrase}".strip()
+        md = editor_ops.update_clause(draft["markdown"], int(pos), body=new_body)
+        self.engine.save_draft(int(depot_id), md, reason=f"إدراج صياغة لغوية في البند {int(pos) + 1}")
+        return self.op_depot_detail(depot_id=int(depot_id))
+
     def op_clause_duplicate(self, depot_id: int, pos: int) -> dict[str, Any]:
         _, draft = self._require_draft(depot_id)
         md = editor_ops.duplicate_clause(draft["markdown"], int(pos))
@@ -672,7 +700,21 @@ class BridgeDispatcher:
         return {"rows": [{**r, "summary": party_registry.format_summary(r)} for r in rows]}
 
     def op_party_save(self, payload: dict[str, Any], party_id: str | None = None) -> dict[str, Any]:
-        rec = party_registry.save_party(self.engine, dict(payload), party_id=party_id or None)
+        data = dict(payload)
+        if "members_raw" in data and not data.get("members"):
+            parsed_members = []
+            for raw_line in str(data.pop("members_raw") or "").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                parts = [p.strip() for p in line.split("|", 2)]
+                parsed_members.append({
+                    "name": parts[0] if len(parts) > 0 else "",
+                    "identifier": parts[1] if len(parts) > 1 else "",
+                    "share": parts[2] if len(parts) > 2 else "",
+                })
+            data["members"] = parsed_members
+        rec = party_registry.save_party(self.engine, data, party_id=party_id or None)
         return {"party": rec, "rows": self.op_parties_list()["rows"]}
 
     def op_party_delete(self, party_id: str) -> dict[str, Any]:
@@ -797,14 +839,41 @@ class BridgeDispatcher:
     def op_approval_queue(self) -> dict[str, Any]:
         return self.engine.approval_queue()
 
-    def op_working_copy_status(self, depot_id: int) -> dict[str, Any]:
-        return self.engine.working_copy_status(int(depot_id))
+    def op_working_copy_status(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.working_copy_status(int(depot_id), str(template_key or "acte"))
 
-    def op_download_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
-        res = self.engine.download_working_copy(int(depot_id), str(template_key or "acte"))
-        file_id = res.get("id")
-        dl = self.op_download_file(int(file_id)) if file_id else None
-        return {"file": res, "download": dl, "view": self.op_depot_detail(depot_id=int(depot_id))}
+    def op_save_working_copy(
+        self, depot_id: int, template_key: str = "acte", backup_external: bool = False
+    ) -> dict[str, Any]:
+        res = self.engine.save_working_copy(
+            int(depot_id),
+            str(template_key or "acte"),
+            backup_external=bool(backup_external),
+        )
+        return {"file": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_download_working_copy(
+        self, depot_id: int, template_key: str = "acte", backup_external: bool = False
+    ) -> dict[str, Any]:
+        # Working copies are now managed at a single local path by Python — no browser Blob download.
+        res = self.engine.download_working_copy(
+            int(depot_id),
+            str(template_key or "acte"),
+            backup_external=bool(backup_external),
+        )
+        return {"file": res, "download": None, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_open_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.open_working_copy(int(depot_id), str(template_key or "acte"))
+
+    def op_reveal_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.reveal_working_copy(int(depot_id), str(template_key or "acte"))
+
+    def op_get_generated_file_location(self, generated_id: int) -> dict[str, Any]:
+        return self.engine.get_generated_file_location(int(generated_id))
+
+    def op_inventory_legacy_working_files(self) -> dict[str, Any]:
+        return self.engine.inventory_legacy_working_files()
 
     def op_signing_dates(self, depot_id: int) -> dict[str, Any]:
         return self.engine.resolve_signing_date(int(depot_id))

@@ -613,3 +613,65 @@ class AuditRepo:
                 return False, f"bad prev_hash at id={row['id']}"
             prev = row["entry_hash"]
         return True, "ok"
+
+
+class WorkingCopyRepo(BaseRepo):
+    """Tracks the single live local working copy per (depot_id, template_key)."""
+    table = "working_copy"
+
+    def get_for(self, depot_id: int, template_key: str = "acte") -> dict | None:
+        return self.find_one(
+            "depot_id=? AND template_key=?",
+            (int(depot_id), str(template_key or "acte")),
+        )
+
+    def for_depot(self, depot_id: int) -> list[dict]:
+        return self.find("depot_id=?", (int(depot_id),))
+
+    def upsert(
+        self,
+        depot_id: int,
+        template_key: str,
+        *,
+        revision_no: int,
+        rel_path: str,
+        file_sha256: str,
+        draft_fingerprint: str,
+        file_bytes: int,
+        status: str = "up_to_date",
+        generated_at: str | None = None,
+    ) -> dict:
+        now = generated_at or utcnow()
+        existing = self.get_for(depot_id, template_key)
+        if existing is not None:
+            self.update(
+                existing["id"],
+                revision_no=int(revision_no),
+                rel_path=str(rel_path),
+                file_sha256=str(file_sha256),
+                draft_fingerprint=str(draft_fingerprint),
+                file_bytes=int(file_bytes),
+                status=str(status),
+                last_generated_at=now,
+                updated_at=now,
+            )
+            return self.get(existing["id"]) or existing
+        row_id = self.create(
+            depot_id=int(depot_id),
+            template_key=str(template_key or "acte"),
+            revision_no=int(revision_no),
+            rel_path=str(rel_path),
+            file_sha256=str(file_sha256),
+            draft_fingerprint=str(draft_fingerprint),
+            file_bytes=int(file_bytes),
+            status=str(status),
+            last_generated_at=now,
+            updated_at=now,
+        )
+        return self.get(row_id) or {"id": row_id}
+
+    def set_status(self, depot_id: int, template_key: str, status: str) -> None:
+        existing = self.get_for(depot_id, template_key)
+        if existing is not None:
+            self.update(existing["id"], status=str(status), updated_at=utcnow())
+

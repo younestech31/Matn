@@ -506,7 +506,7 @@ REDACTED_WHEN_LOCKED: frozenset[str] = frozenset({"audit_log"})
 NO_PII_TABLES: frozenset[str] = frozenset({
     "meta", "office", "role_permission", "type_acte", "doc_required", "acte",
     "act_modele", "clause", "archive_item", "archive_seal", "template_registry",
-    "settings", "numbering_head",
+    "settings", "numbering_head", "working_copy",
 })
 
 
