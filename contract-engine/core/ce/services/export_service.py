@@ -148,12 +148,52 @@ class ExportServiceMixin:
                 "(مرجع القبول النهائي: Microsoft Word على Windows، أو LibreOffice بعد التحقق). "
                 "المُصيِّر النصي البديل مخصّص للمعاينة غير الرسمية فقط."
             )
+        pdf_sha = sha256_hex(pdf)
+        pdf_doc_type = row["doc_type"] + "_pdf"
+        pdf_mode = row.get("mode") or "official"
+        # Idempotency for PDF: reuse existing identical PDF (same SHA-256, doc_type, mode, template_key)
+        for existing in self.files.for_depot(depot_id, mode=pdf_mode):
+            if (
+                existing.get("sha256") == pdf_sha
+                and existing.get("doc_type") == pdf_doc_type
+                and existing.get("template_key") == row.get("template_key")
+            ):
+                entity = "acte" if acte else "depot"
+                entity_id = acte["id"] if acte else depot_id
+                self.audit.append(
+                    "local",
+                    "file.pdf.idempotent",
+                    entity,
+                    entity_id,
+                    f"renderer={renderer} faithful={int(faithful)} reuse uuid={existing['uuid']}",
+                    "REQ-OPS-01",
+                )
+                return {
+                    "id": existing["id"],
+                    "uuid": existing["uuid"],
+                    "rel_path": existing["rel_path"],
+                    "bytes": existing["bytes"],
+                    "sha256": existing["sha256"],
+                    "renderer": renderer,
+                    "faithful": faithful,
+                    "official_pdf": faithful,
+                    "delivery_allowed": faithful,
+                    "word_verified": False,
+                    "idempotent": True,
+                    "note": (
+                        "PDF مُحوّل عبر LibreOffice وهو مطابق للقالب — يُنصح بالتحقق النهائي "
+                        "من الحقول والتنسيق عبر Microsoft Word على Windows قبل الاعتماد الرسمي."
+                        if faithful
+                        else "معاينة نصية غير رسمية فقط (fallback-text-rtl) — التنسيق ليس مطابقًا "
+                        "للقالب ولا يُسمح بتسليمها كأصل رسمي."
+                    ),
+                }
         stored = self.vault.store(pdf, "pdf")
         file_id = self.files.create(
             depot_id=depot_id,
             acte_id=acte["id"] if acte else None,
-            doc_type=row["doc_type"] + "_pdf",
-            mode=row.get("mode") or "official",
+            doc_type=pdf_doc_type,
+            mode=pdf_mode,
             uuid=stored.uuid,
             rel_path=stored.rel_path,
             original_name=row["original_name"].replace(".docx", ".pdf"),
@@ -182,6 +222,7 @@ class ExportServiceMixin:
             "official_pdf": faithful,
             "delivery_allowed": faithful,
             "word_verified": False,
+            "idempotent": False,
             "note": (
                 "PDF مُحوّل عبر LibreOffice وهو مطابق للقالب — يُنصح بالتحقق النهائي "
                 "من الحقول والتنسيق عبر Microsoft Word على Windows قبل الاعتماد الرسمي."
@@ -190,6 +231,25 @@ class ExportServiceMixin:
                 "للقالب ولا يُسمح بتسليمها كأصل رسمي."
             ),
             **stored.as_dict(),
+        }
+
+    def get_generated_file_location(self, generated_id: int) -> dict:
+        """Return safe metadata for an official generated file without duplicating it."""
+        row = self.files.get(generated_id)
+        if not row:
+            raise EngineError("ملف غير موجود")
+        if not generated_name_is_opaque(row["rel_path"]):
+            raise EngineError("مسار غير مطابق لسياسة التخزين (SEC-01)")
+        return {
+            "id": row["id"],
+            "depot_id": row["depot_id"],
+            "doc_type": row["doc_type"],
+            "mode": row.get("mode") or "official",
+            "original_name": row.get("original_name") or "",
+            "sha256": row["sha256"],
+            "bytes": int(row.get("bytes") or 0),
+            "created_at": row.get("created_at") or "",
+            "vault_stored": True,
         }
 
     def open_file_bytes(self, generated_id: int) -> bytes:

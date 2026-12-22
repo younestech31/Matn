@@ -534,14 +534,18 @@
     const downloadWorkingCopyHandler = async () => {
       try {
         if (state.dirtyMd) {
-          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحميل نسخة العمل' });
+          await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحديث نسخة العمل' });
           state.dirtyMd = false;
         }
-        const res = await CE.call('download_working_copy', { depot_id: state.depotId, template_key: 'acte' });
-        if (res.download) {
-          downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        const res = await CE.call('save_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+        const action = res.file && res.file.action;
+        if (action === 'reused') {
+          toast('نسخة العمل الحالية مطابقة وموجودة بالفعل — لم يُنشأ ملف مكرر');
+        } else if (action === 'updated') {
+          toast('تم تحديث نسخة العمل الحالية في مسارها المحلي الثابت');
+        } else {
+          toast('تم إنشاء نسخة العمل المحلية للمراجعة (دون تجميد المسوّدة)');
         }
-        toast('تم توليد وتحميل نسخة العمل للمراجعة (دون تجميد المسوّدة)');
         await M.views.editor(root);
       } catch (err) {
         toast(err.message, 'error');
@@ -550,6 +554,20 @@
     bindClick('#btnDownloadWorkingCopy', downloadWorkingCopyHandler);
     bindClick('#railWorkingCopyBtn', downloadWorkingCopyHandler);
     bindClick('#lcWorkingCopyBtn', downloadWorkingCopyHandler);
+    bindClick('#lcOpenWorkingCopyBtn', async () => {
+      try {
+        await CE.call('open_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    bindClick('#lcRevealWorkingCopyBtn', async () => {
+      try {
+        await CE.call('reveal_working_copy', { depot_id: state.depotId, template_key: 'acte' });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
 
     const openSigningDatesHandler = () => M.modals.openSigningDatesModal(detail);
     bindClick('#btnSigningDates', openSigningDatesHandler);

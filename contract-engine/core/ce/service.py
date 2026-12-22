@@ -40,6 +40,7 @@ from .repos import (
     TemplateRepo,
     TypeActeRepo,
     UserRepo,
+    WorkingCopyRepo,
 )
 from .services import (
     DEFAULT_REMINDER_DAYS,
@@ -198,6 +199,7 @@ class Engine(
         self.archive_seals = ArchiveSealRepo(self.db)
         self.numbering_heads = NumberingHeadRepo(self.db)
         self.templates = TemplateRepo(self.db)
+        self.working_copies = WorkingCopyRepo(self.db)
         self.audit = AuditRepo(self.db)
         self.assistant = Assistant(self.settings, self.audit)
 

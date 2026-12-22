@@ -797,14 +797,41 @@ class BridgeDispatcher:
     def op_approval_queue(self) -> dict[str, Any]:
         return self.engine.approval_queue()
 
-    def op_working_copy_status(self, depot_id: int) -> dict[str, Any]:
-        return self.engine.working_copy_status(int(depot_id))
+    def op_working_copy_status(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.working_copy_status(int(depot_id), str(template_key or "acte"))
 
-    def op_download_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
-        res = self.engine.download_working_copy(int(depot_id), str(template_key or "acte"))
-        file_id = res.get("id")
-        dl = self.op_download_file(int(file_id)) if file_id else None
-        return {"file": res, "download": dl, "view": self.op_depot_detail(depot_id=int(depot_id))}
+    def op_save_working_copy(
+        self, depot_id: int, template_key: str = "acte", backup_external: bool = False
+    ) -> dict[str, Any]:
+        res = self.engine.save_working_copy(
+            int(depot_id),
+            str(template_key or "acte"),
+            backup_external=bool(backup_external),
+        )
+        return {"file": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_download_working_copy(
+        self, depot_id: int, template_key: str = "acte", backup_external: bool = False
+    ) -> dict[str, Any]:
+        # Working copies are now managed at a single local path by Python — no browser Blob download.
+        res = self.engine.download_working_copy(
+            int(depot_id),
+            str(template_key or "acte"),
+            backup_external=bool(backup_external),
+        )
+        return {"file": res, "download": None, "view": self.op_depot_detail(depot_id=int(depot_id))}
+
+    def op_open_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.open_working_copy(int(depot_id), str(template_key or "acte"))
+
+    def op_reveal_working_copy(self, depot_id: int, template_key: str = "acte") -> dict[str, Any]:
+        return self.engine.reveal_working_copy(int(depot_id), str(template_key or "acte"))
+
+    def op_get_generated_file_location(self, generated_id: int) -> dict[str, Any]:
+        return self.engine.get_generated_file_location(int(generated_id))
+
+    def op_inventory_legacy_working_files(self) -> dict[str, Any]:
+        return self.engine.inventory_legacy_working_files()
 
     def op_signing_dates(self, depot_id: int) -> dict[str, Any]:
         return self.engine.resolve_signing_date(int(depot_id))

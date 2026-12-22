@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+import pathlib
 from typing import Iterable
 
-from .. import authoring, library, lifecycle, tokens
+from .. import authoring, library, lifecycle, tokens, working_copies
 from ..db import sha256_hex, utcnow
 from ..docx_engine import normalize_template, template_token_stream, template_tokens
 from ..export import safe_human_name
@@ -307,52 +308,152 @@ class DraftServiceMixin:
     def draft_fingerprint(self, depot_id: int) -> str:
         return self._compute_draft_fingerprint(depot_id)
 
-    def working_copy_status(self, depot_id: int) -> dict:
+    def working_copy_root(self) -> pathlib.Path:
+        configured = (self.settings.get("working_copy.root_dir") or "").strip()
+        if configured:
+            return pathlib.Path(configured).expanduser()
+        return working_copies.default_working_root()
+
+    def _working_copy_rel_path(self, depot: dict, template_key: str = "acte") -> str:
+        acte = self.actes.by_depot(depot["id"])
+        year = int(acte["year"]) if acte else int(depot["year"])
+        ref_no = int(acte["num"]) if acte else int(depot["ref_no"])
+        return working_copies.build_rel_path(year, ref_no, template_key)
+
+    def working_copy_status(self, depot_id: int, template_key: str = "acte") -> dict:
         draft = self.brouillons.by_depot(depot_id)
         if not draft:
             return {
                 "downloaded": False,
                 "up_to_date": False,
                 "stale": False,
+                "status": "not_created",
+                "externally_modified": False,
+                "exists_on_disk": False,
+                "filename": working_copies.working_filename(template_key),
+                "rel_path": "",
+                "abs_path": "",
+                "file_bytes": 0,
+                "file_sha256": "",
+                "disk_sha256": "",
                 "fingerprint": "",
                 "working_copy_fingerprint": "",
                 "working_copy_docx_sha": "",
                 "working_copy_at": "",
+                "last_generated_at": "",
                 "file": None,
                 "reason": "لا توجد مسوّدة بعد",
             }
         current_fp = self._compute_draft_fingerprint(depot_id, draft)
         recorded_fp = draft.get("working_copy_fingerprint") or ""
-        downloaded = bool(recorded_fp)
-        up_to_date = bool(recorded_fp and recorded_fp == current_fp)
-        stale = bool(recorded_fp and recorded_fp != current_fp)
+        record = self.working_copies.get_for(depot_id, template_key)
+        root = self.working_copy_root()
+        rel_path = record["rel_path"] if record else ""
+        abs_path_str = ""
+        exists_on_disk = False
+        file_bytes = 0
+        disk_sha = ""
+        externally_modified = False
+
+        if record and rel_path:
+            try:
+                abs_path = working_copies.resolve_safe_path(root, rel_path)
+                abs_path_str = str(abs_path)
+                if abs_path.is_file():
+                    exists_on_disk = True
+                    file_bytes = abs_path.stat().st_size
+                    disk_sha = working_copies.file_sha256(abs_path)
+                    if record.get("file_sha256") and disk_sha != record["file_sha256"]:
+                        externally_modified = True
+            except working_copies.WorkingCopyPathError:
+                abs_path_str = ""
+
+        # Fall back to recorded_fp for legacy DBs upgraded from v6 without a local record yet
+        effective_fp = (record.get("draft_fingerprint") if record else "") or recorded_fp
+        downloaded = bool(record or recorded_fp)
+        up_to_date = bool(
+            effective_fp
+            and effective_fp == current_fp
+            and not externally_modified
+            and (not record or exists_on_disk)
+        )
+        stale = bool(effective_fp and effective_fp != current_fp)
+
+        if not downloaded:
+            status = "not_created"
+            reason = "لم تُنشأ نسخة العمل للمراجعة بعد — أنشئ نسخة العمل أولًا"
+        elif externally_modified:
+            status = "externally_modified"
+            reason = (
+                "تم تعديل ملف نسخة العمل خارج برنامج مَتْن — "
+                "لن يُستبدل تلقائيًا حفاظًا على تعديلاتك"
+            )
+        elif record and not exists_on_disk:
+            status = "missing"
+            reason = "ملف نسخة العمل مفقود من المسار المحلي — أعد توليده"
+        elif stale:
+            status = "stale"
+            reason = (
+                "تم تعديل المسوّدة أو المتغيرات أو تواريخ الإمضاء بعد إنشاء نسخة العمل"
+                " — حدّث نسخة العمل للمطابقة قبل الاعتماد"
+            )
+        elif up_to_date:
+            status = "up_to_date"
+            reason = ""
+        else:
+            status = "unavailable"
+            reason = "حالة نسخة العمل غير متاحة"
+
         working_files = self.files.for_depot(depot_id, mode="working")
         latest_file = working_files[-1] if working_files else None
-        if up_to_date:
-            reason = ""
-        elif stale:
-            reason = (
-                "تم تعديل المسوّدة أو المتغيرات أو تواريخ الإمضاء بعد تحميل نسخة العمل"
-                " — أعد تحميل نسخة العمل للمطابقة قبل الاعتماد"
-            )
-        else:
-            reason = "لم تُحمَّل نسخة العمل للمراجعة بعد — حمّل أصل العقد للمراجعة أولًا"
+        last_at = (record.get("last_generated_at") if record else "") or (draft.get("working_copy_at") or "")
         return {
             "downloaded": downloaded,
             "up_to_date": up_to_date,
             "stale": stale,
+            "status": status,
+            "externally_modified": externally_modified,
+            "exists_on_disk": exists_on_disk,
+            "filename": working_copies.working_filename(template_key),
+            "rel_path": rel_path,
+            "abs_path": abs_path_str,
+            "file_bytes": file_bytes or (int(record["file_bytes"]) if record else 0),
+            "file_sha256": (record.get("file_sha256") if record else "") or (draft.get("working_copy_docx_sha") or ""),
+            "disk_sha256": disk_sha,
             "fingerprint": current_fp,
-            "working_copy_fingerprint": recorded_fp,
-            "working_copy_docx_sha": draft.get("working_copy_docx_sha") or "",
-            "working_copy_at": draft.get("working_copy_at") or "",
+            "working_copy_fingerprint": effective_fp,
+            "downloaded_fingerprint": effective_fp,
+            "current_fingerprint": current_fp,
+            "working_copy_docx_sha": (record.get("file_sha256") if record else "") or (draft.get("working_copy_docx_sha") or ""),
+            "working_copy_at": last_at,
+            "last_generated_at": last_at,
             "file": latest_file,
             "reason": reason,
         }
 
-    def download_working_copy(
-        self, depot_id: int, template_key: str = "acte", actor: str = "local"
+    def save_working_copy(
+        self,
+        depot_id: int,
+        template_key: str = "acte",
+        actor: str = "local",
+        backup_external: bool = False,
     ) -> dict:
-        """يولّد نسخة عمل للمراجعة (DOCX من قالب أصل العقد) قبل الاعتماد ودون تجميد المسوّدة."""
+        """Create or atomically update the single local working copy for (depot_id, template_key)."""
+        return self.download_working_copy(
+            depot_id,
+            template_key=template_key,
+            actor=actor,
+            backup_external=backup_external,
+        )
+
+    def download_working_copy(
+        self,
+        depot_id: int,
+        template_key: str = "acte",
+        actor: str = "local",
+        backup_external: bool = False,
+    ) -> dict:
+        """يولّد أو يُحدِّث نسخة عمل محلية واحدة للمراجعة (DOCX) دون تجميد المسوّدة أو تكرار الملفات."""
         self._require("draft.edit")
         depot = self.depot(depot_id)
         draft = self.brouillons.by_depot(depot_id)
@@ -374,59 +475,220 @@ class DraftServiceMixin:
                     "قيم غير صالحة: "
                     + "، ".join(f"{e['name']} ({e['message']})" for e in typed_bad)
                 )
-            raise EngineError("أكمل حقول المسوّدة قبل تحميل نسخة العمل: " + " | ".join(msgs))
+            raise EngineError("أكمل حقول المسوّدة قبل إنشاء نسخة العمل: " + " | ".join(msgs))
+
         payload, report = self.render_preview(depot_id, template_key, mode="working")
         result = validate_render(report, payload, require_index=False, require_signing_date=False)
         if not result.ok:
             raise EngineError(
                 "نسخة العمل غير صالحة: " + " | ".join(format_issue(i) for i in result.errors)
             )
-        stored = self.vault.store(payload, "docx")
+
         fp = self._compute_draft_fingerprint(depot_id, draft)
+        payload_sha = sha256_hex(payload)
+        root = self.working_copy_root()
+        existing = self.working_copies.get_for(depot_id, template_key)
+        rel_path = existing["rel_path"] if existing else self._working_copy_rel_path(depot, template_key)
+        target = working_copies.resolve_safe_path(root, rel_path)
+
+        # Idempotent reuse: if file exists on disk, matches recorded SHA-256, and matches draft fingerprint,
+        # do NOT write a new file or insert a duplicate DB row.
+        if existing and target.is_file():
+            disk_sha = working_copies.file_sha256(target)
+            if (
+                disk_sha == existing["file_sha256"]
+                and existing["draft_fingerprint"] == fp
+                and existing["file_sha256"] == payload_sha
+            ):
+                if draft.get("working_copy_fingerprint") != fp:
+                    self.brouillons.record_working_copy(
+                        draft["id"], fp, disk_sha, existing["last_generated_at"]
+                    )
+                self.audit.append(
+                    actor,
+                    "draft.working_copy.reused",
+                    "brouillon",
+                    draft["id"],
+                    f"{template_key} rev={draft.get('revision_no', 1)} fp={fp[:16]} sha256={disk_sha[:16]}",
+                    "REQ-VER-01",
+                )
+                return {
+                    "id": existing["id"],
+                    "action": "reused",
+                    "idempotent": True,
+                    "template_key": template_key,
+                    "filename": working_copies.working_filename(template_key),
+                    "rel_path": rel_path,
+                    "abs_path": str(target),
+                    "bytes": target.stat().st_size,
+                    "sha256": disk_sha,
+                    "doc_type": f"working_{template_key}",
+                    "mode": "working",
+                    "working_copy_fingerprint": fp,
+                    "working_copy_at": existing["last_generated_at"],
+                    "up_to_date": True,
+                    "frozen": False,
+                    "status": "up_to_date",
+                    "report": report.summary(),
+                }
+
+        # Atomic write with external-edit and locked-file protection
+        expected_sha = existing["file_sha256"] if existing else ""
+        try:
+            write_res = working_copies.atomic_write(
+                root,
+                rel_path,
+                payload,
+                expected_existing_sha256=expected_sha,
+                backup_external=backup_external,
+            )
+        except working_copies.WorkingCopyExternallyModifiedError as exc:
+            self.working_copies.set_status(depot_id, template_key, "externally_modified")
+            raise EngineError(str(exc)) from exc
+        except working_copies.WorkingCopyError as exc:
+            raise EngineError(str(exc)) from exc
+
         downloaded_at = utcnow()
-        acte = self.actes.by_depot(depot_id)
-        human_name = safe_human_name(
-            depot["party1"],
-            f"working_{template_key}",
-            int(acte["num"]) if acte else int(depot["ref_no"]),
-            int(acte["year"]) if acte else int(depot["year"]),
+        action = "updated" if existing else "created"
+        record = self.working_copies.upsert(
+            depot_id,
+            template_key,
+            revision_no=int(draft.get("revision_no") or 1),
+            rel_path=write_res.rel_path,
+            file_sha256=write_res.sha256,
+            draft_fingerprint=fp,
+            file_bytes=write_res.bytes,
+            status="up_to_date",
+            generated_at=downloaded_at,
         )
-        file_id = self.files.create(
-            depot_id=depot_id,
-            acte_id=acte["id"] if acte else None,
-            doc_type=f"working_{template_key}",
-            mode="working",
-            uuid=stored.uuid,
-            rel_path=stored.rel_path,
-            original_name=human_name,
-            bytes=stored.bytes,
-            sha256=stored.sha256,
-            template_key=template_key,
-            unresolved=len(report.unresolved),
-            attested=0,
-            created_at=downloaded_at,
-            created_by=actor,
-        )
-        self.brouillons.record_working_copy(draft["id"], fp, stored.sha256, downloaded_at)
+        self.brouillons.record_working_copy(draft["id"], fp, write_res.sha256, downloaded_at)
         self.audit.append(
             actor,
-            "draft.working_copy",
+            f"draft.working_copy.{action}",
             "brouillon",
             draft["id"],
-            f"{template_key} rev={draft.get('revision_no', 1)} fp={fp[:16]} sha256={stored.sha256[:16]}",
+            f"{template_key} rev={draft.get('revision_no', 1)} fp={fp[:16]} sha256={write_res.sha256[:16]}"
+            + (f" backup={pathlib.Path(write_res.backup_path).name}" if write_res.backup_path else ""),
             "REQ-VER-01",
         )
         return {
-            "id": file_id,
-            **stored.as_dict(),
+            "id": record["id"],
+            "action": action,
+            "idempotent": False,
+            "template_key": template_key,
+            "filename": working_copies.working_filename(template_key),
+            "rel_path": write_res.rel_path,
+            "abs_path": str(write_res.abs_path),
+            "backup_path": write_res.backup_path,
+            "bytes": write_res.bytes,
+            "sha256": write_res.sha256,
             "doc_type": f"working_{template_key}",
             "mode": "working",
-            "original_name": human_name,
+            "original_name": working_copies.working_filename(template_key),
             "working_copy_fingerprint": fp,
             "working_copy_at": downloaded_at,
             "up_to_date": True,
             "frozen": False,
+            "status": "up_to_date",
             "report": report.summary(),
+        }
+
+    def open_working_copy(self, depot_id: int, template_key: str = "acte") -> dict:
+        """Open the current local working copy in the OS default application (Microsoft Word)."""
+        record = self.working_copies.get_for(depot_id, template_key)
+        if not record:
+            raise EngineError("لا توجد نسخة عمل محفوظة لهذا العقد بعد")
+        path = working_copies.resolve_safe_path(self.working_copy_root(), record["rel_path"])
+        try:
+            working_copies.open_in_default_app(path)
+        except working_copies.WorkingCopyError as exc:
+            raise EngineError(str(exc)) from exc
+        return {"opened": True, "abs_path": str(path), "rel_path": record["rel_path"]}
+
+    def reveal_working_copy(self, depot_id: int, template_key: str = "acte") -> dict:
+        """Open the folder containing the current local working copy in the OS file explorer."""
+        record = self.working_copies.get_for(depot_id, template_key)
+        if not record:
+            raise EngineError("لا توجد نسخة عمل محفوظة لهذا العقد بعد")
+        path = working_copies.resolve_safe_path(self.working_copy_root(), record["rel_path"])
+        try:
+            working_copies.reveal_in_explorer(path)
+        except working_copies.WorkingCopyError as exc:
+            raise EngineError(str(exc)) from exc
+        return {"revealed": True, "abs_path": str(path), "rel_path": record["rel_path"]}
+
+    def inventory_legacy_working_files(self) -> dict:
+        """Safe read-only inventory of legacy ``generated_file.mode = 'working'`` entries.
+
+        Strictly excludes all official documents (``mode != 'working'``) and any
+        file referenced by archives or deliveries.
+        """
+        rows = self.files.find("mode=?", ("working",))
+        total_bytes = 0
+        seen_shas: set[str] = set()
+        duplicates = []
+        unique = []
+        for r in rows:
+            b = int(r.get("bytes") or 0)
+            total_bytes += b
+            sha = r.get("sha256") or ""
+            item = {
+                "id": r["id"],
+                "depot_id": r["depot_id"],
+                "original_name": r.get("original_name") or "",
+                "bytes": b,
+                "sha256": sha,
+                "created_at": r.get("created_at") or "",
+            }
+            if sha and sha in seen_shas:
+                duplicates.append(item)
+            else:
+                if sha:
+                    seen_shas.add(sha)
+                unique.append(item)
+        return {
+            "total_files": len(rows),
+            "unique_count": len(unique),
+            "duplicate_count": len(duplicates),
+            "reclaimable_bytes": sum(d["bytes"] for d in duplicates),
+            "total_bytes": total_bytes,
+            "duplicates": duplicates,
+            "unique": unique,
+            "official_excluded": True,
+        }
+
+    def cleanup_legacy_working_files(self, *, dry_run: bool = True, confirmed: bool = False) -> dict:
+        """Clean up duplicate legacy working files. Defaults to dry_run=True.
+
+        Never touches official documents (``mode != 'working'``).
+        """
+        inv = self.inventory_legacy_working_files()
+        if dry_run:
+            return {"dry_run": True, "deleted": 0, **inv}
+        if not confirmed:
+            raise EngineError("يتطلب حذف نسخ العمل القديمة موافقة صريحة (confirmed=True)")
+        deleted = 0
+        reclaimed = 0
+        for item in inv["duplicates"]:
+            row = self.files.get(item["id"])
+            if not row or row.get("mode") != "working":
+                continue
+            self.files.delete(item["id"])
+            deleted += 1
+            reclaimed += int(item.get("bytes") or 0)
+        self.audit.append(
+            "local",
+            "working_copy.legacy_cleanup",
+            "generated_file",
+            0,
+            f"deleted={deleted} reclaimed_bytes={reclaimed}",
+            "REQ-OPS-01",
+        )
+        return {
+            "dry_run": False,
+            "deleted": deleted,
+            "reclaimed_bytes": reclaimed,
+            "official_excluded": True,
         }
 
     # ---------------------------------------------------------------- library
