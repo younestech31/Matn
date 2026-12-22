@@ -83,21 +83,37 @@
     if (dlg && dlg.open) dlg.close();
   }
 
-  function downloadBase64(b64, filename, mime) {
-    const bin = atob(b64);
+  async function downloadBase64(b64, filename, mime) {
+    const safeName = filename || 'document.docx';
+    if (g.CE && typeof g.CE.isQt === 'function' && g.CE.isQt()) {
+      if (typeof g.CE.saveFile !== 'function') {
+        throw new Error('آلية الحفظ الأصلي غير متاحة؛ أعد بناء نسخة سطح المكتب');
+      }
+      return g.CE.saveFile(safeName, mime || 'application/octet-stream', b64);
+    }
+
+    const bin = atob(String(b64 || ''));
     const arr = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     const blob = new Blob([arr], { type: mime || 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename || 'document.docx';
+    a.download = safeName;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => {
       URL.revokeObjectURL(url);
       a.remove();
-    }, 500);
+    }, 1000);
+    return { ok: true, browserDownload: true, filename: safeName, bytes: arr.byteLength };
+  }
+
+  function savedFileMessage(result, label) {
+    if (!result || result.canceled) return '';
+    if (result.path) return `${label}: ${result.path}`;
+    if (result.browserDownload) return `${label} — بدأ تنزيل الملف في المتصفح`;
+    return label;
   }
 
   function fileToBase64(file) {
@@ -124,6 +140,7 @@
     setModalError,
     closeModal,
     downloadBase64,
+    savedFileMessage,
     fileToBase64,
   };
 })(globalThis);
