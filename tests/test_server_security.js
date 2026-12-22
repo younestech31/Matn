@@ -335,3 +335,91 @@ test('configured public origin rejects unsafe or malformed values at startup', (
     assert.throws(() => createMatnServer({ publicOrigin }), /MATN_PUBLIC_ORIGIN/);
   }
 });
+
+test('server rebuilds stale web/dist once on startup without rebuilding per HTTP request and checks build success', async () => {
+  const repoRoot = path.resolve(__dirname, '..');
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-dist-test-'));
+  const tempData = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-data-test-'));
+  try {
+    // 1. Copy web sources (excluding dist) and pre-seed an existing stale web/dist/index.html
+    fs.cpSync(path.join(repoRoot, 'web'), path.join(tempRoot, 'web'), {
+      recursive: true,
+      filter: (src) => path.basename(src) !== 'dist',
+    });
+    const distPath = path.join(tempRoot, 'web', 'dist', 'index.html');
+    fs.mkdirSync(path.dirname(distPath), { recursive: true });
+    fs.writeFileSync(distPath, '<!doctype html><html><body>STALE_OLD_UI_MARKER</body></html>', 'utf8');
+
+    // Simulate a newer edit in web/js/views/settings.js (existing dist has older content)
+    const settingsJsPath = path.join(tempRoot, 'web', 'js', 'views', 'settings.js');
+    const startupMarker = 'FRESH_SETTINGS_MARKER_2026';
+    fs.appendFileSync(settingsJsPath, `\n/* ${startupMarker} */\n`, 'utf8');
+
+    const srv = createMatnServer({ rootDir: tempRoot, dataDir: tempData });
+    assert.equal(srv.ensureWebDist(), true);
+
+    const rebuiltHtml = fs.readFileSync(distPath, 'utf8');
+    assert.ok(rebuiltHtml.includes(startupMarker), 'startup rebuild must overwrite stale web/dist/index.html');
+    assert.ok(rebuiltHtml.includes('مكتبة القوالب وتخصيصها'), 'rebuilt UI must include settings template library');
+    assert.ok(!rebuiltHtml.includes('STALE_OLD_UI_MARKER'), 'stale web/dist marker must be replaced');
+
+    // Mutate source AFTER startup: subsequent HTTP GET requests must NOT rebuild per request
+    const postStartupMarker = 'POST_STARTUP_MUST_NOT_REBUILD';
+    fs.appendFileSync(settingsJsPath, `\n/* ${postStartupMarker} */\n`, 'utf8');
+
+    const httpServer = http.createServer(srv.app);
+    await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
+    try {
+      for (const route of ['/', '/index.html', '/settings']) {
+        const res = await fetch(`${baseUrl}${route}`);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+        const body = await res.text();
+        assert.ok(body.includes(startupMarker));
+        assert.ok(!body.includes(postStartupMarker), `HTTP ${route} must not rebuild web/dist per request`);
+      }
+    } finally {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+
+    // 2. If startup build fails, even an existing stale dist file must NOT be served
+    const failRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-fail-test-'));
+    const failData = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-fail-data-'));
+    try {
+      const failDist = path.join(failRoot, 'web', 'dist', 'index.html');
+      fs.mkdirSync(path.dirname(failDist), { recursive: true });
+      fs.writeFileSync(failDist, '<!doctype html><html><body>STALE_SHOULD_NOT_SERVE</body></html>', 'utf8');
+      const countLog = path.join(failRoot, 'invocations.log');
+      fs.writeFileSync(
+        path.join(failRoot, 'web', 'build_web.py'),
+        `import pathlib, sys\np = pathlib.Path(${JSON.stringify(countLog)})\nwith p.open("a", encoding="utf-8") as fh:\n    fh.write("run\\n")\nsys.exit(2)\n`,
+        'utf8',
+      );
+      const failSrv = createMatnServer({ rootDir: failRoot, dataDir: failData });
+      assert.equal(failSrv.ensureWebDist(), false);
+
+      const failHttp = http.createServer(failSrv.app);
+      await new Promise((resolve) => failHttp.listen(0, '127.0.0.1', resolve));
+      const failBase = `http://127.0.0.1:${failHttp.address().port}`;
+      try {
+        for (const route of ['/', '/index.html']) {
+          const res = await fetch(`${failBase}${route}`);
+          assert.equal(res.status, 500, `failed build must block serving stale dist on ${route}`);
+          const text = await res.text();
+          assert.ok(!text.includes('STALE_SHOULD_NOT_SERVE'));
+        }
+      } finally {
+        await new Promise((resolve) => failHttp.close(resolve));
+      }
+      const invocations = fs.readFileSync(countLog, 'utf8').trim().split('\n').filter(Boolean);
+      assert.equal(invocations.length, 1, 'failed startup build must not be re-executed on every HTTP request');
+    } finally {
+      fs.rmSync(failRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      fs.rmSync(failData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(tempData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

@@ -82,15 +82,24 @@ function createMatnServer(options = {}) {
   const authFailures = new Map(); // ip -> { count, resetAt }
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
-  function ensureWebDist() {
-    if (fs.existsSync(webDistPath)) return true;
+  let webDistBuildChecked = false;
+  let webDistBuildOk = false;
+
+  function ensureWebDist(buildOpts = {}) {
+    const force = Boolean(buildOpts && buildOpts.force);
+    if (webDistBuildChecked && !force) {
+      return webDistBuildOk && fs.existsSync(webDistPath);
+    }
+    webDistBuildChecked = true;
+    webDistBuildOk = false;
     try {
-      const out = execFileSync('python3', [webBuildScript], {
+      const out = execFileSync('python3', [webBuildScript, webDistPath], {
         cwd: rootDir,
         encoding: 'utf8',
       });
       if (out && out.trim()) console.log(out.trim());
-      return fs.existsSync(webDistPath);
+      webDistBuildOk = fs.existsSync(webDistPath);
+      return webDistBuildOk;
     } catch (err) {
       console.error('Failed to build web/dist/index.html:', err.message);
       return false;
@@ -564,23 +573,18 @@ function createMatnServer(options = {}) {
     next();
   });
 
-  app.get(['/', '/index.html'], (req, res) => {
+  function serveWebDist(req, res) {
     if (!ensureWebDist()) {
       res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(webDistPath);
-  });
+  }
 
-  app.get('*', (req, res) => {
-    if (!ensureWebDist()) {
-      res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
-      return;
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(webDistPath);
-  });
+  app.get(['/', '/index.html'], serveWebDist);
+
+  app.get('*', serveWebDist);
 
   return { app, ensureWebDist, startPythonBridge, closeBridge, dataDir };
 }
@@ -589,7 +593,9 @@ if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '127.0.0.1';
   const srv = createMatnServer();
-  srv.ensureWebDist();
+  if (!srv.ensureWebDist()) {
+    console.error('Matn web UI build failed during startup; HTTP UI routes will return 500 instead of serving stale assets.');
+  }
   srv.startPythonBridge()
     .then(() => {
       console.log(`contract-engine bridge ready (data dir: ${srv.dataDir})`);
