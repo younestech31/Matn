@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, toast, fileToBase64 } = globalThis.UI;
+  const { esc, toast } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -379,45 +379,9 @@
       }
     });
 
-    const attachInput = document.getElementById('ceAttachInput');
-    attachInput.onchange = async () => {
-      const file = attachInput.files && attachInput.files[0];
-      const target = M.state.attachTarget;
-      attachInput.value = '';
-      if (!file || !target) return;
-      try {
-        const content_b64 = await fileToBase64(file);
-        await CE.call('attach_document', {
-          depot_id: target.depot_id,
-          label: target.label,
-          filename: file.name,
-          content_b64,
-          mime: file.type || '',
-        });
-        toast(`تم إرفاق «${file.name}» ببصمة SHA-256`);
-        await M.views.editor(document.getElementById('screenRoot'));
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    };
-
-    const docxInput = document.getElementById('ceDocxImportInput');
-    if (docxInput) {
-      docxInput.onchange = () => {
-        const file = docxInput.files && docxInput.files[0];
-        docxInput.value = '';
-        if (file) features.handleDocxImportFile(file);
-      };
-    }
-
-    const bkInput = document.getElementById('ceBackupVerifyInput');
-    if (bkInput) {
-      bkInput.onchange = () => {
-        const file = bkInput.files && bkInput.files[0];
-        bkInput.value = '';
-        if (file) features.handleBackupVerifyFile(file);
-      };
-    }
+    // File picking is handled where each action lives, via CE.pickOpenFile
+    // (native Qt dialog on desktop, staged upload over HTTP) — app.js never
+    // touches file contents.
 
     try {
       const st = await CE.authStatus();

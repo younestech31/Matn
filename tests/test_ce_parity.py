@@ -168,6 +168,8 @@ class DocxImportTest(unittest.TestCase):
 class BridgeDispatcherParityTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        self._prev_wc_dir = os.environ.get("MATN_WORKING_DIR")
+        os.environ["MATN_WORKING_DIR"] = str(pathlib.Path(self._tmp.name) / "wc")
         # auto_vault=False: الاختبارات تضبط التشفير بنفسها بعباراتها؛ المخزن
         # الحقيقي للنظام (Credential Manager على Windows) لا يُدار في الاختبار،
         # وإلا فعّل التشفير تلقائيًا عند الإنشاء وفشلت عبارات الاختبارات.
@@ -180,6 +182,10 @@ class BridgeDispatcherParityTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.bridge.close()
         self._tmp.cleanup()
+        if self._prev_wc_dir is None:
+            os.environ.pop("MATN_WORKING_DIR", None)
+        else:
+            os.environ["MATN_WORKING_DIR"] = self._prev_wc_dir
 
     def _call(self, method: str, **params) -> dict:
         resp = self.bridge.dispatch(method, params)
@@ -355,12 +361,12 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         clauses = self._call("search_clauses", query="البند", limit=10)
         self.assertIn("rows", clauses)
 
-        bk = self._call("backup_create")
+        bk = self._call("backup_create", include_content_b64=True)
         self.assertGreater(bk["bytes"], 100)
         bv = self._call("backup_verify", content_b64=bk["content_b64"], passphrase="secure-test-vault-passphrase")
         self.assertTrue(bv["ok"])
 
-        aud = self._call("audit_export", depot_id=depot_id)
+        aud = self._call("audit_export", depot_id=depot_id, include_content_b64=True)
         parsed_aud = json.loads(base64.b64decode(aud["content_b64"]).decode("utf-8"))
         self.assertTrue(parsed_aud)
 
@@ -492,7 +498,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         tr = self._call("template_report_for_depot", depot_id=depot_id, template_key="acte")
         self.assertIn("missing_in_context", tr)
 
-        bk = self._call("backup_create")
+        bk = self._call("backup_create", include_content_b64=True)
         self._call("backup_restore_check", content_b64=bk["content_b64"], passphrase="secure-test-vault-passphrase")
 
         # 5. Working copy -> Approve -> Index -> Official Export -> Deliver -> Receipt
@@ -565,7 +571,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         target = pathlib.Path(self._tmp.name) / "occupied"
         target.mkdir()
         (target / "keep.txt").write_text("keep", encoding="utf-8")
-        plain = self._call("backup_create")
+        plain = self._call("backup_create", include_content_b64=True)
         src = pathlib.Path(self._tmp.name) / "backup.zip"
         src.write_bytes(base64.b64decode(plain["content_b64"]))
         with zipfile.ZipFile(src) as archive:
@@ -608,7 +614,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         forced = self.bridge.dispatch("advance", {"depot_id": depot_id, "target": "ARCHIVED", "force": True, "reason": "test"})
         self.assertFalse(forced["ok"])
         self.assertEqual(self.bridge.engine.depot(depot_id)["state"], "DEPOSIT")
-        backup = self._call("backup_create")
+        backup = self._call("backup_create", include_content_b64=True)
         self.assertFalse(backup["info"]["encrypted"])
         self.assertTrue(backup["filename"].endswith(".zip"))
         self.assertTrue(self._call("backup_restore_check", content_b64=backup["content_b64"])["ok"])
@@ -635,7 +641,7 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         if not crypto.HAVE_AESGCM:
             self.skipTest("cryptography is not installed")
         self._call("setup_encryption", passphrase="strong-backup-password")
-        backup = self._call("backup_create")
+        backup = self._call("backup_create", include_content_b64=True)
         self.assertTrue(backup["info"]["encrypted"])
         self.assertTrue(backup["filename"].endswith(".ceb"))
         self.assertTrue(base64.b64decode(backup["content_b64"]).startswith(crypto.MAGIC_BACKUP))
@@ -654,6 +660,18 @@ class BridgeDispatcherParityTest(unittest.TestCase):
 
 
 class AutomaticVaultTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._wc_tmp = tempfile.TemporaryDirectory()
+        self._prev_wc_dir = os.environ.get("MATN_WORKING_DIR")
+        os.environ["MATN_WORKING_DIR"] = str(pathlib.Path(self._wc_tmp.name) / "wc")
+
+    def tearDown(self) -> None:
+        self._wc_tmp.cleanup()
+        if self._prev_wc_dir is None:
+            os.environ.pop("MATN_WORKING_DIR", None)
+        else:
+            os.environ["MATN_WORKING_DIR"] = self._prev_wc_dir
+
     def test_system_key_recovery_and_missing_store_are_safe(self) -> None:
         from ce import crypto, system_secrets
         if not crypto.HAVE_AESGCM:
@@ -683,7 +701,7 @@ class AutomaticVaultTest(unittest.TestCase):
                 created = bridge.dispatch("create_depot", {"party1": "أحمد", "party2": "", "type_label": "بيع عقار"})
                 self.assertTrue(created["ok"], created)
                 depot_id = created["result"]["depot_id"]
-                backup = bridge.dispatch("backup_create")["result"]
+                backup = bridge.dispatch("backup_create", {"include_content_b64": True})["result"]
                 self.assertTrue(backup["info"]["encrypted"])
                 restored = bridge.dispatch("backup_restore_check", {"content_b64": backup["content_b64"], "passphrase": code})
                 self.assertTrue(restored["ok"], restored)
@@ -756,6 +774,18 @@ class AutomaticVaultTest(unittest.TestCase):
 
 
 class SystemSecretsAndLicensingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._wc_tmp = tempfile.TemporaryDirectory()
+        self._prev_wc_dir = os.environ.get("MATN_WORKING_DIR")
+        os.environ["MATN_WORKING_DIR"] = str(pathlib.Path(self._wc_tmp.name) / "wc")
+
+    def tearDown(self) -> None:
+        self._wc_tmp.cleanup()
+        if self._prev_wc_dir is None:
+            os.environ.pop("MATN_WORKING_DIR", None)
+        else:
+            os.environ["MATN_WORKING_DIR"] = self._prev_wc_dir
+
     def test_windows_dpapi_and_credential_manager_roundtrip_mocked(self) -> None:
         import ctypes
         from ce import system_secrets
@@ -999,6 +1029,10 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
                 bridge.close()
 
             # Enforced licensing gate blocks official export, PDF, delivery, receipt, and archive when unlicensed
+            # This direct Engine is a *second* office DB (its own ref numbering);
+            # give it its own working-copy root so its first depot (ref 1) does
+            # not collide with the bridge DB's orphan-protected file above.
+            os.environ["MATN_WORKING_DIR"] = str(pathlib.Path(td) / "wc-direct")
             eng = Engine(pathlib.Path(td) / "lic_engine.db", enforce_license=True)
             try:
                 eng.seed_baseline()

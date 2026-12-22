@@ -1,23 +1,28 @@
 (function (g) {
   'use strict';
 
-  const { esc, fmtBytes, toast, openModal, downloadBase64, fileToBase64 } = g.UI;
+  const { esc, fmtBytes, toast, openModal } = g.UI;
   const ic = g.ic;
   const CE = g.CE;
   const mods = g.MatnFeatureModules || (g.MatnFeatureModules = {});
 
-  mods.triggerDocxImport = function triggerDocxImport() {
-    document.getElementById('ceDocxImportInput').click();
+  mods.triggerDocxImport = function triggerDocxImport(ctx) {
+    return mods.handleDocxImportFile(ctx);
   };
 
-  mods.handleDocxImportFile = async function handleDocxImportFile(ctx, file) {
+  mods.handleDocxImportFile = async function handleDocxImportFile(ctx) {
     const refresh = () => ctx.refreshEditor();
     const getState = () => ctx.state;
     try {
-      const content_b64 = await fileToBase64(file);
+      const picked = await CE.pickOpenFile({
+        caption: 'اختر ملف Word للاستيراد',
+        accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        filter: 'مستندات Word (*.docx)',
+      });
+      if (!picked) return;
       const preview = await CE.call('docx_import_preview', {
-        filename: file.name,
-        content_b64,
+        filename: picked.filename,
+        source_path: picked.source_path,
         depot_id: getState().depotId,
       });
       openModal({
@@ -138,14 +143,23 @@
       onMount(content, { setError, close }) {
         const area = content.querySelector('#mdlMarkdown');
         const stats = content.querySelector('#mdlStats');
+        // Counts come from the Python engine (markdown_stats) — the UI never
+        // re-parses contract syntax to count clauses/variables itself.
+        let statsTimer = null;
+        let statsSequence = 0;
         const updateStats = () => {
+          const sequence = ++statsSequence;
           const text = area.value || '';
-          const clausesCount = (text.match(/^#\s+.+$/gm) || []).length;
-          const varsSet = new Set();
-          const re = /\[([^\[\]\n]{1,60})\]/g;
-          let m;
-          while ((m = re.exec(text)) !== null) varsSet.add(m[1].trim());
-          stats.textContent = `${clausesCount} بند · ${varsSet.size} متغير فريد`;
+          clearTimeout(statsTimer);
+          statsTimer = setTimeout(async () => {
+            try {
+              const res = await CE.call('markdown_stats', { markdown: text });
+              if (sequence !== statsSequence || !stats.isConnected) return;
+              stats.textContent = `${res.clause_count} بند · ${res.variable_count} متغير فريد`;
+            } catch (_err) {
+              if (sequence === statsSequence) stats.textContent = '';
+            }
+          }, 250);
         };
         updateStats();
         area.oninput = updateStats;
@@ -265,20 +279,36 @@
       onMount(content, { setError }) {
         content.querySelector('#bkCreateBtn').onclick = async () => {
           try {
-            const res = await CE.call('backup_create');
-            downloadBase64(res.content_b64, res.filename, res.mime);
+            const dest = await CE.pickSaveFile({
+              suggestedName: 'matn-contract-engine-backup.ceb',
+              filter: 'نسخة مَتْن الاحتياطية (*.ceb *.zip)',
+            });
+            if (dest === null) return;
+            const res = await CE.call('backup_create', { dest_path: dest || '' });
+            await CE.triggerStagedDownload(res.staged_rel);
             toast(res.info && res.info.warning ? res.info.warning : `تم إنشاء النسخة المشفّرة (${fmtBytes(res.bytes)})`, res.info && res.info.warning ? 'error' : undefined);
           } catch (err) {
             setError(err.message);
           }
         };
-        content.querySelector('#bkVerifyBtn').onclick = () => {
-          document.getElementById('ceBackupVerifyInput').click();
+        content.querySelector('#bkVerifyBtn').onclick = async () => {
+          const picked = await CE.pickOpenFile({
+            caption: 'اختر ملف النسخة الاحتياطية للفحص',
+            accept: '.zip,.ceb,application/zip',
+            filter: 'نسخة احتياطية (*.zip *.ceb)',
+          }).catch((err) => { setError(err.message); return null; });
+          if (!picked) return;
+          await verifyPickedBackup(picked, content.querySelector('#bkVerifyOut'));
         };
         content.querySelector('#bkAuditBtn').onclick = async () => {
           try {
-            const res = await CE.call('audit_export', { depot_id: getState().depotId });
-            downloadBase64(res.content_b64, res.filename, res.mime);
+            const dest = await CE.pickSaveFile({
+              suggestedName: 'matn-audit-export.json',
+              filter: 'سجل التدقيق (*.json)',
+            });
+            if (dest === null) return;
+            const res = await CE.call('audit_export', { depot_id: getState().depotId, dest_path: dest || '' });
+            await CE.triggerStagedDownload(res.staged_rel);
             toast('تم تصدير سجل التدقيق');
           } catch (err) {
             setError(err.message);
@@ -288,17 +318,15 @@
     });
   };
 
-  mods.handleBackupVerifyFile = async function handleBackupVerifyFile(file) {
+  async function verifyPickedBackup(picked, out) {
     try {
-      const content_b64 = await fileToBase64(file);
-      const out = document.getElementById('bkVerifyOut');
       let msg = '';
-      if (String(file.name || '').toLowerCase().endsWith('.ceb')) {
+      if (String(picked.filename || '').toLowerCase().endsWith('.ceb')) {
         const pass = window.prompt('أدخل عبارة مرور النسخة المشفّرة للتحقق من الاستعادة:') || '';
-        const res = await CE.call('backup_restore_check', { content_b64, passphrase: pass });
+        const res = await CE.call('backup_restore_check', { source_path: picked.source_path, passphrase: pass });
         msg = `نجح اختبار الاستعادة المعزولة للنسخة المشفّرة (${res.report && res.report.files != null ? res.report.files : 0} ملف)`;
       } else {
-        const res = await CE.call('backup_verify', { content_b64 });
+        const res = await CE.call('backup_verify', { source_path: picked.source_path });
         msg = `اجتازت النسخة فحص الاستعادة المعزولة (${res.entries} عنصر · ${fmtBytes(res.bytes)} · SHA-256: ${res.sha256.slice(0, 16)}…)`;
       }
       if (out) out.innerHTML = `<div class="notice">${esc(msg)}</div>`;
@@ -306,5 +334,5 @@
     } catch (err) {
       toast(err.message, 'error');
     }
-  };
+  }
 })(globalThis);

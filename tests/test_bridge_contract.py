@@ -477,5 +477,96 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertNotIn('"src"', bp_src)
 
 
+class PathBasedFileIoTest(unittest.TestCase):
+    """Path-based file ops (native-dialog flow) + HTTP staging roots policy."""
+
+    def test_attach_and_backup_roundtrip_by_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            dispatcher = ce_bridge.BridgeDispatcher(base / "office", auto_vault=False)
+            try:
+                depot_id = dispatcher.engine.seed_demo()
+                # attach_document by source_path (desktop picked file)
+                picked = base / "scan.pdf"
+                picked.write_bytes(b"%PDF-1.4 path-based")
+                attached = dispatcher.dispatch("attach_document", {
+                    "depot_id": depot_id,
+                    "label": "شهادة ميلاد البائع",
+                    "filename": "scan.pdf",
+                    "source_path": str(picked),
+                })
+                self.assertTrue(attached["ok"], attached)
+                # Desktop-picked files are never deleted by the read.
+                self.assertTrue(picked.exists())
+
+                # backup_create writes directly to the picked destination.
+                dest = base / "out" / "matn-backup.ceb"
+                created = dispatcher.dispatch("backup_create", {"dest_path": str(dest)})
+                self.assertTrue(created["ok"], created)
+                result = created["result"]
+                self.assertTrue(result["saved"])
+                self.assertEqual(result["abs_path"], str(dest.resolve()))
+                self.assertNotIn("content_b64", result)
+                self.assertTrue(dest.is_file() and dest.stat().st_size > 0)
+
+                # backup_verify by path against that very file.
+                verified = dispatcher.dispatch(
+                    "backup_verify", {"source_path": str(dest)}
+                )
+                self.assertTrue(verified["ok"], verified)
+
+                # markdown_stats is computed in Python.
+                stats = dispatcher.dispatch(
+                    "markdown_stats",
+                    {"markdown": "# بند أول\nنص [المبلغ|amount_letters]\n\n# بند ثانٍ\n[المبلغ]"},
+                )
+                self.assertTrue(stats["ok"], stats)
+                self.assertEqual(stats["result"]["clause_count"], 2)
+                self.assertEqual(stats["result"]["variable_count"], 1)
+
+                # save_generated_file to a picked destination.
+                saved = dispatcher.dispatch("save_generated_file", {
+                    "generated_id": 999999, "dest_path": str(base / "x.docx"),
+                })
+                self.assertFalse(saved["ok"])  # unknown id -> engine error envelope
+            finally:
+                dispatcher.close()
+
+    def test_http_roots_restrict_paths_to_staging_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            data_dir = base / "office"
+            dispatcher = ce_bridge.BridgeDispatcher(
+                data_dir,
+                auto_vault=False,
+                file_roots=[data_dir / "uploads", data_dir / "downloads"],
+            )
+            try:
+                outside = base / "secret.txt"
+                outside.write_text("secret", encoding="utf-8")
+                rejected = dispatcher.dispatch(
+                    "backup_verify", {"source_path": str(outside)}
+                )
+                self.assertFalse(rejected["ok"], rejected)
+                self.assertIn("المسموحة", rejected["error"])
+                # Relative paths are rejected outright.
+                relative = dispatcher.dispatch(
+                    "backup_verify", {"source_path": "uploads/../secret.txt"}
+                )
+                self.assertFalse(relative["ok"], relative)
+
+                # Staged dest (no dest_path) lands under downloads/ and is
+                # reported as staged_rel for the one-time HTTP download.
+                created = dispatcher.dispatch("backup_create", {})
+                self.assertTrue(created["ok"], created)
+                staged_rel = created["result"]["staged_rel"]
+                self.assertTrue(staged_rel.startswith("downloads" + "/"))
+                # Wire format is POSIX on every OS (Windows CI regression guard).
+                self.assertNotIn("\\", staged_rel)
+                self.assertTrue((data_dir / staged_rel).is_file())
+            finally:
+                dispatcher.close()
+
+
 if __name__ == "__main__":
     unittest.main()

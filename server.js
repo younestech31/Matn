@@ -77,6 +77,8 @@ function createMatnServer(options = {}) {
     : crypto.randomBytes(32);
 
   const sessions = new Map(); // tokenHash -> { createdAt, expiresAt }
+  const downloadTokens = new Map(); // one-time token -> { absPath, expiresAt }
+  const MAX_UPLOAD_BYTES = 64 * 1024 * 1024; // mirror of ce_bridge.MAX_FILE_BYTES
   const authFailures = new Map(); // ip -> { count, resetAt }
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -463,8 +465,92 @@ function createMatnServer(options = {}) {
     }
   });
 
+  // Path-based file staging for the HTTP transport (the desktop transport
+  // uses native Qt dialogs + direct paths and never touches these routes).
+  // JavaScript never reads file bytes: the browser streams the picked File
+  // as the raw upload body; Python then reads the staged file by path, and
+  // downloads are served from Python-staged files via one-time tokens.
+  app.post('/api/files/upload', verifySameOrigin, (req, res) => {
+    if (!verifyBearerToken(extractBearer(req))) {
+      res.status(401).json({ ok: false, error: 'الجلسة غير مفتوحة — أدخل كلمة المرور أولًا', authRequired: true });
+      return;
+    }
+    const uploadsDir = path.join(dataDir, 'uploads');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    let filename = 'upload.bin';
+    try {
+      filename = path.basename(decodeURIComponent(req.get('x-filename') || filename)) || filename;
+    } catch (_err) { /* keep default name */ }
+    const dest = path.join(uploadsDir, crypto.randomUUID());
+    const hash = crypto.createHash('sha256');
+    const ws = fs.createWriteStream(dest);
+    let bytes = 0;
+    let failed = false;
+    const cleanup = () => { try { fs.rmSync(dest, { force: true }); } catch (_e) { /* ignore */ } };
+    req.on('data', (chunk) => {
+      if (failed) return;
+      bytes += chunk.length;
+      if (bytes > MAX_UPLOAD_BYTES) {
+        failed = true;
+        ws.destroy();
+        cleanup();
+        res.status(413).json({ ok: false, error: 'حجم الملف يتجاوز الحد الأقصى المسموح (64 MiB)' });
+        req.destroy();
+        return;
+      }
+      hash.update(chunk);
+      ws.write(chunk);
+    });
+    req.on('end', () => {
+      if (failed) return;
+      ws.end(() => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, path: dest, filename, bytes, sha256: hash.digest('hex') });
+      });
+    });
+    req.on('error', () => {
+      failed = true;
+      ws.destroy();
+      cleanup();
+      if (!res.headersSent) res.status(400).json({ ok: false, error: 'تعذّر استلام الملف' });
+    });
+  });
+
+  app.post('/api/files/prepare-download', verifySameOrigin, (req, res) => {
+    if (!verifyBearerToken(extractBearer(req))) {
+      res.status(401).json({ ok: false, error: 'الجلسة غير مفتوحة — أدخل كلمة المرور أولًا', authRequired: true });
+      return;
+    }
+    const rel = req.body && typeof req.body.rel === 'string' ? req.body.rel : '';
+    const downloadsDir = path.resolve(path.join(dataDir, 'downloads'));
+    const absPath = path.resolve(path.join(dataDir, rel));
+    if (!rel || (absPath !== downloadsDir && !absPath.startsWith(downloadsDir + path.sep))
+      || !fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+      res.status(404).json({ ok: false, error: 'الملف المرحّل غير موجود' });
+      return;
+    }
+    const now = Date.now();
+    for (const [token, entry] of downloadTokens) {
+      if (entry.expiresAt < now) downloadTokens.delete(token);
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    downloadTokens.set(token, { absPath, expiresAt: now + 5 * 60 * 1000 });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, token });
+  });
+
+  app.get('/api/files/download/:token', (req, res) => {
+    const entry = downloadTokens.get(req.params.token);
+    downloadTokens.delete(req.params.token); // one-time, whatever happens next
+    if (!entry || entry.expiresAt < Date.now() || !fs.existsSync(entry.absPath)) {
+      res.status(404).type('text/plain').send('رابط التنزيل منتهٍ أو غير صالح');
+      return;
+    }
+    res.download(entry.absPath, path.basename(entry.absPath));
+  });
+
   app.use((req, res, next) => {
-    if (req.path === '/api/ce' || req.path.startsWith('/api/auth/')) return next();
+    if (req.path === '/api/ce' || req.path.startsWith('/api/auth/') || req.path.startsWith('/api/files/')) return next();
     const cleanPath = decodeURIComponent(req.path || '/');
     if (
       cleanPath.includes('..') ||

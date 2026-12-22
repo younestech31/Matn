@@ -223,10 +223,134 @@
       : 'محرك Python محلي (جلسة محمية)';
   }
 
+  // ---------------------------------------------------------------------
+  // File picking/saving. JavaScript NEVER reads or writes file bytes:
+  //  * Desktop: QtCEBridge.pickOpenFile/pickSaveFile run native QFileDialog
+  //    on the GUI thread and return only a path; Python reads/writes it.
+  //  * HTTP preview: the browser streams the picked File object itself as
+  //    the fetch body to /api/files/upload (bytes never parsed in JS); the
+  //    server stages it on disk and Python reads the staged path. Saves go
+  //    the other way: Python stages the file, one-time download token.
+  // ---------------------------------------------------------------------
+  function pickFileViaBrowserInput(accept) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = accept || '';
+      input.style.display = 'none';
+      document.body.appendChild(input);
+      const cleanup = () => { if (input.parentNode) input.remove(); };
+      input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        cleanup();
+        resolve(file || null);
+      }, { once: true });
+      input.addEventListener('cancel', () => {
+        cleanup();
+        resolve(null);
+      }, { once: true });
+      input.click();
+    });
+  }
+
+  async function uploadPickedFile(file) {
+    const res = await fetch('/api/files/upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        'X-Matn-Request': '1',
+        'X-Filename': encodeURIComponent(file.name || 'upload.bin'),
+      },
+      body: file,
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_e) { data = null; }
+    if (!res.ok || !data || !data.ok) {
+      throw makeBridgeError(data, 'تعذّر تسليم الملف إلى محرك Python');
+    }
+    return { source_path: data.path, filename: data.filename || file.name, bytes: data.bytes };
+  }
+
+  async function pickOpenFile(opts) {
+    const o = opts || {};
+    const qtObj = await detectQtBridge();
+    if (qtObj && typeof qtObj.pickOpenFile === 'function') {
+      const path = await new Promise((resolve) => {
+        try {
+          qtObj.pickOpenFile(o.caption || '', o.filter || '', (p) => resolve(typeof p === 'string' ? p : ''));
+        } catch (_err) {
+          resolve('');
+        }
+      });
+      if (!path) return null;
+      return { source_path: path, filename: String(path).split(/[\\/]/).pop() || path };
+    }
+    const file = await pickFileViaBrowserInput(o.accept || '');
+    if (!file) return null;
+    return uploadPickedFile(file);
+  }
+
+  async function pickSaveFile(opts) {
+    const o = opts || {};
+    const qtObj = await detectQtBridge();
+    if (qtObj && typeof qtObj.pickSaveFile === 'function') {
+      const path = await new Promise((resolve) => {
+        try {
+          qtObj.pickSaveFile(o.suggestedName || '', o.filter || '', (p) => resolve(typeof p === 'string' ? p : ''));
+        } catch (_err) {
+          resolve('');
+        }
+      });
+      return path || null;
+    }
+    // HTTP transport: no local path exists — the engine stages the file and
+    // triggerStagedDownload() delivers it as a browser download.
+    return '';
+  }
+
+  async function triggerStagedDownload(stagedRel) {
+    if (!stagedRel || isQt()) return;
+    const res = await fetch('/api/files/prepare-download', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ rel: stagedRel }),
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_e) { data = null; }
+    if (!res.ok || !data || !data.ok || !data.token) {
+      throw makeBridgeError(data, 'تعذّر تجهيز تنزيل الملف');
+    }
+    const a = document.createElement('a');
+    a.href = `/api/files/download/${encodeURIComponent(data.token)}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function saveGeneratedFile(generatedId) {
+    const id = Number(generatedId);
+    if (isQt()) {
+      const info = await call('get_generated_file_location', { generated_id: id });
+      const dest = await pickSaveFile({
+        suggestedName: (info && info.original_name) || 'document.docx',
+        filter: 'مستندات (*.docx *.pdf)',
+      });
+      if (!dest) return { cancelled: true };
+      return call('save_generated_file', { generated_id: id, dest_path: dest });
+    }
+    const res = await call('save_generated_file', { generated_id: id });
+    await triggerStagedDownload(res && res.staged_rel);
+    return res;
+  }
+
   g.CE = {
     call,
     transportLabel,
     isQt,
+    pickOpenFile,
+    pickSaveFile,
+    triggerStagedDownload,
+    saveGeneratedFile,
     authStatus,
     setupAuth,
     loginAuth,

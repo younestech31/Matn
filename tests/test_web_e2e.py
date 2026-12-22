@@ -5,7 +5,7 @@ Covers:
   2. Office identity save & vault security status inspection.
   3. Creating a depot + party binding.
   4. Draft authoring with variables & tafqeet for amount, date, area, number, and year_letters.
-  5. Confirming web/dist/index.html maps year_letters -> 'year' (regression guard).
+  5. Confirming tafqeet kinds come from Python segments, never a JS mapping.
   6. Working-copy DOCX export (valid OOXML zip), signing date, approval & draft freeze.
   7. Acte indexing and official DOCX export.
   8. Backup creation & restore verification into a separate temporary directory.
@@ -81,10 +81,13 @@ def _assert_valid_docx(raw: bytes) -> None:
 
 
 class UnifiedWebE2ETest(unittest.TestCase):
-    def test_web_dist_maps_year_letters_to_year_kind(self) -> None:
+    def test_web_dist_uses_python_tafqeet_kinds_not_js_mapping(self) -> None:
         html = WEB_DIST.read_text("utf-8")
-        self.assertIn("if (name === 'year_letters') return 'year';", html)
-        self.assertNotIn("'date_words_with_digits', 'year_letters'].includes(name)) return 'date'", html)
+        # The UI renders Python-supplied segment kinds verbatim...
+        self.assertIn("seg.tafqeet_kind", html)
+        # ...and contains no JS filter->kind classification of its own.
+        self.assertNotIn("name === 'year_letters') return 'year'", html)
+        self.assertNotIn("tafqeetKindForFilter", html)
 
     def test_full_single_office_workflow_over_http_bridge(self) -> None:
         port = _free_port()
@@ -101,6 +104,7 @@ class UnifiedWebE2ETest(unittest.TestCase):
             env["MATN_AUTO_VAULT"] = "0"
             env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
             env["CE_KDF_ITERATIONS"] = "1200"
+            env["MATN_WORKING_DIR"] = str(pathlib.Path(td) / "wc")
 
             proc = subprocess.Popen(
                 ["node", "tests/web_e2e_server.js"],
@@ -208,6 +212,16 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 self.assertEqual(rpc("tafqeet", kind="number", value="125")["text"], "مائة وخمسة وعشرون (125)")
                 self.assertIn("2026-03-04", rpc("tafqeet", kind="date", value="2026-03-04")["text"])
 
+                # Python segments classify every tafqeet filter for the UI.
+                detail = rpc("depot_detail", depot_id=depot_id)
+                seg_kinds = {
+                    seg.get("tafqeet_kind")
+                    for clause in detail["clauses"]
+                    for seg in clause.get("segments", [])
+                    if seg.get("type") == "variable"
+                }
+                self.assertTrue({"amount", "area", "number", "date", "year"} <= seg_kinds, seg_kinds)
+
                 preview = rpc("preview_draft_text", depot_id=depot_id)
                 self.assertIn("ألفان وستة وعشرون (2026)", json.dumps(preview, ensure_ascii=False))
 
@@ -244,7 +258,11 @@ class UnifiedWebE2ETest(unittest.TestCase):
 
                 # 8. Backup & restore verification into a separate temp directory.
                 backup = rpc("backup_create")
-                restored = rpc("backup_restore_check", content_b64=backup["content_b64"])
+                self.assertNotIn("content_b64", backup)
+                restored = rpc(
+                    "backup_restore_check",
+                    source_path=str(pathlib.Path(data_dir, backup["staged_rel"])),
+                )
                 self.assertTrue(restored["ok"], restored)
                 report = restored["report"]
                 counts = report.get("counts", {})

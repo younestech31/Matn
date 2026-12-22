@@ -95,11 +95,17 @@ class DraftServiceMixin:
                 "occurrences": var.occurrences,
                 "clauses": var.clauses,
             })
+        values_by_name = {v["name"]: v.get("value", "") for v in variables}
         return {
             "depot": depot,
             "acte": acte,
             "draft": draft,
-            "clauses": [c.as_dict() for c in doc.clauses],
+            # Segments are Python-parsed presentation structure: the UI renders
+            # them verbatim and never re-parses [name|filter] syntax itself.
+            "clauses": [
+                {**c.as_dict(), "segments": authoring.body_segments(c.body, values_by_name)}
+                for c in doc.clauses
+            ],
             "variables": variables,
             "warnings": doc.warnings,
             "excluded": self.exclusions(depot_id),
@@ -327,6 +333,7 @@ class DraftServiceMixin:
                 "up_to_date": False,
                 "stale": False,
                 "status": "not_created",
+                "orphaned": False,
                 "externally_modified": False,
                 "exists_on_disk": False,
                 "filename": working_copies.working_filename(template_key),
@@ -367,6 +374,25 @@ class DraftServiceMixin:
             except working_copies.WorkingCopyPathError:
                 abs_path_str = ""
 
+        # Orphan detection: no DB record, but a file already sits at the exact
+        # path the engine would write to. It must be reported (and protected by
+        # atomic_write's orphan rule), never treated as "no working copy yet".
+        orphaned = False
+        if not record and not (draft.get("working_copy_docx_sha") or ""):
+            try:
+                orphan_rel = self._working_copy_rel_path(self.depot(depot_id), template_key)
+                orphan_abs = working_copies.resolve_safe_path(root, orphan_rel)
+                if orphan_abs.is_file():
+                    orphaned = True
+                    rel_path = orphan_rel
+                    abs_path_str = str(orphan_abs)
+                    exists_on_disk = True
+                    file_bytes = orphan_abs.stat().st_size
+                    disk_sha = working_copies.file_sha256(orphan_abs)
+                    externally_modified = True
+            except (working_copies.WorkingCopyPathError, EngineError, KeyError, TypeError, ValueError):
+                orphaned = False
+
         # Fall back to recorded_fp for legacy DBs upgraded from v6 without a local record yet
         effective_fp = (record.get("draft_fingerprint") if record else "") or recorded_fp
         downloaded = bool(record or recorded_fp)
@@ -378,7 +404,13 @@ class DraftServiceMixin:
         )
         stale = bool(effective_fp and effective_fp != current_fp)
 
-        if not downloaded:
+        if orphaned:
+            status = "orphaned"
+            reason = (
+                "يوجد ملف في مسار نسخة العمل المتوقع دون سجل مقابل في قاعدة البيانات "
+                "(ملف يتيم) — لن يُستبدل تلقائيًا؛ قارنه ثم اختر الاحتفاظ بنسخة خارجية والتحديث"
+            )
+        elif not downloaded:
             status = "not_created"
             reason = "لم تُنشأ نسخة العمل للمراجعة بعد — أنشئ نسخة العمل أولًا"
         elif externally_modified:
@@ -411,6 +443,7 @@ class DraftServiceMixin:
             "up_to_date": up_to_date,
             "stale": stale,
             "status": status,
+            "orphaned": orphaned,
             "externally_modified": externally_modified,
             "exists_on_disk": exists_on_disk,
             "filename": working_copies.working_filename(template_key),
@@ -531,8 +564,63 @@ class DraftServiceMixin:
                     "report": report.summary(),
                 }
 
-        # Atomic write with external-edit and locked-file protection
-        expected_sha = existing["file_sha256"] if existing else ""
+        # Adoption path: no DB record, but the file on disk is byte-identical
+        # to what the engine would write now. Adopting it loses nothing (the
+        # bytes are exactly the current rendering) and repairs the missing
+        # record instead of tripping the orphan rule. Any *different* orphan
+        # content still goes through atomic_write's protection below.
+        if not existing and target.is_file():
+            if working_copies.file_sha256(target) == payload_sha:
+                downloaded_at = utcnow()
+                record = self.working_copies.upsert(
+                    depot_id,
+                    template_key,
+                    revision_no=int(draft.get("revision_no") or 1),
+                    rel_path=rel_path,
+                    file_sha256=payload_sha,
+                    draft_fingerprint=fp,
+                    file_bytes=target.stat().st_size,
+                    status="up_to_date",
+                    generated_at=downloaded_at,
+                )
+                self.brouillons.record_working_copy(
+                    draft["id"], fp, payload_sha, downloaded_at
+                )
+                self.audit.append(
+                    actor,
+                    "draft.working_copy.adopted",
+                    "brouillon",
+                    draft["id"],
+                    f"{template_key} rev={draft.get('revision_no', 1)} fp={fp[:16]} sha256={payload_sha[:16]}",
+                    "REQ-VER-01",
+                )
+                return {
+                    "id": record["id"],
+                    "action": "adopted",
+                    "idempotent": True,
+                    "template_key": template_key,
+                    "filename": working_copies.working_filename(template_key),
+                    "rel_path": rel_path,
+                    "abs_path": str(target),
+                    "bytes": target.stat().st_size,
+                    "sha256": payload_sha,
+                    "doc_type": f"working_{template_key}",
+                    "mode": "working",
+                    "working_copy_fingerprint": fp,
+                    "working_copy_at": downloaded_at,
+                    "up_to_date": True,
+                    "frozen": False,
+                    "status": "up_to_date",
+                    "report": report.summary(),
+                }
+
+        # Atomic write with external-edit and locked-file protection.
+        # Legacy DBs upgraded from v6 may hold the last written SHA-256 on the
+        # draft row without a working_copy record yet — honor it as the
+        # expected hash; with neither record, atomic_write applies the orphan
+        # rule (refuses to overwrite an unrecorded file unless the caller
+        # explicitly chose backup_external).
+        expected_sha = (existing["file_sha256"] if existing else "") or (draft.get("working_copy_docx_sha") or "")
         try:
             write_res = working_copies.atomic_write(
                 root,

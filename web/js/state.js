@@ -20,7 +20,6 @@
     receptionFilter: { query: '', state: '', only_missing: false },
     modelsFilter: { query: '', type_label: '' },
     settingsAnchor: null,
-    attachTarget: null,
     alignOptions: ['right', 'justify', 'center', 'left'],
     security: null,
     selectedPolicyType: '',

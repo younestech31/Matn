@@ -78,9 +78,8 @@
     </div>
 
     <dialog id="dlg" aria-labelledby="dialogTitle"><div id="dialogContent"></div></dialog>
-    <input type="file" id="ceAttachInput" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" hidden />
-    <input type="file" id="ceDocxImportInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
-    <input type="file" id="ceBackupVerifyInput" accept=".zip,.ceb,application/zip" hidden />
+    <!-- No hidden file inputs: native file dialogs are owned by bridge.js
+         (Qt QFileDialog on desktop, a transient browser picker over HTTP). -->
     <div id="toaster" aria-live="polite"></div>
     <script>/*SCRIPTS*/</script>
   </body>

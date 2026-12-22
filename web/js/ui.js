@@ -83,35 +83,9 @@
     if (dlg && dlg.open) dlg.close();
   }
 
-  function downloadBase64(b64, filename, mime) {
-    const bin = atob(b64);
-    const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    const blob = new Blob([arr], { type: mime || 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename || 'document.docx';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-      a.remove();
-    }, 500);
-  }
-
-  function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        const idx = res.indexOf(',');
-        resolve(idx >= 0 ? res.slice(idx + 1) : res);
-      };
-      reader.onerror = () => reject(reader.error || new Error('تعذّرت قراءة الملف'));
-      reader.readAsDataURL(file);
-    });
-  }
+  // NOTE: no file reading/downloading helpers live here by design. File
+  // bytes are the Python engine's domain — see CE.pickOpenFile /
+  // CE.pickSaveFile / CE.saveGeneratedFile in bridge.js (ARCHITECTURE-BOUNDARIES).
 
   g.UI = {
     esc,
@@ -123,7 +97,5 @@
     openModal,
     setModalError,
     closeModal,
-    downloadBase64,
-    fileToBase64,
   };
 })(globalThis);

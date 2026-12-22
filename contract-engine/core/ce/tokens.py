@@ -185,6 +185,32 @@ class MergeContext:
 # --------------------------------------------------------------------------- #
 # filters
 # --------------------------------------------------------------------------- #
+#: Single source of truth mapping each tafqeet filter name to the UI "kind"
+#: the editor needs (to ask the engine for a live words+digits preview).
+#: The web UI must never re-derive this classification — Python owns the
+#: contract syntax, so this table lives next to ``apply_filter`` below.
+TAFQEET_KINDS: dict[str, str] = {
+    "letters": "amount",
+    "amount_letters": "amount",
+    "amount_words_with_digits": "amount",
+    "date_ar": "date",
+    "date_letters": "date",
+    "date_words_with_digits": "date",
+    "year_letters": "year",
+    "area": "area",
+    "area_letters": "area",
+    "area_words_with_digits": "area",
+    "number_letters": "number",
+    "number_words_with_digits": "number",
+}
+
+
+def tafqeet_kind_for_filter(spec: str) -> str:
+    """Return the tafqeet kind (amount/date/year/area/number) for a filter spec, or ``""``."""
+    kind = str(spec or "").split("=", 1)[0].strip()
+    return TAFQEET_KINDS.get(kind, "")
+
+
 def apply_filter(value: Any, spec: str) -> str:
     """Apply one filter to a value.
 

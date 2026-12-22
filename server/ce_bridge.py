@@ -16,6 +16,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import uuid
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -43,7 +44,11 @@ from ce.service import Engine, EngineError  # noqa: E402
 ALLOWED_CE_METHODS = frozenset(json.loads((HERE / "ce_methods.json").read_text("utf-8")))
 
 API_VERSION = "1.0"
-MAX_REQUEST_BYTES = 16 * 1024 * 1024  # 16 MiB cap for JSON-RPC payloads (incl. base64 DOCX/backup)
+MAX_REQUEST_BYTES = 16 * 1024 * 1024  # 16 MiB cap for JSON-RPC payloads (legacy base64 params only)
+#: Hard cap for files read/written by *path* (the supported UI flow). Reading a
+#: file directly in Python avoids the ~33% Base64 inflation and the JSON cap,
+#: so scanned PDFs and large backups are bounded by this limit instead.
+MAX_FILE_BYTES = 64 * 1024 * 1024
 
 ERROR_INVALID_REQUEST = "INVALID_REQUEST"
 ERROR_PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
@@ -133,6 +138,15 @@ def _plain(obj: Any) -> Any:
     return obj
 
 
+def _file_sha256(path: pathlib.Path) -> str:
+    """Streamed SHA-256 (never loads a whole backup/file into memory)."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 class BridgeDispatcher:
     """Explicit allowlisted JSON dispatcher over one Engine instance."""
 
@@ -142,9 +156,26 @@ class BridgeDispatcher:
         demo_mode: bool | None = None,
         *,
         auto_vault: bool | None = None,
+        file_roots: list[pathlib.Path | str] | None = None,
     ) -> None:
         self.data_dir = pathlib.Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        # Path-based file I/O policy:
+        #  * Desktop (QWebChannel, file_roots=None): the user picked the path in
+        #    a native Qt dialog on the GUI thread, so any absolute path the
+        #    office user chose is legitimate input/output.
+        #  * HTTP preview (stdio bridge behind server.js): file_roots restricts
+        #    source/destination paths to server-staged directories
+        #    (<data_dir>/uploads and <data_dir>/downloads) so a session token
+        #    can never turn into arbitrary local file read/write.
+        self.file_roots: tuple[pathlib.Path, ...] | None = (
+            None if file_roots is None
+            else tuple(pathlib.Path(r).expanduser().resolve() for r in file_roots)
+        )
+        self.uploads_dir = self.data_dir / "uploads"
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.downloads_dir = self.data_dir / "downloads"
+        self.downloads_dir.mkdir(parents=True, exist_ok=True)
         if demo_mode is None:
             demo_mode = os.environ.get("MATN_DEMO_MODE", "0").strip().lower() in ("1", "true", "yes")
         self.demo_mode = bool(demo_mode)
@@ -187,6 +218,102 @@ class BridgeDispatcher:
 
     def close(self) -> None:
         self.engine.close()
+
+    # ------------------------------------------------------------ path-based file I/O
+    def _checked_path(self, raw: str, *, write: bool = False) -> pathlib.Path:
+        """Resolve a caller-supplied absolute path and enforce the roots policy."""
+        text = str(raw or "").strip()
+        if not text:
+            raise EngineError("مسار الملف مطلوب")
+        path = pathlib.Path(text).expanduser()
+        if not path.is_absolute():
+            raise EngineError("مسار الملف يجب أن يكون مطلقًا (يُنتقى من حوار نظام التشغيل)")
+        resolved = path.resolve()
+        if self.file_roots is not None and not any(
+            resolved == root or resolved.is_relative_to(root) for root in self.file_roots
+        ):
+            raise EngineError("مسار الملف خارج المجلدات المسموحة لهذه الجلسة")
+        if write:
+            if resolved.is_dir():
+                raise EngineError("مسار الحفظ يشير إلى مجلد لا ملف")
+        elif not resolved.is_file():
+            raise EngineError(f"الملف غير موجود: {resolved.name}")
+        return resolved
+
+    def _read_source_file(self, raw: str) -> tuple[bytes, pathlib.Path]:
+        """Read a picked/staged file in Python (never via the web UI).
+
+        Staged HTTP uploads (under ``<data_dir>/uploads``) are deleted after
+        the read so they do not accumulate; user files picked on the desktop
+        are never deleted.
+        """
+        path = self._checked_path(raw)
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise EngineError(
+                f"حجم الملف يتجاوز الحد الأقصى المسموح ({MAX_FILE_BYTES // (1024 * 1024)} MiB)"
+            )
+        data = path.read_bytes()
+        try:
+            if path.is_relative_to(self.uploads_dir.resolve()):
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return data, path
+
+    def _payload_from(self, *, source_path: str = "", content_b64: str = "") -> tuple[bytes, str]:
+        """Return (bytes, display filename) from a path or a legacy base64 param."""
+        if source_path:
+            data, path = self._read_source_file(source_path)
+            return data, path.name
+        if content_b64:
+            return base64.b64decode(str(content_b64).encode("ascii"), validate=True), ""
+        raise EngineError("مصدر الملف مطلوب: امسح/اختر ملفًا أولًا (مسار ملف من حوار النظام)")
+
+    def _staged_dest(self, filename: str) -> tuple[pathlib.Path, str]:
+        """Destination inside the HTTP downloads staging dir + its data-relative path."""
+        safe = pathlib.Path(str(filename or "document.bin")).name or "document.bin"
+        subdir = self.downloads_dir / uuid.uuid4().hex
+        subdir.mkdir(parents=True, exist_ok=True)
+        dest = subdir / safe
+        # POSIX separators in the wire format: consumers (server.js
+        # path.resolve, tests) must not depend on the host OS separator —
+        # on Windows str(Path) would yield backslashes.
+        return dest, dest.relative_to(self.data_dir).as_posix()
+
+    def _write_dest_file(self, data: bytes, dest_path: str, filename: str) -> dict[str, Any]:
+        """Write ``data`` to a picked destination, or stage it for HTTP download."""
+        if len(data) > MAX_FILE_BYTES:
+            raise EngineError(
+                f"حجم الملف يتجاوز الحد الأقصى المسموح ({MAX_FILE_BYTES // (1024 * 1024)} MiB)"
+            )
+        sha = hashlib.sha256(data).hexdigest()
+        if dest_path:
+            dest = self._checked_path(dest_path, write=True)
+        else:
+            dest, staged_rel = self._staged_dest(filename)
+            dest.write_bytes(data)
+            return {
+                "saved": False, "filename": dest.name, "bytes": len(data),
+                "sha256": sha, "staged_rel": staged_rel,
+            }
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return {
+            "saved": True, "filename": dest.name, "bytes": len(data),
+            "sha256": sha, "abs_path": str(dest),
+        }
+
+    def _dest_for_write(self, dest_path: str, filename: str) -> tuple[pathlib.Path, str]:
+        """Choose a write destination: picked path or a staged downloads file."""
+        if dest_path:
+            return self._checked_path(dest_path, write=True), ""
+        dest, staged_rel = self._staged_dest(filename)
+        return dest, staged_rel
 
     def _require_draft(self, depot_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
         depot = self.engine.depot(int(depot_id))
@@ -286,6 +413,7 @@ class BridgeDispatcher:
             "contract": {
                 "api_version": API_VERSION,
                 "max_request_bytes": MAX_REQUEST_BYTES,
+                "max_file_bytes": MAX_FILE_BYTES,
                 "methods_count": len(ALLOWED_CE_METHODS),
                 "error_codes": list(ERROR_CODES),
             },
@@ -357,11 +485,15 @@ class BridgeDispatcher:
         return self.op_depot_detail(depot_id=int(depot_id))
 
     def op_attach_document(
-        self, depot_id: int, label: str, filename: str, content_b64: str, mime: str = ""
+        self, depot_id: int, label: str, filename: str = "", content_b64: str = "",
+        mime: str = "", source_path: str = "",
     ) -> dict[str, Any]:
-        payload = base64.b64decode(content_b64.encode("ascii"), validate=True)
+        # Supported UI flow: source_path picked via a native dialog / staged
+        # upload and read here in Python. content_b64 remains only as a legacy
+        # parameter for non-UI API/tests callers (capped by MAX_REQUEST_BYTES).
+        payload, picked_name = self._payload_from(source_path=source_path, content_b64=content_b64)
         res = self.engine.attach_document(
-            int(depot_id), str(label), str(filename), payload, mime=str(mime or "")
+            int(depot_id), str(label), str(filename or picked_name), payload, mime=str(mime or "")
         )
         return {"attachment": res, "view": self.op_depot_detail(depot_id=int(depot_id))}
 
@@ -734,13 +866,38 @@ class BridgeDispatcher:
         return {"view": self.op_depot_detail(depot_id=int(depot_id))}
 
     # ------------------------------------------------------------ Batch 4: DOCX import, templates, clauses, backup
-    def op_docx_import_preview(self, filename: str, content_b64: str, depot_id: int | None = None) -> dict[str, Any]:
-        payload = base64.b64decode(content_b64.encode("ascii"), validate=True)
+    def op_docx_import_preview(
+        self, filename: str = "", content_b64: str = "", depot_id: int | None = None,
+        source_path: str = "",
+    ) -> dict[str, Any]:
+        payload, picked_name = self._payload_from(source_path=source_path, content_b64=content_b64)
         current_md = ""
         if depot_id is not None:
             draft = self.engine.brouillons.by_depot(int(depot_id))
             current_md = draft["markdown"] if draft else ""
-        return docx_import.parse_docx(payload, filename=str(filename), current_markdown=current_md)
+        return docx_import.parse_docx(
+            payload, filename=str(filename or picked_name), current_markdown=current_md
+        )
+
+    def op_markdown_stats(self, markdown: str = "") -> dict[str, Any]:
+        """Clause/variable counts for the modele editor — parsed in Python only."""
+        doc = authoring.parse(str(markdown or ""))
+        return {
+            "clause_count": len(doc.clauses),
+            "variable_count": len(doc.variables),
+            "variables": [v.name for v in doc.variables],
+        }
+
+    def op_activate_license_file(self, source_path: str = "", public_key_b64: str = "") -> dict[str, Any]:
+        """Activate a license picked from disk; Python reads and validates the file."""
+        data, _picked = self._read_source_file(source_path)
+        if len(data) > 1024 * 1024:
+            raise EngineError("ملف الترخيص يتجاوز الحجم الأقصى (1 MiB)")
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise EngineError("محتوى ملف الترخيص ليس نصًا UTF-8 صالحًا") from exc
+        return self.op_activate_license(content, public_key_b64=public_key_b64)
 
     def op_docx_import_apply(self, depot_id: int, markdown: str, filename: str = "import.docx") -> dict[str, Any]:
         self.engine.save_draft(int(depot_id), str(markdown), reason=f"استيراد Word: {filename}")
@@ -787,23 +944,63 @@ class BridgeDispatcher:
     def op_search_clauses(self, query: str = "", limit: int = 40) -> dict[str, Any]:
         return {"rows": self.engine.search_clauses(str(query), limit=int(limit))}
 
-    def op_backup_create(self) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory() as td:
-            dest = pathlib.Path(td) / "matn-backup.ceb"
-            info = self.engine.backup(dest, dest_is_zip=False)
-            data = dest.read_bytes()
-            encrypted = bool(info["encrypted"])
-            return {
-                "filename": "matn-contract-engine-backup.ceb" if encrypted else "matn-contract-engine-backup.zip",
-                "mime": "application/octet-stream" if encrypted else "application/zip",
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "info": info,
-                "content_b64": base64.b64encode(data).decode("ascii"),
-            }
+    def op_backup_create(
+        self, dest_path: str = "", include_content_b64: bool = False
+    ) -> dict[str, Any]:
+        """Create a backup directly at a picked destination (or staged for HTTP).
 
-    def op_backup_verify(self, content_b64: str, passphrase: str = "") -> dict[str, Any]:
+        The engine writes the file itself; bytes are only returned base64-encoded
+        when a legacy caller explicitly asks via ``include_content_b64``.
+        """
+        # Predictable suggested name; the engine decides encrypted vs plain ZIP.
+        dest, staged_rel = self._dest_for_write(dest_path, "matn-contract-engine-backup.ceb")
+        info = self.engine.backup(dest, dest_is_zip=False)
+        encrypted = bool(info["encrypted"])
+        if not dest_path and not encrypted:
+            # Staged name should carry the real extension for the browser save.
+            staged = dest.with_name("matn-contract-engine-backup.zip")
+            dest.replace(staged)
+            dest = staged
+            staged_rel = dest.relative_to(self.data_dir).as_posix()
+        data_len = dest.stat().st_size
+        sha = _file_sha256(dest)
+        result: dict[str, Any] = {
+            "filename": dest.name,
+            "mime": "application/octet-stream" if encrypted else "application/zip",
+            "bytes": data_len,
+            "sha256": sha,
+            "info": info,
+            "saved": bool(dest_path),
+        }
+        if dest_path:
+            result["abs_path"] = str(dest)
+        else:
+            result["staged_rel"] = staged_rel
+        if include_content_b64:
+            if data_len > MAX_FILE_BYTES:
+                raise EngineError("حجم النسخة يتجاوز حد الإرجاع المضمّن (content_b64)")
+            result["content_b64"] = base64.b64encode(dest.read_bytes()).decode("ascii")
+        return result
+
+    def op_backup_verify(
+        self, content_b64: str = "", passphrase: str = "", source_path: str = ""
+    ) -> dict[str, Any]:
         """Verify hashes, membership and database integrity using the same safe restore path."""
+        if source_path:
+            src = self._checked_path(source_path)
+            staged_cleanup = src.is_relative_to(self.uploads_dir.resolve())
+            try:
+                raw_len = src.stat().st_size
+                sha = _file_sha256(src)
+                with tempfile.TemporaryDirectory() as td:
+                    report = self.engine.restore_backup(
+                        src, pathlib.Path(td) / "restored", passphrase=passphrase or None
+                    )
+                return {"ok": True, "bytes": raw_len, "sha256": sha,
+                        "entries": report["files"] + 1, "report": report}
+            finally:
+                if staged_cleanup:
+                    src.unlink(missing_ok=True)
         raw = base64.b64decode(content_b64.encode("ascii"), validate=True)
         with tempfile.TemporaryDirectory() as td:
             src = pathlib.Path(td) / "upload.ceb"
@@ -813,18 +1010,27 @@ class BridgeDispatcher:
             return {"ok": True, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
                     "entries": report["files"] + 1, "report": report}
 
-    def op_audit_export(self, depot_id: int | None = None) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory() as td:
-            dest = pathlib.Path(td) / "audit.json"
-            self.engine.export_audit(dest, depot_id=int(depot_id) if depot_id else None)
-            data = dest.read_bytes()
-            return {
-                "filename": "matn-audit-export.json",
-                "mime": "application/json",
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "content_b64": base64.b64encode(data).decode("ascii"),
-            }
+    def op_audit_export(
+        self, depot_id: int | None = None, dest_path: str = "", include_content_b64: bool = False
+    ) -> dict[str, Any]:
+        dest, staged_rel = self._dest_for_write(dest_path, "matn-audit-export.json")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self.engine.export_audit(dest, depot_id=int(depot_id) if depot_id else None)
+        data = dest.read_bytes()
+        result: dict[str, Any] = {
+            "filename": dest.name,
+            "mime": "application/json",
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "saved": bool(dest_path),
+        }
+        if dest_path:
+            result["abs_path"] = str(dest)
+        else:
+            result["staged_rel"] = staged_rel
+        if include_content_b64:
+            result["content_b64"] = base64.b64encode(data).decode("ascii")
+        return result
 
     # ------------------------------------------------------------ lifecycle, working copy, signing dates & approval
     def op_advance(self, depot_id: int, target: str, force: bool = False, reason: str = "") -> dict[str, Any]:
@@ -923,8 +1129,16 @@ class BridgeDispatcher:
     def op_delivery_receipt(self, depot_id: int, delivery_id: int, as_pdf: bool = False) -> dict[str, Any]:
         res = self.engine.delivery_receipt(int(depot_id), int(delivery_id), as_pdf=bool(as_pdf))
         file_id = res.get("id") or res.get("file_id")
-        dl = self.op_download_file(int(file_id)) if file_id else None
-        return {"receipt": res, "download": dl, "view": self.op_depot_detail(depot_id=int(depot_id))}
+        filename = ""
+        if file_id:
+            row = self.engine.files.get(int(file_id))
+            filename = (row.get("original_name") if row else "") or ""
+        # No embedded bytes: the UI saves the generated file via
+        # save_generated_file to a path it picks (native dialog / staged HTTP).
+        return {
+            "receipt": res, "file_id": file_id, "filename": filename, "download": None,
+            "view": self.op_depot_detail(depot_id=int(depot_id)),
+        }
 
     def op_receipt_history(self, depot_id: int, delivery_id: int) -> dict[str, Any]:
         return {"rows": self.engine.receipt_history(int(depot_id), int(delivery_id))}
@@ -933,6 +1147,21 @@ class BridgeDispatcher:
         rep = self.engine.template_report_for_depot(int(depot_id), str(template_key))
         rep.pop("_used", None)
         return rep
+
+    def op_save_generated_file(self, generated_id: int, dest_path: str = "") -> dict[str, Any]:
+        """Copy a vault-stored generated file to a picked destination (or stage it).
+
+        This is the supported UI export path: Python writes the bytes to the
+        exact path chosen in the native save dialog — no base64 round-trip.
+        """
+        row = self.engine.files.get(int(generated_id))
+        if not row:
+            raise EngineError("ملف غير موجود")
+        filename = row["original_name"] or f"{row['uuid']}.docx"
+        data = self.engine.open_file_bytes(int(generated_id))
+        result = self._write_dest_file(data, dest_path, filename)
+        result.update({"id": row["id"], "generated_id": row["id"], "sha256": row["sha256"]})
+        return result
 
     def op_download_file(self, generated_id: int) -> dict[str, Any]:
         row = self.engine.files.get(int(generated_id))
@@ -1045,8 +1274,22 @@ class BridgeDispatcher:
     def op_drafts_ready(self) -> dict[str, Any]:
         return {"rows": self.engine.drafts_ready()}
 
-    def op_backup_restore_check(self, content_b64: str, passphrase: str = "") -> dict[str, Any]:
+    def op_backup_restore_check(
+        self, content_b64: str = "", passphrase: str = "", source_path: str = ""
+    ) -> dict[str, Any]:
         """Safely test full restore integrity in an isolated temp folder without overwriting the active DB."""
+        if source_path:
+            src = self._checked_path(source_path)
+            staged_cleanup = src.is_relative_to(self.uploads_dir.resolve())
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    report = self.engine.restore_backup(
+                        src, pathlib.Path(td) / "restored", passphrase=passphrase or None
+                    )
+                return {"ok": True, "report": report}
+            finally:
+                if staged_cleanup:
+                    src.unlink(missing_ok=True)
         raw = base64.b64decode(content_b64.encode("ascii"), validate=True)
         with tempfile.TemporaryDirectory() as td:
             src = pathlib.Path(td) / "backup.ceb"
@@ -1128,12 +1371,32 @@ class BridgeDispatcher:
             public_key_b64=self._checked_license_key(public_key_b64),
         )
 
-    def op_deactivate_license(self, public_key_b64: str = "") -> dict[str, Any]:
-        return self.engine.deactivate_license(public_key_b64=self._checked_license_key(public_key_b64))
+    def op_deactivate_license(self, public_key_b64: str = "", dest_path: str = "") -> dict[str, Any]:
+        """Deactivate and write the transfer receipt JSON to the picked path.
+
+        The UI picks the save destination *before* calling (so cancelling the
+        dialog never deactivates anything); Python writes the receipt file.
+        """
+        res = self.engine.deactivate_license(public_key_b64=self._checked_license_key(public_key_b64))
+        receipt = res.get("transfer_receipt") if isinstance(res, dict) else None
+        result: dict[str, Any] = dict(res) if isinstance(res, dict) else {"result": res}
+        if receipt:
+            license_id = str(receipt.get("license_id") or "device")
+            payload = (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            result["receipt_file"] = self._write_dest_file(
+                payload, dest_path, f"matn-transfer-receipt-{license_id}.json"
+            )
+        return result
 
 
 def _serve_stdio(data_dir: pathlib.Path, demo_mode: bool = False) -> None:
-    dispatcher = BridgeDispatcher(data_dir, demo_mode=demo_mode)
+    # HTTP preview transport: paths are confined to the server-staged uploads
+    # and downloads directories (the desktop QWebChannel transport is not).
+    dispatcher = BridgeDispatcher(
+        data_dir,
+        demo_mode=demo_mode,
+        file_roots=[data_dir / "uploads", data_dir / "downloads"],
+    )
     sys.stdout.write(json.dumps({
         "ready": True,
         "api_version": API_VERSION,

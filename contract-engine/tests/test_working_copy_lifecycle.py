@@ -102,3 +102,63 @@ def test_path_traversal_and_symlink_escape_rejected(tmp_path: pathlib.Path) -> N
 
     with pytest.raises(EngineError, match="معطّل"):
         CleanupProbe().cleanup_legacy_working_files(dry_run=False, confirmed=True)
+
+
+def test_orphan_file_without_record_is_never_silently_overwritten(tmp_path: pathlib.Path) -> None:
+    """A file at the expected path with NO engine record must be preserved.
+
+    Covers the review finding: expected_existing_sha256="" (no DB record)
+    previously skipped the external-edit check entirely, so an orphan file
+    could be replaced without any decision.
+    """
+    root = tmp_path / "working"
+    rel = working_copies.build_rel_path(2026, 128, "acte")
+    target = working_copies.resolve_safe_path(root, rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    orphan_bytes = b"PK\x03\x04orphan-from-previous-install"
+    target.write_bytes(orphan_bytes)
+
+    with pytest.raises(working_copies.WorkingCopyOrphanedError) as excinfo:
+        working_copies.atomic_write(root, rel, b"PK\x03\x04engine-new")
+    assert excinfo.value.disk_sha256 == sha256_hex(orphan_bytes)
+    assert excinfo.value.expected_sha256 == ""
+    # Orphan file preserved byte-for-byte, and no backup was forced either.
+    assert target.read_bytes() == orphan_bytes
+    assert list(target.parent.glob("*نسخة_خارجية*")) == []
+
+    # The explicit preservation decision keeps a durable backup, then writes.
+    res = working_copies.atomic_write(
+        root, rel, b"PK\x03\x04engine-new", backup_external=True
+    )
+    assert res.backup_path
+    assert pathlib.Path(res.backup_path).read_bytes() == orphan_bytes
+    assert target.read_bytes() == b"PK\x03\x04engine-new"
+
+
+def test_engine_refuses_orphan_working_copy_then_preserves_it(tmp_path: pathlib.Path, demo) -> None:
+    """End-to-end: orphan at the computed path blocks first generation."""
+    engine, depot_id, _acte = demo
+    engine.start_draft(depot_id, markdown="# بند\nالمبلغ [المبلغ].")
+    engine.set_variable(depot_id, "المبلغ", "100")
+    engine.settings.set("working_copy.root_dir", str(tmp_path / "wc-root"))
+    root = engine.working_copy_root()
+    rel = engine._working_copy_rel_path(engine.depot(depot_id), "acte")
+    target = working_copies.resolve_safe_path(root, rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"PK\x03\x04orphan-bytes")
+
+    status = engine.working_copy_status(depot_id)
+    assert status["status"] == "orphaned"
+    assert status["orphaned"] is True
+    assert status["exists_on_disk"] is True
+    assert status["up_to_date"] is False
+
+    with pytest.raises(EngineError, match="يتيم"):
+        engine.download_working_copy(depot_id)
+    assert target.read_bytes() == b"PK\x03\x04orphan-bytes"
+
+    res = engine.download_working_copy(depot_id, backup_external=True)
+    assert res["backup_path"]
+    assert pathlib.Path(res["backup_path"]).read_bytes() == b"PK\x03\x04orphan-bytes"
+    assert target.is_file() and target.read_bytes() != b"PK\x03\x04orphan-bytes"
+    assert engine.working_copy_status(depot_id)["up_to_date"] is True
