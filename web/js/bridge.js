@@ -217,6 +217,35 @@
     return data.result;
   }
 
+  async function saveFile(filename, mime, contentB64) {
+    const qtObj = await detectQtBridge();
+    if (!qtObj || typeof qtObj.saveFile !== 'function') {
+      throw new Error('الحفظ الأصلي غير متاح في بيئة سطح المكتب');
+    }
+    const raw = await new Promise((resolve, reject) => {
+      try {
+        qtObj.saveFile(
+          String(filename || 'document'),
+          String(mime || 'application/octet-stream'),
+          String(contentB64 || ''),
+          (value) => resolve(value),
+        );
+      } catch (err) {
+        reject(err);
+      }
+    });
+    let result;
+    try {
+      result = JSON.parse(String(raw || ''));
+    } catch (_err) {
+      throw new Error('استجابة الحفظ من Python غير صالحة');
+    }
+    if (!result || !result.ok) {
+      throw makeBridgeError(result, 'تعذّر حفظ الملف على الجهاز');
+    }
+    return result;
+  }
+
   function transportLabel() {
     return isQt()
       ? 'وضع سطح المكتب (QWebChannel)'
@@ -225,6 +254,7 @@
 
   g.CE = {
     call,
+    saveFile,
     transportLabel,
     isQt,
     authStatus,
