@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64 } = globalThis.UI;
+  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64, savedFileMessage } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -538,10 +538,12 @@
           state.dirtyMd = false;
         }
         const res = await CE.call('download_working_copy', { depot_id: state.depotId, template_key: 'acte' });
-        if (res.download) {
-          downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        if (!res.download || !res.download.content_b64) {
+          throw new Error('لم يُرجع المحرك ملف نسخة العمل');
         }
-        toast('تم توليد وتحميل نسخة العمل للمراجعة (دون تجميد المسوّدة)');
+        const saved = await downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        if (saved.canceled) return;
+        toast(savedFileMessage(saved, 'تم حفظ نسخة العمل للمراجعة (دون تجميد المسوّدة)'));
         await M.views.editor(root);
       } catch (err) {
         toast(err.message, 'error');
@@ -642,9 +644,10 @@
         const tpl = root.querySelector('#lcExportTpl').value;
         try {
           const res = await CE.call('export_document', { depot_id: state.depotId, template_key: tpl });
-          toast('تم توليد وحفظ الملف في الخزنة');
           const dl = await CE.call('download_file', { generated_id: res.file.id });
-          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          const saved = await downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          if (saved.canceled) return;
+          toast(savedFileMessage(saved, `تم حفظ الملف: ${dl.filename}`));
           await M.views.editor(root);
         } catch (err) {
           toast(err.message, 'error');
@@ -656,7 +659,8 @@
       btn.onclick = async () => {
         try {
           const dl = await CE.call('download_file', { generated_id: Number(btn.dataset.downloadFile) });
-          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          const saved = await downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          if (!saved.canceled) toast(savedFileMessage(saved, `تم حفظ الملف: ${dl.filename}`));
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -692,8 +696,17 @@
     const emitReceipt = async (deliveryId, asPdf) => {
       try {
         const res = await CE.call('delivery_receipt', { depot_id: state.depotId, delivery_id: Number(deliveryId), as_pdf: !!asPdf });
-        if (res.download) downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
-        toast(res.receipt && res.receipt.reprint ? `تم إصدار نسخة معادة #${res.receipt.print_no}` : 'تم إصدار وصل التسليم الرسمي');
+        if (!res.download || !res.download.content_b64) {
+          throw new Error('لم يُرجع المحرك ملف وصل التسليم');
+        }
+        const saved = await downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        if (saved.canceled) {
+          toast('أُنشئ وصل التسليم داخل الخزنة، لكن أُلغيت عملية حفظه كملف خارجي');
+        } else {
+          toast(savedFileMessage(saved, res.receipt && res.receipt.reprint
+            ? `تم حفظ نسخة الوصل المعادة #${res.receipt.print_no}`
+            : 'تم حفظ وصل التسليم الرسمي'));
+        }
         await M.views.editor(root);
       } catch (err) {
         toast(err.message, 'error');
