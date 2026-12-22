@@ -427,7 +427,7 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         compile(spec_src, str(spec_path), "exec")
         self.assertIn("desktop_runtime/web/dist", spec_src)
         self.assertIn("desktop_runtime/server", spec_src)
-        self.assertNotIn("assets/templates/source", spec_src)
+        self.assertIn("library.check_library", spec_src)
 
         ps_build = (ROOT / "contract-engine" / "installer" / "windows" / "build_windows.ps1").read_text("utf-8")
         self.assertIn("matn_desktop.spec", ps_build)

@@ -1,178 +1,176 @@
 {
   "library": "matn",
-  "policy": "matn-owned-originals",
-  "version": "1.0",
-  "generated_by": "contract-engine/tools/build_matn_templates.py",
+  "policy": "official-templates",
   "files": [
     {
       "key": "acte",
       "file": "acte.docx",
       "label": "أصل العقد",
-      "version": "1.0",
-      "recipe_key": "acte",
-      "origin": "matn-authored",
-      "sha256": "9ed900d48198e0aaf1fd40d0cb1d814d5668046a8a946c9b4d21d67850d701f5",
-      "bytes": 3127
+      "bytes": 18316,
+      "sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+      "original_sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+      "reference_path": "outputpdf/act_templates/acte.docx",
+      "transformations": []
     },
     {
       "key": "copie_acte",
       "file": "copie_acte.docx",
       "label": "نسخة العقد",
-      "version": "1.0",
-      "recipe_key": "copie_acte",
-      "origin": "matn-authored",
-      "sha256": "39906fcce7e4cfc918042594de8b77786d613b781f15e1ce93ddf263703aea88",
-      "bytes": 2942
+      "bytes": 18316,
+      "sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+      "original_sha256": "32f6791dd7d65aaf0f50d18963d51b3c983403851191a112d81c75df9647e3c8",
+      "reference_path": "outputpdf/act_templates/copieActe.docx",
+      "transformations": []
     },
     {
       "key": "extrait",
       "file": "extrait.docx",
       "label": "المستخرج",
-      "version": "1.0",
-      "recipe_key": "extrait",
-      "origin": "matn-authored",
-      "sha256": "ce293ea8fee2903e737c31ab3150f9b9c40d0e9f987c47250f01500f1e4333ea",
-      "bytes": 2958
+      "bytes": 21087,
+      "sha256": "482da140c4e6ad697aac0d297039fa008ba4cc540061ef6f2adcc935f4962525",
+      "original_sha256": "482da140c4e6ad697aac0d297039fa008ba4cc540061ef6f2adcc935f4962525",
+      "reference_path": "outputpdf/act_templates/extrait.docx",
+      "transformations": []
     },
     {
       "key": "attistation",
       "file": "attistation.docx",
       "label": "شهادة البيع",
-      "version": "1.0",
-      "recipe_key": "attistation",
-      "origin": "matn-authored",
-      "sha256": "1f2389802e57b37677b2af274479cc8b46da067552dce2d274211327c04b8e8e",
-      "bytes": 2935
+      "bytes": 22436,
+      "sha256": "1d849b03133b01444ab7bc06dee51a24d09e4426bfab96655322dac26d05d08f",
+      "original_sha256": "1d849b03133b01444ab7bc06dee51a24d09e4426bfab96655322dac26d05d08f",
+      "reference_path": "outputpdf/act_templates/attistation.docx",
+      "transformations": []
     },
     {
       "key": "publication",
       "file": "publication.docx",
       "label": "إجراء الشهر",
-      "version": "1.0",
-      "recipe_key": "publication",
-      "origin": "matn-authored",
-      "sha256": "18189cf109ec802e90ef23845758eef9d366903b08b877319ffd0a2296a6df0c",
-      "bytes": 2974
+      "bytes": 21750,
+      "sha256": "650ed5ab5440f5a7a9c2151288e54ba862e40f21fb861d43ce5037c221be1fd3",
+      "original_sha256": "650ed5ab5440f5a7a9c2151288e54ba862e40f21fb861d43ce5037c221be1fd3",
+      "reference_path": "outputpdf/act_templates/publication.docx",
+      "transformations": []
     },
     {
       "key": "fiscale",
       "file": "fiscale.docx",
       "label": "الوضعية الجبائية",
-      "version": "1.0",
-      "recipe_key": "fiscale",
-      "origin": "matn-authored",
-      "sha256": "a2d067aeb523597f826d5da948daeb1852f1efb1bbb9a2eced06871963861fb3",
-      "bytes": 2419
+      "bytes": 19028,
+      "sha256": "85fb7ae007edcece9aba0515dfcc5d2495a71a68dc0ec2ae25c423a67f8d902f",
+      "original_sha256": "85fb7ae007edcece9aba0515dfcc5d2495a71a68dc0ec2ae25c423a67f8d902f",
+      "reference_path": "outputpdf/act_templates/fiscale.docx",
+      "transformations": []
     },
     {
       "key": "hypoth",
       "file": "hypoth.docx",
       "label": "قيد الرهن",
-      "version": "1.0",
-      "recipe_key": "hypoth",
-      "origin": "matn-authored",
-      "sha256": "938cbebe65ea2c3dd7265a56ea64ac33c7599a45ce5a89e748ae867efa5ff7fc",
-      "bytes": 2856
+      "bytes": 25857,
+      "sha256": "b97dfb8558616ed11c87ef24950cf11ed3b860e10932d06bc76439063060c5f3",
+      "original_sha256": "b97dfb8558616ed11c87ef24950cf11ed3b860e10932d06bc76439063060c5f3",
+      "reference_path": "outputpdf/act_templates/hypoth.docx",
+      "transformations": []
     },
     {
       "key": "boal",
       "file": "boal.docx",
       "label": "BOAL",
-      "version": "1.0",
-      "recipe_key": "boal",
-      "origin": "matn-authored",
-      "sha256": "13d741435a854a9057f5a0e60fd52afea79c0bddec4ff33628ff1d4377ffa87f",
-      "bytes": 2330
+      "bytes": 7979,
+      "sha256": "96c49aea9ee58807face224691bdacbbbca6680f4bcd7b22d20877a096ea53c2",
+      "original_sha256": "96c49aea9ee58807face224691bdacbbbca6680f4bcd7b22d20877a096ea53c2",
+      "reference_path": "outputpdf/act_templates/BOAL.docx",
+      "transformations": []
     },
     {
       "key": "proce_verbal",
       "file": "proce_verbal.docx",
       "label": "الصيغة التنفيذية",
-      "version": "1.0",
-      "recipe_key": "proce_verbal",
-      "origin": "matn-authored",
-      "sha256": "c7e2187bdb29acc4860bb0d2fdaa3ec865296ada91548081d22943fc0950ccb0",
-      "bytes": 2497
+      "bytes": 25218,
+      "sha256": "d3bb22b0123e00b9fb2ef0f77439394877cd25743ddafe202efc0b4f7fb7a0d8",
+      "original_sha256": "d3bb22b0123e00b9fb2ef0f77439394877cd25743ddafe202efc0b4f7fb7a0d8",
+      "reference_path": "outputpdf/act_templates/proce_verbal.docx",
+      "transformations": []
     },
     {
       "key": "extrait_donation",
       "file": "extrait_donation.docx",
       "label": "مستخرج الهبات",
-      "version": "1.0",
-      "recipe_key": "extrait_donation",
-      "origin": "matn-authored",
-      "sha256": "8f9d2b3bb3151545e28b2ae3c6c0e74fb68eeb52d8db5e455d5a246a87e13544",
-      "bytes": 2874
+      "bytes": 24520,
+      "sha256": "6ee8f38f27abc37a8680bcd788dfbedac68aca642e92d65828c5b4b13ea27260",
+      "original_sha256": "6ee8f38f27abc37a8680bcd788dfbedac68aca642e92d65828c5b4b13ea27260",
+      "reference_path": "outputpdf/act_templates/extrait_donation.docx",
+      "transformations": []
     },
     {
       "key": "extrait_location",
       "file": "extrait_location.docx",
       "label": "مستخرج الإيجارات",
-      "version": "1.0",
-      "recipe_key": "extrait_location",
-      "origin": "matn-authored",
-      "sha256": "73d12d1635ad19bb594295e7b48838136c0984d3f01010206b7b13c4118d5c30",
-      "bytes": 2321
+      "bytes": 32669,
+      "sha256": "8e40ddea3a49acf6234a0ca1df093afeb5348d311c1de59b72e5f9c28d1bb353",
+      "original_sha256": "8e40ddea3a49acf6234a0ca1df093afeb5348d311c1de59b72e5f9c28d1bb353",
+      "reference_path": "outputpdf/act_templates/extrait_location.docx",
+      "transformations": []
     },
     {
       "key": "recu_depot",
       "file": "recu_depot.docx",
       "label": "وصل إستلام الوديعة",
-      "version": "1.0",
-      "recipe_key": "recu_depot",
-      "origin": "matn-authored",
-      "sha256": "0013311ed64d68ccb908f71678bfb177ec9a38188cfb81a14d8ec7896463fd1f",
-      "bytes": 2405
+      "bytes": 23042,
+      "sha256": "ce38ba91f52770fb40e490d913ce58cbcb2baa898df9edd4298eb3ee6e8ae887",
+      "original_sha256": "ce38ba91f52770fb40e490d913ce58cbcb2baa898df9edd4298eb3ee6e8ae887",
+      "reference_path": "outputpdf/act_templates/recu_depot.docx",
+      "transformations": []
     },
     {
       "key": "recu_compta",
       "file": "recu_compta.docx",
       "label": "وصل حساب العقد",
-      "version": "1.0",
-      "recipe_key": "recu_compta",
-      "origin": "matn-authored",
-      "sha256": "59443df984d3be70d268c85ba0c5f50286ce525c09b328a21b2c15a2ca8cb10f",
-      "bytes": 2361
+      "bytes": 17323,
+      "sha256": "6670c188143b6cdb5d3c765c651b0d782d105e4ca1876413a996c39eec03dfc9",
+      "original_sha256": "6670c188143b6cdb5d3c765c651b0d782d105e4ca1876413a996c39eec03dfc9",
+      "reference_path": "outputpdf/act_templates/recu_compta.docx",
+      "transformations": []
     },
     {
       "key": "br4bis",
       "file": "br4bis.docx",
       "label": "طلب PR4BIS",
-      "version": "1.0",
-      "recipe_key": "br4bis",
-      "origin": "matn-authored",
-      "sha256": "35c752c8ae282bb5776207f44ac78bbfb2676204ed74c191a8025387ebac736b",
-      "bytes": 2540
+      "bytes": 22771,
+      "sha256": "e364cfb4b1d9bfe39cdd6c5867a21d4fb3695e3d0d350edf69363e4923f8ce0b",
+      "original_sha256": "e364cfb4b1d9bfe39cdd6c5867a21d4fb3695e3d0d350edf69363e4923f8ce0b",
+      "reference_path": "outputpdf/act_templates/br4bis.docx",
+      "transformations": []
     },
     {
       "key": "fiche_versement_ar",
       "file": "fiche_versement_ar.docx",
       "label": "بطاقة الدفع بالعربية",
-      "version": "1.0",
-      "recipe_key": "fiche_versement_ar",
-      "origin": "matn-authored",
-      "sha256": "772e882358f50fc18ba0bc6d64888d0c9f1dc004a7f313cc3a5e721025fccb28",
-      "bytes": 2333
+      "bytes": 17826,
+      "sha256": "81d58ff3e37ce141e5c032b9de68ff2843568b04538c3b6d6cf68f014b3267b8",
+      "original_sha256": "81d58ff3e37ce141e5c032b9de68ff2843568b04538c3b6d6cf68f014b3267b8",
+      "reference_path": "outputpdf/act_templates/fiche_versement_ar.docx",
+      "transformations": []
     },
     {
       "key": "fiche_versement",
       "file": "fiche_versement.docx",
-      "label": "Fiche de Versement",
-      "version": "1.0",
-      "recipe_key": "fiche_versement",
-      "origin": "matn-authored",
-      "sha256": "703219d03e92a7e82bf7145f67247b481141a3d88ca021aedf5bc450b968c3a6",
-      "bytes": 2254
+      "label": "بطاقة الدفع بالفرنسية",
+      "bytes": 16703,
+      "sha256": "d49d9c8698f7a9d469ba88e309b997f12391b26a11264b25db79432d3ba7e906",
+      "original_sha256": "d49d9c8698f7a9d469ba88e309b997f12391b26a11264b25db79432d3ba7e906",
+      "reference_path": "outputpdf/act_templates/fiche_versement.docx",
+      "transformations": []
     },
     {
       "key": "bulletin_versement",
       "file": "bulletin_versement.docx",
-      "label": "Bulletin de Versement",
-      "version": "1.0",
-      "recipe_key": "bulletin_versement",
-      "origin": "matn-authored",
-      "sha256": "02ef712c2d0bf86f65a96856110dd39f58dbf174af3650239d3ab73cb974100a",
-      "bytes": 2261
+      "label": "قسيمة الإيداع",
+      "bytes": 16692,
+      "sha256": "b4fc92aa9ffca8c3eca4a37d16efd9057e24ff5a336113899b58ec17df27d0d5",
+      "original_sha256": "b4fc92aa9ffca8c3eca4a37d16efd9057e24ff5a336113899b58ec17df27d0d5",
+      "reference_path": "outputpdf/act_templates/BULLETIN_VERSEMENT.docx",
+      "transformations": []
     }
   ]
 }

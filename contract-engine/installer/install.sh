@@ -22,20 +22,15 @@ python3 -m venv "$VENV"
 echo "==> تثبيت النواة"
 "$VENV/bin/python" -m pip install -e "$SRC_DIR"
 
-echo "==> التحقق من مكتبة القوالب الأصلية (manifest_matn.json + assets/templates/matn)"
-"$VENV/bin/python" "$SRC_DIR/tools/build_matn_templates.py" --verify || {
-  echo "خطأ: مكتبة قوالب مَتْن الأصلية غير مكتملة أو بصماتها لا تطابق البيان" >&2
+echo "==> التحقق من مكتبة القوالب الرسمية (manifest_matn.json + assets/templates/matn)"
+"$VENV/bin/python" "$SRC_DIR/tools/verify_library.py" --quiet || {
+  echo "خطأ: مكتبة القوالب الرسمية غير مكتملة أو بصماتها لا تطابق البيان — أُوقف التثبيت" >&2
   exit 1
 }
 
-echo "==> تثبيت القوالب المملوكة في مكتب البيانات"
-if ! LIB_JSON=$("$VENV/bin/python" "$SRC_DIR/tools/cli.py" --data-dir "$DATA_DIR" library); then
-  echo "خطأ: فشل تشغيل أداة تثبيت المكتبة (tools/cli.py library)" >&2
-  exit 1
-fi
-echo "$LIB_JSON"
-if ! echo "$LIB_JSON" | "$VENV/bin/python" -c 'import json, sys; r = json.load(sys.stdin); sys.exit(0 if r.get("installed", 0) > 0 else "خطأ: لم يُثبَّت أي قالب مملوكة — راجع assets/templates/matn")'; then
-  echo "خطأ: مكتبة مَتْن فارغة بعد التثبيت — يُرفض إكمال التثبيت" >&2
+echo "==> تثبيت القوالب الرسمية في مجلد بيانات المكتب"
+if ! "$VENV/bin/python" "$SRC_DIR/tools/cli.py" --data-dir "$DATA_DIR" library; then
+  echo "خطأ: لم تُثبَّت القوالب الرسمية كلها — يُرفض إكمال التثبيت" >&2
   exit 1
 fi
 

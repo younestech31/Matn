@@ -4,8 +4,8 @@
 لماذا سكربت وليس `tar` في Makefile:
   * الحزمة تُبنى من **HEAD** عبر `git archive`، فلا تدخل فيها ملفات معدّلة أو مؤقتة،
     وتُحفظ صلاحيات التنفيذ كما في فهرس Git (zip العادي يفقدها).
-  * تُدرج مكتبة القوالب الـ17 مع بصماتها، لأن التطبيق بلا مكتبة ليس منتجًا؛
-    والبصمات تُقارن بـ`assets/templates/manifest_source.json`.
+  * تُدرج مكتبة القوالب الرسمية الـ17 مع بصماتها، لأن التطبيق بلا مكتبة ليس منتجًا؛
+    والبناء يُرفض إن نقص ملف أو خالف `assets/templates/manifest_matn.json`.
   * تُكتب `PACKAGE-MANIFEST.json` (الالتزام + الأوضاع + البصمات) و`SHA256SUMS`.
   * يُعاد التحقق من الحزمتين بعد بنائهما؛ فشل التحقق يعني فشل البناء.
 
@@ -33,11 +33,11 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "installer"))
 
-import verify_package as vp  # noqa: E402
+sys.path.insert(0, str(ROOT / "core"))
 
-TEMPLATES_DIR = ROOT / "assets" / "templates" / "source"
-MATN_TEMPLATES_DIR = ROOT / "assets" / "templates" / "matn"
-EXPECTED_TEMPLATES = 17  # legacy reference count (retained only for --include-legacy-reference diagnostics)
+import verify_package as vp  # noqa: E402
+from ce import library  # noqa: E402
+
 PREFIX = "contract-engine"
 
 
@@ -148,20 +148,11 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
     return True
 
 
-def stage(
-    out: pathlib.Path,
-    *,
-    include_legacy_reference: bool = False,
-    allow_empty_templates: bool = False,
-) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
-    """نسخة HEAD في مجلد مؤقت + قوالب مَتْن المستقلة + الواجهة الموحّدة + الـmanifest.
+def stage(out: pathlib.Path) -> tuple[pathlib.Path, dict[pathlib.Path, int]]:
+    """نسخة HEAD في مجلد مؤقت + الواجهة الموحّدة + الـmanifest.
 
-    السياسة الافتراضية للحزم التجارية:
-      * **لا تُشترَط** القوالب المرجعية الـ17 المستخرجة سابقًا لبناء الحزمة.
-      * **يُستبعَد** ``assets/templates/source/`` من الحزم التجارية افتراضيًا
-        (ويُتاح فقط داخليًا عبر ``--include-legacy-reference`` لأغراض التشخيص).
-      * تُدرَج قوالب مَتْن المملوكة (``assets/templates/matn/``) تلقائيًا عند توفّرها،
-        ويُرفَض بناء حزمة تجارية بلا قوالب مَتْن إلا مع ``--allow-empty-templates``.
+    المكتبة الرسمية جزء من HEAD، فتُفحص **النسخة التي ستُشحن فعلًا**: أي ملف ناقص أو
+    مختلف أو زائد عن الـ17 يوقف البناء، ولا يوجد خيار لتجاوز ذلك.
     """
     stage_dir = out / "stage" / PREFIX
     if stage_dir.parent.exists():
@@ -180,46 +171,11 @@ def stage(
         _extract_git_tar(repo_root, "HEAD", stage_dir, modes=staged_modes)
         runtime_included = False
 
-    # Always strip any legacy extracted source templates from commercial builds
-    # unless explicitly opted in for internal diagnostics.
-    staged_legacy_dir = stage_dir / "assets" / "templates" / "source"
-    if not include_legacy_reference and staged_legacy_dir.exists():
-        shutil.rmtree(staged_legacy_dir)
-
-    matn_manifest = vp.template_manifest(MATN_TEMPLATES_DIR, manifest_name="manifest_matn.json")
-    if MATN_TEMPLATES_DIR.is_dir():
-        if not matn_manifest["ok"]:
-            raise SystemExit(
-                f"بصمات قوالب مَتْن لا تطابق manifest_matn.json: {matn_manifest['problems'][:3]}"
-            )
-        matn_dest = stage_dir / "assets" / "templates" / "matn"
-        matn_dest.mkdir(parents=True, exist_ok=True)
-        for path in sorted(MATN_TEMPLATES_DIR.glob("*.docx")):
-            shutil.copy2(path, matn_dest / path.name)
-        src_matn_manifest = MATN_TEMPLATES_DIR.parent / "manifest_matn.json"
-        if src_matn_manifest.is_file():
-            shutil.copy2(src_matn_manifest, matn_dest.parent / "manifest_matn.json")
-
-    legacy_entries: dict[str, dict] = {}
-    legacy_bundled = False
-    if include_legacy_reference:
-        templates = vp.template_manifest(TEMPLATES_DIR)
-        if not templates["ok"]:
-            raise SystemExit(f"بصمات القوالب المرجعية لا تطابق المرجع: {templates['problems'][:3]}")
-        if TEMPLATES_DIR.is_dir():
-            dest = stage_dir / "assets" / "templates" / "source"
-            dest.mkdir(parents=True, exist_ok=True)
-            for path in sorted(TEMPLATES_DIR.glob("*.docx")):
-                shutil.copy2(path, dest / path.name)
-            legacy_entries = templates["entries"]
-            legacy_bundled = bool(legacy_entries)
-
-    if not include_legacy_reference and not allow_empty_templates and matn_manifest["files"] == 0:
+    templates = library.check_library(stage_dir / "assets" / "templates" / "matn")
+    if not templates["complete"]:
         raise SystemExit(
-            "مرفوض: لا توجد قوالب مَتْن مملوكة داخل assets/templates/matn/ — "
-            "لا تُبنى حزمة تجارية فارغة من القوالب. "
-            "(أضف قوالب مَتْن مع manifest_matn.json، أو مرّر --allow-empty-templates للتطوير فقط)"
-        )
+            "مرفوض: مكتبة القوالب الرسمية غير مكتملة أو لا تطابق manifest_matn.json: "
+            + "، ".join(f"{name} ({reason})" for name, reason in templates["problems"].items()))
 
     files = {}
     for path in sorted(stage_dir.rglob("*")):
@@ -242,22 +198,12 @@ def stage(
         "commit_subject": git("log", "-1", "--pretty=%s"),
         "source_date_epoch": source_date_epoch(),
         "files": files,
-        "template_policy": "matn-independent",
-        "legacy_reference_bundled": legacy_bundled,
-        "matn_templates_present": matn_manifest["files"] > 0,
-        "template_library_complete": matn_manifest["files"] > 0 and not legacy_bundled and matn_manifest["ok"],
-        "matn_templates": {
-            "count": matn_manifest["files"],
-            "sha256": {k: v["sha256"] for k, v in matn_manifest["entries"].items()},
-        },
-        "templates": {
-            "count": matn_manifest["files"] + len(legacy_entries),
-            "matn_count": matn_manifest["files"],
-            "legacy_count": len(legacy_entries),
-            "sha256": {
-                **{f"matn/{k}": v["sha256"] for k, v in matn_manifest["entries"].items()},
-                **{k: v["sha256"] for k, v in legacy_entries.items()},
-            },
+        "template_library": {
+            "policy": "official-templates",
+            "path": "assets/templates/matn",
+            "count": len(templates["files"]),
+            "complete": templates["complete"],
+            "sha256": {name: info["sha256"] for name, info in templates["files"].items()},
         },
     }
     (stage_dir / "PACKAGE-MANIFEST.json").write_text(
@@ -333,19 +279,10 @@ def make_zip(stage_dir: pathlib.Path, target: pathlib.Path,
             zf.writestr(info, path.read_bytes())
 
 
-def build(
-    out_dir: pathlib.Path,
-    *,
-    include_legacy_reference: bool = False,
-    allow_empty_templates: bool = False,
-) -> dict:
+def build(out_dir: pathlib.Path) -> dict:
     refuse_dirty_tree()
     out_dir.mkdir(parents=True, exist_ok=True)
-    stage_dir, staged_modes = stage(
-        out_dir,
-        include_legacy_reference=include_legacy_reference,
-        allow_empty_templates=allow_empty_templates,
-    )
+    stage_dir, staged_modes = stage(out_dir)
     tar_path = out_dir / f"{PREFIX}.tar.gz"
     zip_path = out_dir / f"{PREFIX}.zip"
     epoch = source_date_epoch()
@@ -384,22 +321,8 @@ def build(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="بناء حزمة تسليم من الالتزام")
     parser.add_argument("--out", default=str(ROOT / "build" / "dist"))
-    parser.add_argument(
-        "--include-legacy-reference",
-        action="store_true",
-        help="للتشخيص الداخلي فقط: تضمين القوالب المرجعية المستخرجة (مستبعدة افتراضيًا من الحزم التجارية)",
-    )
-    parser.add_argument(
-        "--allow-empty-templates",
-        action="store_true",
-        help="للتطوير/CI فقط: السماح ببناء حزمة دون قوالب مَتْن مملوكة",
-    )
     args = parser.parse_args(argv)
-    report = build(
-        pathlib.Path(args.out),
-        include_legacy_reference=args.include_legacy_reference,
-        allow_empty_templates=args.allow_empty_templates,
-    )
+    report = build(pathlib.Path(args.out))
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

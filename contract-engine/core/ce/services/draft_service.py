@@ -430,41 +430,24 @@ class DraftServiceMixin:
         }
 
     # ---------------------------------------------------------------- library
-    def install_library(self, *, allow_legacy_reference: bool | None = None) -> library.InstallResult:
-        import os
-
-        allow_legacy = (
-            os.environ.get("CE_ALLOW_LEGACY_TEMPLATES", "0").strip().lower() in ("1", "true", "yes")
-            if allow_legacy_reference is None
-            else bool(allow_legacy_reference)
-        )
-        return library.install(
-            self.db,
-            self.source_dir,
-            self.lib_dir,
-            self.templates,
-            allow_legacy_reference=allow_legacy,
-        )
+    def install_library(self) -> library.InstallResult:
+        """ثبّت القوالب الرسمية أو أصلح الناقص والمختلف منها دون مساس ببيانات أخرى."""
+        return library.install(self.templates_dir, self.lib_dir, self.templates)
 
     def parity(self) -> dict:
-        return library.parity_report(self.templates, self.source_dir, self.lib_dir)
+        return library.parity_report(self.templates, self.templates_dir, self.lib_dir)
 
     def library_status(self) -> dict:
-        """حالة مكتبة القوالب المملوكة: المتوفر منها، المثبَّت، والمعلّق.
-
-        لا تعتمد على الملفات المرجعية التاريخية إطلاقًا (ADR-018).
-        """
-        matn_dir = self.source_dir.parent / library.MATN_TEMPLATES_SUBDIR
-        owned = (
-            sorted(p.stem for p in matn_dir.glob("*.docx"))
-            if matn_dir.is_dir()
-            else []
-        )
-        pending = library.pending_install(self.lib_dir, matn_dir=matn_dir)
+        """هل المكتبة الرسمية كاملة ومثبّتة؟ (17 قالبًا بمطابقة البيان)"""
+        check = library.check_library(self.templates_dir)
+        pending = library.pending_install(self.templates_dir, self.lib_dir)
         return {
-            "owned": len(owned),
-            "installed": len([k for k in owned if k not in pending]),
+            "expected": check["expected"],
+            "verified": check["verified"],
+            "installed": check["expected"] - len(pending),
             "pending": pending,
+            "problems": check["problems"],
+            "ready": check["complete"] and not pending,
         }
 
     def template_status(self) -> list[dict]:

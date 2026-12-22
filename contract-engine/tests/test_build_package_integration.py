@@ -10,7 +10,6 @@ Verifies that building from a monorepo layout (Matn/contract-engine + web/ + ser
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import pathlib
@@ -46,13 +45,38 @@ def _copy_if_file(src: pathlib.Path, dst: pathlib.Path) -> None:
 
 
 class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
+    def _assert_incomplete_libraries_are_refused(
+        self, repo: pathlib.Path, templates: pathlib.Path, base: pathlib.Path
+    ) -> None:
+        """Missing, altered, extra or unlisted template: the build must stop."""
+        def missing() -> None:
+            (templates / "matn" / "boal.docx").unlink()
+
+        def altered() -> None:
+            (templates / "matn" / "boal.docx").write_bytes(b"not the official file")
+
+        def extra() -> None:
+            (templates / "matn" / "invented.docx").write_bytes(b"PK")
+
+        def no_manifest() -> None:
+            (templates / "manifest_matn.json").unlink()
+
+        for damage in (missing, altered, extra, no_manifest):
+            with self.subTest(damage=damage.__name__):
+                damage()
+                _git(repo, "add", "-A")
+                _git(repo, "commit", "-m", damage.__name__)
+                with self.assertRaisesRegex(SystemExit, "manifest_matn.json"):
+                    bp.build(base / f"dist_{damage.__name__}")
+                _git(repo, "reset", "--hard", "HEAD~1")
+
     def test_monorepo_build_has_no_double_nesting_and_bundles_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = pathlib.Path(td)
             repo = base / "Matn"
             ce = repo / "contract-engine"
 
-            # Copy engine files (excluding build/cache artifacts and source templates).
+            # Copy engine files (excluding build/cache artifacts).
             shutil.copytree(
                 ROOT / "core",
                 ce / "core",
@@ -93,33 +117,9 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
 
-            # Verify commercial build succeeds WITHOUT 17 legacy reference files
-            # and strictly excludes assets/templates/source/ even if present on disk.
-            legacy_dir = ce / "assets" / "templates" / "source"
-            legacy_dir.mkdir(parents=True, exist_ok=True)
-            (legacy_dir / "legacy_only.docx").write_bytes(b"legacy-ref-do-not-bundle")
-
-            matn_dir = ce / "assets" / "templates" / "matn"
-            matn_dir.mkdir(parents=True, exist_ok=True)
-            matn_payload = b"matn-owned-template-v1"
-            (matn_dir / "acte.docx").write_bytes(matn_payload)
-            (ce / "assets" / "templates" / "manifest_matn.json").write_text(
-                json.dumps(
-                    {
-                        "files": [
-                            {
-                                "key": "acte",
-                                "file": "acte.docx",
-                                "version": "1.0",
-                                "sha256": hashlib.sha256(matn_payload).hexdigest(),
-                            }
-                        ]
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            # The official template library ships from HEAD with its manifest.
+            templates = ce / "assets" / "templates"
+            shutil.copytree(ROOT / "assets" / "templates", templates)
 
             _git(repo, "init")
             _git(repo, "add", ".")
@@ -130,38 +130,26 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
             _git(repo, "commit", "-m", "fixture monorepo")
 
             out_dir = base / "dist"
-            old_root, old_tpl, old_matn = bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR
+            old_root = bp.ROOT
             try:
                 bp.ROOT = ce
-                bp.TEMPLATES_DIR = legacy_dir
-                bp.MATN_TEMPLATES_DIR = matn_dir
                 report = bp.build(out_dir)
+                self._assert_incomplete_libraries_are_refused(repo, templates, base)
             finally:
-                bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR = old_root, old_tpl, old_matn
+                bp.ROOT = old_root
 
             manifest = json.loads((out_dir / "PACKAGE-MANIFEST.json").read_text("utf-8"))
             self.assertEqual(manifest["entrypoint"], "apps/desktop/web_main.py")
             self.assertTrue(manifest["runtime_included"])
-            self.assertEqual(manifest["template_policy"], "matn-independent")
-            self.assertFalse(manifest["legacy_reference_bundled"])
-            self.assertTrue(manifest["matn_templates_present"])
-            self.assertTrue(manifest["template_library_complete"])
-            self.assertEqual(manifest["matn_templates"]["count"], 1)
+            shipped = manifest["template_library"]
+            self.assertEqual(shipped["policy"], "official-templates")
+            self.assertEqual(shipped["count"], 17)
+            self.assertTrue(shipped["complete"])
+            rows = json.loads((templates / "manifest_matn.json").read_text("utf-8"))["files"]
+            self.assertEqual(shipped["sha256"], {r["file"]: r["original_sha256"] for r in rows})
+            self.assertFalse({k for k in manifest if "legacy" in k or "matn_templates" in k})
             self.assertIn("contract-engine.tar.gz", report["archives"])
             self.assertIn("contract-engine.zip", report["archives"])
-
-            # Verify commercial build REFUSES when zero Matn-owned templates exist.
-            empty_matn = base / "empty_matn"
-            empty_matn.mkdir()
-            old_root, old_tpl, old_matn = bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR
-            try:
-                bp.ROOT = ce
-                bp.TEMPLATES_DIR = legacy_dir
-                bp.MATN_TEMPLATES_DIR = empty_matn
-                with self.assertRaises(SystemExit):
-                    bp.build(base / "dist_empty")
-            finally:
-                bp.ROOT, bp.TEMPLATES_DIR, bp.MATN_TEMPLATES_DIR = old_root, old_tpl, old_matn
 
             for archive_name in ("contract-engine.tar.gz", "contract-engine.zip"):
                 archive_path = out_dir / archive_name
@@ -180,11 +168,10 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                     any(n.startswith("contract-engine/contract-engine/") for n in names),
                     f"double-nested prefix found in {archive_name}",
                 )
-                self.assertFalse(
-                    any("assets/templates/source/" in n for n in names),
-                    f"legacy reference template leaked into commercial archive {archive_name}",
+                self.assertEqual(
+                    sorted(n for n in names if n.endswith(".docx")),
+                    sorted(f"contract-engine/assets/templates/matn/{r['file']}" for r in rows),
                 )
-                self.assertIn("contract-engine/assets/templates/matn/acte.docx", names)
                 self.assertIn("contract-engine/apps/desktop/web_main.py", names)
                 self.assertIn("contract-engine/desktop_runtime/web/dist/index.html", names)
                 self.assertIn("contract-engine/desktop_runtime/server/ce_bridge.py", names)
@@ -200,6 +187,8 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
             if os.name != "nt":
                 self.assertTrue(entrypoint.stat().st_mode & 0o111)
             self.assertTrue((pkg / "desktop_runtime" / "web" / "dist" / "index.html").is_file())
+
+            self.assertTrue(vp.template_manifest(pkg / "assets" / "templates" / "matn")["ok"])
 
             # Smoke-check packaged bridge imports ce.service.Engine from <pkg>/core.
             probe = subprocess.run(

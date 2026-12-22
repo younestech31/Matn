@@ -100,7 +100,6 @@ class UnifiedWebE2ETest(unittest.TestCase):
             # الحقيقي (Credential Manager على Windows) يعطّل عبر هذا المفتاح.
             env["MATN_AUTO_VAULT"] = "0"
             env.setdefault("CE_ALLOW_FALLBACK_CRYPTO", "1")
-            env.setdefault("CE_ALLOW_LEGACY_TEMPLATES", "1")
             env["CE_KDF_ITERATIONS"] = "1200"
 
             proc = subprocess.Popen(

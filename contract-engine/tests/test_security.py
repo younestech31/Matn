@@ -59,10 +59,3 @@ def test_repository_ignores_session_files():
     ignore = (pathlib.Path(__file__).resolve().parents[1] / ".gitignore").read_text()
     assert "lnauth" in ignore
 
-
-def test_extractor_keeps_session_files_outside_the_repository():
-    source = (pathlib.Path(__file__).resolve().parents[1]
-              / "tools" / "extract_library.py").read_text()
-    assert "/home/user/lnauth" not in source
-    assert "CE_LNAUTH" in source
-    assert "is_relative_to" in source          # refuses an in-repo path

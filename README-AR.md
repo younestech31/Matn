@@ -2,7 +2,7 @@
 
 هذا المستند يصف الحالة الفعلية الحالية لفرع التشغيل:
 
-1. **مصدر الحقيقة:** محرك `contract-engine` في `contract-engine/core/ce/` (SQLite + Repository + بوابات الاعتماد والتجميد + قوالب مَتْن الأصلية الـ17 + خزنة الملفات).
+1. **مصدر الحقيقة:** محرك `contract-engine` في `contract-engine/core/ce/` (SQLite + Repository + بوابات الاعتماد والتجميد + مكتبة رسمية واحدة من 17 قالب DOCX هي مصدر الإنتاج + خزنة الملفات).
 2. **الواجهة الموحّدة (`web/`):** واجهة Web عربية مبنية بـ JavaScript مباشرة (`web/js/bridge.js`, `ui.js`, `features.js`, `app.js`) و`web/shell.html`، تُبنى إلى `web/dist/index.html` عبر `python3 web/build_web.py` بتضمين الخطوط (`Amiri`, `IBM Plex Sans Arabic`) وحساب بصمة `sha256` لسكربت CSP بدون `'unsafe-inline'`.
 3. **مسار التثبيت الرسمي لسطح المكتب:** يبني `contract-engine/installer/install.sh` حزمة `web/dist/index.html`، ويتحقق من `PySide6 WebEngine`، ويشغّل `contract-engine/apps/desktop/web_main.py` عبر `QWebChannel` بلا خادم شبكة. الملف `contract-engine/apps/desktop/main.py` محفوظ كمرجع قديم مؤرشف (غير مستخدم في الإطلاق الرسمي ولا يُشغّل مباشرة إلا بمتغير `MATN_ALLOW_LEGACY_QT=1`).
 4. **مسار HTTP المحلي الاختياري (`server.js`):** مسار منفصل للمعاينة عبر المتصفح والربط المحلي فقط، وليس مطلوبًا للتثبيت المكتبي العادي ولا يُضمَّن في حزمة سطح المكتب. يحمي `/api/ce` بتوكن `Bearer` صادر من `/api/auth/setup` (تأمين أول تشغيل) أو `/api/auth/login` باستخدام `crypto.scryptSync` ومتغير `MATN_ACCESS_PASSCODE` في `.env`، مع قائمة عمليات صريحة `ALLOWED_CE_METHODS` وفحص `Origin`.

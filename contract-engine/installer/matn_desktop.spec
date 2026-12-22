@@ -4,10 +4,10 @@
 
 Bundles:
   - Python contract-engine core & migrations
-  - Matn-owned DOCX template library (assets/templates/matn/ + manifest_matn.json)
+  - The official DOCX template library (assets/templates/matn/ + manifest_matn.json)
   - Self-contained web/dist/index.html & bridge dispatcher runtime
   - PySide6 QtCore / QtWebChannel / QtWebEngineWidgets runtime
-Does NOT bundle reference source templates, study/, or matn-comparison/.
+Does NOT bundle study/ or matn-comparison/.
 
 Footprint policy (see installer/bundle_trim.py): unused Qt module hooks are
 suppressed via `excludes`, and debug-only WebEngine resources, non-product
@@ -27,7 +27,10 @@ REPO_DIR = ENGINE_DIR.parent
 if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
+sys.path.insert(0, str(ENGINE_DIR / "core"))
+
 from bundle_trim import trim_toc  # noqa: E402
+from ce import library  # noqa: E402
 
 WEB_DIST = REPO_DIR / "web" / "dist" / "index.html"
 if not WEB_DIST.is_file():
@@ -37,13 +40,14 @@ SERVER_DIR = REPO_DIR / "server"
 if not (SERVER_DIR / "ce_bridge.py").is_file():
     SERVER_DIR = ENGINE_DIR / "desktop_runtime" / "server"
 
-# القوالب المملوكة إلزامية في الحزمة: النسخة المجمّعة بلا مكتبة صالحة تُرفض.
+# مكتبة القوالب الرسمية إلزامية: لا تجميع إن نقص ملف من الـ17 أو خالف بصمته.
 MATN_TEMPLATES_DIR = ENGINE_DIR / "assets" / "templates" / "matn"
-MATN_MANIFEST = ENGINE_DIR / "assets" / "templates" / "manifest_matn.json"
-if not MATN_TEMPLATES_DIR.is_dir() or not MATN_MANIFEST.is_file():
+MATN_MANIFEST = MATN_TEMPLATES_DIR.parent / library.MANIFEST_NAME
+template_check = library.check_library(MATN_TEMPLATES_DIR)
+if not template_check["complete"]:
     raise SystemExit(
-        "matn_desktop.spec: مكتبة قوالب مَتْن مفقودة — "
-        "يلزم assets/templates/matn/ و manifest_matn.json قبل التجميع"
+        "matn_desktop.spec: مكتبة القوالب الرسمية غير مكتملة أو لا تطابق "
+        f"manifest_matn.json: {template_check['problems']}"
     )
 
 datas = [

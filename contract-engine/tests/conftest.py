@@ -19,7 +19,7 @@ from ce.service import Engine  # noqa: E402
 
 @pytest.fixture()
 def engine(tmp_path):
-    eng = Engine(data_dir=tmp_path / "data", source_dir=ROOT / "assets" / "templates" / "source")
+    eng = Engine(data_dir=tmp_path / "data")
     eng.install_library()
     yield eng
     eng.close()

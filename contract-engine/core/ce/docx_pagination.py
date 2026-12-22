@@ -33,15 +33,19 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from . import letters
-from .docx_engine import XML_SPACE, parse_xml_preserving_ns, serialize_xml, w
+from .docx_engine import (
+    XML_SPACE,
+    _apply_span_replacements,
+    parse_xml_preserving_ns,
+    serialize_xml,
+    w,
+)
+from .docx_package import ensure_part
 
 DEFAULT_MAX_ORDINAL_PAGES = 60
 
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-FOOTER_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
-HEADER_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
-CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
 FOOTER_PART_RE = re.compile(r"^word/footer\d*\.xml$")
 HEADER_PART_RE = re.compile(r"^word/header\d*\.xml$")
@@ -108,10 +112,66 @@ def _order_ppr_children(ppr: ET.Element) -> None:
         ppr.append(el)
 
 
+_JC_MIRROR = {"left": "right", "start": "end", "right": "left", "end": "start"}
+
+
+def _is_on(flag: ET.Element) -> bool:
+    return flag.get(w("val"), "1") not in ("0", "false", "off")
+
+
+def _style_is_rtl(styles: ET.Element | None, style_id: str | None) -> bool:
+    """Whether a paragraph style (or the default one) resolves to ``w:bidi``."""
+    if styles is None:
+        return False
+    by_id = {s.get(w("styleId")): s for s in styles.findall(w("style"))
+             if s.get(w("type")) == "paragraph"}
+    style = by_id.get(style_id)
+    if style is None:
+        style = next((s for s in by_id.values()
+                      if s.get(w("default")) in ("1", "true", "on")), None)
+    seen: set[int] = set()
+    while style is not None and id(style) not in seen:
+        seen.add(id(style))
+        flag = style.find(f"{w('pPr')}/{w('bidi')}")
+        if flag is not None:
+            return _is_on(flag)
+        parent = style.find(w("basedOn"))
+        style = by_id.get(parent.get(w("val"))) if parent is not None else None
+    flag = styles.find(f"{w('docDefaults')}/{w('pPrDefault')}/{w('pPr')}/{w('bidi')}")
+    return flag is not None and _is_on(flag)
+
+
+def _make_ppr_rtl(ppr: ET.Element, styles: ET.Element | None = None) -> None:
+    """Turn a left-to-right ``w:pPr`` right-to-left while keeping its visual side.
+
+    In a ``w:bidi`` paragraph Word reads ``jc="right"`` as the *trailing* edge,
+    i.e. the left side of the page. Adding ``w:bidi`` alone would therefore move
+    a right-aligned footer across the page, so explicit sides are mirrored too —
+    unless the paragraph already inherits ``w:bidi`` from its style, as the
+    official contract footers do; those keep their ``jc`` untouched.
+    """
+    bidi = ppr.find(w("bidi"))
+    if bidi is not None and _is_on(bidi):
+        return
+    pstyle = ppr.find(w("pStyle"))
+    already_rtl = bidi is None and _style_is_rtl(
+        styles, pstyle.get(w("val")) if pstyle is not None else None)
+    if bidi is None:
+        ET.SubElement(ppr, w("bidi"))
+    else:
+        bidi.attrib.pop(w("val"), None)
+    jc = ppr.find(w("jc"))
+    if jc is not None and not already_rtl:
+        side = jc.get(w("val"), "")
+        jc.set(w("val"), _JC_MIRROR.get(side, side))
+
+
 def _make_rpr(base_rpr: ET.Element | None = None, *, rtl: bool = True) -> ET.Element:
     rpr = copy.deepcopy(base_rpr) if base_rpr is not None else ET.Element(w("rPr"))
     if rtl and rpr.find(w("rtl")) is None:
-        ET.SubElement(rpr, w("rtl"))
+        after = {w(tag) for tag in ("cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath")}
+        at = next((i for i, el in enumerate(rpr) if el.tag in after), len(rpr))
+        rpr.insert(at, ET.Element(w("rtl")))
     if rtl and rpr.find(w("lang")) is None:
         lang = ET.SubElement(rpr, w("lang"))
         lang.set(w("bidi"), "ar-DZ")
@@ -168,9 +228,18 @@ def _make_fldchar_run(kind: str, *, dirty: bool = False) -> ET.Element:
     return r
 
 
-def _make_instr_run(instr: str) -> ET.Element:
-    """Create a compact ``w:instrText`` run with no redundant ``w:rPr`` or ``w:rtl``."""
+def _make_instr_run(instr: str, base_rpr: ET.Element | None = None) -> ET.Element:
+    """Create a compact ``w:instrText`` run, never carrying ``w:rtl``.
+
+    ``base_rpr`` is given only for instructions holding the quoted text of an
+    ``IF``: Word formats the refreshed result after that text, so without it the
+    label would lose the template's bold, underline and size on first update.
+    """
     r = ET.Element(w("r"))
+    if base_rpr is not None:
+        rpr = _make_field_control_rpr(base_rpr)
+        if len(rpr):
+            r.append(rpr)
     it = ET.SubElement(r, w("instrText"))
     it.set(XML_SPACE, "preserve")
     it.text = instr
@@ -221,13 +290,13 @@ def _if_field_runs(
     runs.append(_make_instr_run(f" {op} "))
     if right_spec == "NUMPAGES":
         runs.extend(_simple_field_runs("NUMPAGES", "1", base_rpr, dirty=False))
-        runs.append(_make_instr_run(f' "{true_text}" "{false_text}" '))
+        runs.append(_make_instr_run(f' "{true_text}" "{false_text}" ', base_rpr))
     elif true_is_page_field:
         runs.append(_make_instr_run(f'{right_spec} "'))
         runs.extend(_simple_field_runs("PAGE", "1", base_rpr, dirty=False))
         runs.append(_make_instr_run(f'" "{false_text}" '))
     else:
-        runs.append(_make_instr_run(f'{right_spec} "{true_text}" "{false_text}" '))
+        runs.append(_make_instr_run(f'{right_spec} "{true_text}" "{false_text}" ', base_rpr))
     runs.append(_make_fldchar_run("separate"))
     if cached_value:
         runs.append(_make_text_run(cached_value, base_rpr))
@@ -289,9 +358,8 @@ def build_pagination_paragraph(
     """Create a schema-ordered RTL paragraph containing the dynamic pagination fields."""
     p = ET.Element(w("p"))
     ppr = copy.deepcopy(base_ppr) if base_ppr is not None else ET.Element(w("pPr"))
-    if ppr.find(w("bidi")) is None:
-        ET.SubElement(ppr, w("bidi"))
-    if ppr.find(w("jc")) is None:
+    _make_ppr_rtl(ppr)
+    if base_ppr is None:
         jc = ET.SubElement(ppr, w("jc"))
         jc.set(w("val"), "center")
     _order_ppr_children(ppr)
@@ -504,51 +572,198 @@ def inspect_template_layout(docx_bytes: bytes) -> dict[str, Any]:
     }
 
 
+#: ``CT_Settings`` children that must follow ``w:updateFields`` (ECMA-376 order).
+_AFTER_UPDATE_FIELDS = frozenset(w(tag) for tag in (
+    "hdrShapeDefaults", "footnotePr", "endnotePr", "compat", "docVars", "rsids",
+    "attachedSchema", "themeFontLang", "clrSchemeMapping", "doNotIncludeSubdocsInStats",
+    "doNotAutoCompressPictures", "forceUpgrade", "captions", "readModeInkLockDown",
+    "smartTagType", "schemaLibrary", "shapeDefaults", "doNotEmbedSmartTags",
+    "decimalSymbol", "listSeparator",
+))
+
+
 def _ensure_update_fields_setting(settings_bytes: bytes | None) -> bytes:
-    if settings_bytes is None:
-        root = ET.Element(w("settings"))
-        uf = ET.SubElement(root, w("updateFields"))
-        uf.set(w("val"), "true")
-        return serialize_xml(root)
-    root = parse_xml_preserving_ns(settings_bytes)
+    """Set ``w:updateFields`` at its schema position, leaving every other setting."""
+    root = (ET.Element(w("settings")) if settings_bytes is None
+            else parse_xml_preserving_ns(settings_bytes))
     uf = root.find(w("updateFields"))
     if uf is None:
-        uf = ET.SubElement(root, w("updateFields"))
+        uf = ET.Element(w("updateFields"))
+        # Extension settings (w14:, w15:, m:…) also come after it.
+        at = next((i for i, el in enumerate(root)
+                   if el.tag in _AFTER_UPDATE_FIELDS or not el.tag.startswith(w(""))),
+                  len(root))
+        root.insert(at, uf)
     uf.set(w("val"), "true")
     return serialize_xml(root)
 
 
-def _paragraph_has_page_field(p: ET.Element) -> bool:
-    instr = " ".join("".join(el.itertext()) for el in p.iter(w("instrText"))).upper()
-    return "PAGE" in instr or "NUMPAGES" in instr
+_PAGE_INSTR_RE = re.compile(r"^\s*(PAGE|NUMPAGES)(?![A-Z])", re.IGNORECASE)
+#: Words that only make sense around the old «1 من 3 صفحة» numbering.
+_BETWEEN_FIELDS_RE = re.compile(r"\s*(?:من(?:\s+أصل)?|of|sur|de)?[\s./\\|-]*", re.IGNORECASE)
+_AFTER_FIELDS_RE = re.compile(r"\s*(?:صفحات|صفحة|pages?)(?!\w)", re.IGNORECASE)
+_BEFORE_FIELDS_RE = re.compile(
+    r"(?<!\w)(?:(?:ال)?صفحة(?:\s+رقم)?|page)\s*:?\s*$", re.IGNORECASE)
+_TEXT_RUN_CHILDREN = frozenset({w("rPr"), w("t"), w("lastRenderedPageBreak")})
 
 
-def _replace_footer_pagination(footer_bytes: bytes, *, max_pages: int) -> tuple[bytes, bool]:
-    """Replace only the existing page-number paragraph inside a footer XML part."""
+def _split_field_runs(container: ET.Element) -> None:
+    """Give every field character its own run, so fields can be cut out whole."""
+    for run in container.findall(w("r")):
+        nodes = [el for el in run if el.tag != w("rPr")]
+        if len(nodes) < 2 or not any(el.tag == w("fldChar") for el in nodes):
+            continue
+        rpr = run.find(w("rPr"))
+        at = list(container).index(run)
+        container.remove(run)
+        for offset, node in enumerate(nodes):
+            piece = ET.Element(w("r"), dict(run.attrib))
+            if rpr is not None:
+                piece.append(copy.deepcopy(rpr))
+            piece.append(node)
+            container.insert(at + offset, piece)
+
+
+def _top_level_fields(container: ET.Element) -> list[tuple[str, list[ET.Element]]] | None:
+    """Outermost fields as ``(own instruction, elements)``; ``None`` if unbalanced."""
+    fields: list[tuple[str, list[ET.Element]]] = []
+    depth = 0
+    in_instr = False
+    instr = ""
+    members: list[ET.Element] = []
+    for child in container:
+        if child.tag == w("fldSimple") and depth == 0:
+            fields.append((child.get(w("instr"), ""), [child]))
+            continue
+        kind = ""
+        if child.tag == w("r"):
+            fc = child.find(w("fldChar"))
+            kind = fc.get(w("fldCharType"), "") if fc is not None else ""
+        if kind == "begin":
+            depth += 1
+            if depth == 1:
+                instr, members, in_instr = "", [], True
+        if depth:
+            members.append(child)
+            if depth == 1 and in_instr:
+                instr += "".join(el.text or "" for el in child.iter(w("instrText")))
+        if kind == "separate" and depth == 1:
+            in_instr = False
+        elif kind == "end":
+            if not depth:
+                return None
+            depth -= 1
+            if not depth:
+                fields.append((instr, members))
+    return None if depth else fields
+
+
+def _strip_text(runs: list[ET.Element], pattern: re.Pattern[str], *, whole: bool = False) -> None:
+    """Delete the matched characters from adjacent text runs, dropping emptied runs."""
+    nodes = [(run, t) for run in runs for t in run.findall(w("t"))]
+    texts = [t.text or "" for _run, t in nodes]
+    joined = "".join(texts)
+    match = (pattern.fullmatch(joined) if whole else pattern.search(joined))
+    if match and match.end() > match.start():
+        _apply_span_replacements(nodes, texts, [(match.start(), match.end(), "")])
+
+
+def _text_runs_from(children: list[ET.Element], start: int, step: int) -> list[ET.Element]:
+    """Plain text runs contiguous with ``start``, in document order."""
+    out: list[ET.Element] = []
+    index = start
+    while 0 <= index < len(children):
+        child = children[index]
+        if child.tag == w("r"):
+            if not {el.tag for el in child} <= _TEXT_RUN_CHILDREN:
+                break
+            out.append(child)
+        elif child.tag not in (w("proofErr"), w("bookmarkStart"), w("bookmarkEnd")):
+            break
+        index += step
+    return out if step > 0 else out[::-1]
+
+
+def _replace_page_fields(container: ET.Element, *, max_pages: int) -> bool:
+    """Swap the PAGE/NUMPAGES numbering of one run container for the ordinal label.
+
+    Everything else in the container — other text, tabs, drawings, unrelated
+    fields such as ``DATE`` or a custom ``IF`` — stays where it was.
+    """
+    if any("والأخيرة" in (el.text or "") for el in container.iter(w("instrText"))):
+        return True  # already carries the ordinal label
+    _split_field_runs(container)
+    fields = _top_level_fields(container) or []
+    numbering = [(m.group(1).upper(), members) for instr, members in fields
+                 if (m := _PAGE_INSTR_RE.match(instr))]
+    if not any(name == "PAGE" for name, _members in numbering):
+        return False
+
+    children = list(container)
+    position = {id(el): i for i, el in enumerate(children)}
+    first = position[id(numbering[0][1][0])]
+    last = position[id(numbering[-1][1][-1])]
+    base_rpr = next((rpr for _name, members in numbering for el in members
+                     if (rpr := el.find(f".//{w('rPr')}")) is not None), None)
+
+    around: list[ET.Element] = []
+    for (_a, left), (_b, right) in zip(numbering, numbering[1:]):
+        start, stop = position[id(left[-1])] + 1, position[id(right[0])]
+        between = _text_runs_from(children[:stop], start, 1)
+        if between and position[id(between[-1])] >= stop - 1:
+            _strip_text(between, _BETWEEN_FIELDS_RE, whole=True)
+            around += between
+    after = _text_runs_from(children, last + 1, 1)
+    before = _text_runs_from(children, first - 1, -1)
+    if after:
+        lead = "".join(t.text or "" for run in after for t in run.findall(w("t")))
+        if _AFTER_FIELDS_RE.match(lead):
+            _strip_text(after, _AFTER_FIELDS_RE)
+    if before:
+        _strip_text(before, _BEFORE_FIELDS_RE)
+    around += after + before
+
+    for offset, run in enumerate(build_pagination_runs(max_pages=max_pages, base_rpr=base_rpr)):
+        container.insert(first + offset, run)
+    for _name, members in numbering:
+        for el in members:
+            container.remove(el)
+    for run in around:
+        if not any(t.text for t in run.findall(w("t"))):
+            container.remove(run)
+    return True
+
+
+def _holds_only_label(p: ET.Element) -> bool:
+    """True when the paragraph has nothing visible besides the ordinal label."""
+    allowed = {w("rPr"), w("t"), w("fldChar"), w("instrText"), w("lastRenderedPageBreak")}
+    if any(el.tag not in allowed for run in p.findall(w("r")) for el in run):
+        return False
+    if any(el.tag not in (w("pPr"), w("r"), w("proofErr"), w("bookmarkStart"), w("bookmarkEnd"))
+           for el in p):
+        return False
+    return evaluate_word_fields(p, page=1, numpages=1).strip() == letters.format_page_label(1, 1)
+
+
+def _replace_footer_pagination(footer_bytes: bytes, *, max_pages: int,
+                               styles: ET.Element | None = None) -> tuple[bytes, bool]:
+    """Replace the page numbering inside a footer part, wherever its paragraph sits."""
     root = parse_xml_preserving_ns(footer_bytes)
     replaced = False
-    for idx, child in enumerate(list(root)):
-        if child.tag == w("p") and _paragraph_has_page_field(child):
-            base_ppr = child.find(w("pPr"))
-            first_run = child.find(w("r"))
-            base_rpr = first_run.find(w("rPr")) if first_run is not None else None
-            new_p = build_pagination_paragraph(max_pages=max_pages, base_ppr=base_ppr, base_rpr=base_rpr)
-            root.remove(child)
-            root.insert(idx, new_p)
+    for p in list(root.iter(w("p"))):
+        for container in [p, *p.iter(w("sdtContent"))]:
+            if not _replace_page_fields(container, max_pages=max_pages):
+                continue
             replaced = True
-    if not replaced:
-        # Check inside table cells inside footer as well.
-        for parent in root.iter():
-            for idx, child in enumerate(list(parent)):
-                if child.tag == w("p") and _paragraph_has_page_field(child):
-                    base_ppr = child.find(w("pPr"))
-                    first_run = child.find(w("r"))
-                    base_rpr = first_run.find(w("rPr")) if first_run is not None else None
-                    new_p = build_pagination_paragraph(max_pages=max_pages, base_ppr=base_ppr, base_rpr=base_rpr)
-                    parent.remove(child)
-                    parent.insert(idx, new_p)
-                    replaced = True
-    return serialize_xml(root), replaced
+            if container is p and _holds_only_label(p):
+                # A paragraph that also holds other content keeps its direction.
+                ppr = p.find(w("pPr"))
+                if ppr is None:
+                    ppr = ET.Element(w("pPr"))
+                    p.insert(0, ppr)
+                _make_ppr_rtl(ppr, styles)
+                _order_ppr_children(ppr)
+    return (serialize_xml(root) if replaced else footer_bytes), replaced
 
 
 def _add_footer_relationship_and_ref(
@@ -557,40 +772,17 @@ def _add_footer_relationship_and_ref(
     footer_name: str,
     footer_bytes: bytes,
 ) -> None:
-    files[f"word/{footer_name}"] = footer_bytes
-
-    # 1. [Content_Types].xml
-    ct_root = parse_xml_preserving_ns(files["[Content_Types].xml"])
-    part_name = f"/word/{footer_name}"
-    if not any(el.get("PartName") == part_name for el in ct_root.findall(f"{{{CONTENT_TYPES_NS}}}Override")):
-        ov = ET.SubElement(ct_root, f"{{{CONTENT_TYPES_NS}}}Override")
-        ov.set("PartName", part_name)
-        ov.set("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml")
-    files["[Content_Types].xml"] = serialize_xml(ct_root)
-
-    # 2. word/_rels/document.xml.rels
-    rels_path = "word/_rels/document.xml.rels"
-    rels_root = parse_xml_preserving_ns(files[rels_path])
-    existing_ids = {el.get("Id", "") for el in rels_root.findall(f"{{{REL_NS}}}Relationship")}
-    n = 1
-    while f"rIdMatnFtr{n}" in existing_ids:
-        n += 1
-    new_rid = f"rIdMatnFtr{n}"
-    rel_el = ET.SubElement(rels_root, f"{{{REL_NS}}}Relationship")
-    rel_el.set("Id", new_rid)
-    rel_el.set("Type", FOOTER_REL_TYPE)
-    rel_el.set("Target", footer_name)
-    files[rels_path] = serialize_xml(rels_root)
-
-    # 3. Link first section in word/document.xml (preserving continuous numbering for later sections)
+    rel_id = ensure_part(files, footer_name, footer_bytes, "footer")
+    # Only the first section is linked: later ones inherit it and keep counting.
     doc_root = parse_xml_preserving_ns(files["word/document.xml"])
-    sectprs = list(doc_root.iter(w("sectPr")))
-    if sectprs:
-        sp = sectprs[0]
-        fr = ET.Element(w("footerReference"))
-        fr.set(w("type"), "default")
-        fr.set(f"{{{R_NS}}}id", new_rid)
-        sp.insert(0, fr)
+    sect = next(doc_root.iter(w("sectPr")), None)
+    if sect is None:
+        body = doc_root.find(w("body"))
+        sect = ET.SubElement(body if body is not None else doc_root, w("sectPr"))
+    ref = ET.Element(w("footerReference"))
+    ref.set(w("type"), "default")
+    ref.set(f"{{{R_NS}}}id", rel_id)
+    sect.insert(0, ref)
     files["word/document.xml"] = serialize_xml(doc_root)
 
 
@@ -605,8 +797,8 @@ def apply_dynamic_pagination(
 
     Respects per-template ``policy``:
       - ``"preserve_template"`` / ``"none"``: returns ``docx_bytes`` unchanged.
-      - ``"arabic_ordinal_footer"``: replaces existing PAGE/NUMPAGES paragraphs in footers
-        (keeping tabs, tab stops, legal notes, tables, and section continuity intact),
+      - ``"arabic_ordinal_footer"``: replaces the PAGE/NUMPAGES numbering of each footer
+        (keeping other text, tabs, fields, legal notes, tables and section settings intact),
         optionally creating a clean footer when ``create_footer_if_missing=True``,
         and sets ``<w:updateFields w:val="true"/>`` in ``word/settings.xml``.
     """
@@ -617,10 +809,13 @@ def apply_dynamic_pagination(
     infos = zin.infolist()
     files: dict[str, bytes] = {item.filename: zin.read(item.filename) for item in infos}
 
+    styles = (parse_xml_preserving_ns(files["word/styles.xml"])
+              if "word/styles.xml" in files else None)
     updated_footers: list[str] = []
     for item in infos:
         if FOOTER_PART_RE.match(item.filename):
-            new_bytes, changed = _replace_footer_pagination(files[item.filename], max_pages=max_pages)
+            new_bytes, changed = _replace_footer_pagination(
+                files[item.filename], max_pages=max_pages, styles=styles)
             if changed:
                 files[item.filename] = new_bytes
                 updated_footers.append(item.filename)
@@ -635,8 +830,11 @@ def apply_dynamic_pagination(
         _add_footer_relationship_and_ref(files, footer_name=footer_name, footer_bytes=serialize_xml(ftr))
         updated_footers.append(f"word/{footer_name}")
 
-    if updated_footers:
-        files["word/settings.xml"] = _ensure_update_fields_setting(files.get("word/settings.xml"))
+    if not updated_footers:
+        return docx_bytes, {"applied": False, "reason": "no PAGE field in any footer",
+                            "updated_footers": []}
+    ensure_part(files, "settings.xml",
+                _ensure_update_fields_setting(files.get("word/settings.xml")), "settings")
 
     out_buf = io.BytesIO()
     seen: set[str] = set()
@@ -649,11 +847,11 @@ def apply_dynamic_pagination(
                 zout.writestr(fname, payload)
 
     return out_buf.getvalue(), {
-        "applied": bool(updated_footers),
+        "applied": True,
         "policy": policy,
         "max_pages": max_pages,
         "updated_footers": updated_footers,
-        "update_fields_enabled": bool(updated_footers),
+        "update_fields_enabled": True,
     }
 
 

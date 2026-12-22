@@ -44,3 +44,8 @@ def make_docx(*paragraphs: str) -> bytes:
         z.writestr("_rels/.rels", RELS)
         z.writestr("word/document.xml", xml)
     return buf.getvalue()
+
+
+def docx_part(payload: bytes, name: str) -> bytes | None:
+    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+        return zf.read(name) if name in zf.namelist() else None
