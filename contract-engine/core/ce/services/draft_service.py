@@ -617,10 +617,11 @@ class DraftServiceMixin:
         return {"revealed": True, "abs_path": str(path), "rel_path": record["rel_path"]}
 
     def inventory_legacy_working_files(self) -> dict:
-        """Safe read-only inventory of legacy ``generated_file.mode = 'working'`` entries.
+        """Conservative metadata inventory of legacy working-file records.
 
-        Strictly excludes all official documents (``mode != 'working'``) and any
-        file referenced by archives or deliveries.
+        This reports duplicate hashes among rows with mode='working'. It does not
+        prove that vault bytes are reclaimable or inspect archive/delivery references.
+        Physical cleanup remains disabled until Vault has safe unlink/reference checks.
         """
         rows = self.files.find("mode=?", ("working",))
         total_bytes = 0
@@ -649,7 +650,9 @@ class DraftServiceMixin:
             "total_files": len(rows),
             "unique_count": len(unique),
             "duplicate_count": len(duplicates),
-            "reclaimable_bytes": sum(d["bytes"] for d in duplicates),
+            "duplicate_bytes": sum(d["bytes"] for d in duplicates),
+            "reclaimable_bytes": 0,
+            "cleanup_supported": False,
             "total_bytes": total_bytes,
             "duplicates": duplicates,
             "unique": unique,
@@ -657,37 +660,23 @@ class DraftServiceMixin:
         }
 
     def cleanup_legacy_working_files(self, *, dry_run: bool = True, confirmed: bool = False) -> dict:
-        """Clean up duplicate legacy working files. Defaults to dry_run=True.
+        """Read-only guard until physical vault deletion and reference checks are implemented.
 
-        Never touches official documents (``mode != 'working'``).
+        The current Vault has no unlink operation. Deleting generated_file rows alone
+        would orphan encrypted blobs while falsely reporting reclaimed disk space.
         """
         inv = self.inventory_legacy_working_files()
-        if dry_run:
-            return {"dry_run": True, "deleted": 0, **inv}
-        if not confirmed:
-            raise EngineError("يتطلب حذف نسخ العمل القديمة موافقة صريحة (confirmed=True)")
-        deleted = 0
-        reclaimed = 0
-        for item in inv["duplicates"]:
-            row = self.files.get(item["id"])
-            if not row or row.get("mode") != "working":
-                continue
-            self.files.delete(item["id"])
-            deleted += 1
-            reclaimed += int(item.get("bytes") or 0)
-        self.audit.append(
-            "local",
-            "working_copy.legacy_cleanup",
-            "generated_file",
-            0,
-            f"deleted={deleted} reclaimed_bytes={reclaimed}",
-            "REQ-OPS-01",
-        )
+        if not dry_run:
+            raise EngineError(
+                "تنظيف النسخ القديمة معطّل حاليًا: حذف سجل قاعدة البيانات وحده لا يحذف "
+                "ملف الخزنة المشفّر، ولا توجد بعد آلية موثوقة لفحص المراجع وحذف الملف فعليًا."
+            )
         return {
-            "dry_run": False,
-            "deleted": deleted,
-            "reclaimed_bytes": reclaimed,
-            "official_excluded": True,
+            "dry_run": True,
+            "deleted": 0,
+            "reclaimed_bytes": 0,
+            "cleanup_supported": False,
+            **inv,
         }
 
     # ---------------------------------------------------------------- library

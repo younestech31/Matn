@@ -531,23 +531,73 @@
       };
     }
 
+    const announceWorkingCopySaved = (res) => {
+      const action = res.file && res.file.action;
+      if (action === 'reused') {
+        toast('نسخة العمل الحالية مطابقة وموجودة بالفعل — لم يُنشأ ملف مكرر');
+      } else if (action === 'updated') {
+        toast('تم تحديث نسخة العمل الحالية في مسارها المحلي الثابت');
+      } else {
+        toast('تم إنشاء نسخة العمل المحلية للمراجعة (دون تجميد المسوّدة)');
+      }
+    };
+
+    const askToPreserveExternalWorkingCopy = () => openModal({
+      title: 'تم اكتشاف تعديل خارجي',
+      icon: 'alert',
+      bodyHtml: `
+        <div class="stack">
+          <p>اكتشف مَتْن أن ملف نسخة العمل عُدّل خارج البرنامج، غالبًا في Microsoft Word.</p>
+          <p>لن يستبدل البرنامج هذا التعديل تلقائيًا.</p>
+          <p>عند المتابعة، سيحفظ مَتْن نسخة مستقلة من الملف المعدّل بجانب نسخة العمل، ثم يحدّث نسخة العمل من بيانات المسوّدة الحالية.</p>
+        </div>
+      `,
+      footHtml: `
+        <button class="btn outline" type="button" data-close-dlg>إلغاء</button>
+        <button class="btn primary" type="button" data-preserve-external>الاحتفاظ بنسخة خارجية والتحديث</button>
+      `,
+      onMount(content, { setError, close }) {
+        const confirmButton = content.querySelector('[data-preserve-external]');
+        confirmButton.onclick = async () => {
+          confirmButton.disabled = true;
+          try {
+            const res = await CE.call('save_working_copy', {
+              depot_id: state.depotId,
+              template_key: 'acte',
+              backup_external: true,
+            });
+            close();
+            announceWorkingCopySaved(res);
+            if (res.file && res.file.backup_path) {
+              toast(`تم الاحتفاظ بالتعديل الخارجي في: ${res.file.backup_path}`);
+            }
+            await M.views.editor(root);
+          } catch (err) {
+            confirmButton.disabled = false;
+            setError(err.message);
+          }
+        };
+      },
+    });
+
     const downloadWorkingCopyHandler = async () => {
       try {
         if (state.dirtyMd) {
           await CE.call('save_draft', { depot_id: state.depotId, markdown: state.draftMd, reason: 'حفظ قبل تحديث نسخة العمل' });
           state.dirtyMd = false;
         }
-        const res = await CE.call('save_working_copy', { depot_id: state.depotId, template_key: 'acte' });
-        const action = res.file && res.file.action;
-        if (action === 'reused') {
-          toast('نسخة العمل الحالية مطابقة وموجودة بالفعل — لم يُنشأ ملف مكرر');
-        } else if (action === 'updated') {
-          toast('تم تحديث نسخة العمل الحالية في مسارها المحلي الثابت');
-        } else {
-          toast('تم إنشاء نسخة العمل المحلية للمراجعة (دون تجميد المسوّدة)');
-        }
+        const res = await CE.call('save_working_copy', {
+          depot_id: state.depotId,
+          template_key: 'acte',
+          backup_external: false,
+        });
+        announceWorkingCopySaved(res);
         await M.views.editor(root);
       } catch (err) {
+        if (String(err && err.message || err).includes('الاحتفاظ بنسخة خارجية والتحديث')) {
+          askToPreserveExternalWorkingCopy();
+          return;
+        }
         toast(err.message, 'error');
       }
     };

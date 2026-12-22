@@ -8,6 +8,8 @@ import pytest
 
 from ce import working_copies
 from ce.db import sha256_hex
+from ce.services.common import EngineError
+from ce.services.draft_service import DraftServiceMixin
 
 
 def test_atomic_write_and_sha256(tmp_path: pathlib.Path) -> None:
@@ -45,8 +47,25 @@ def test_external_modification_blocks_silent_overwrite(tmp_path: pathlib.Path) -
         backup_external=True,
     )
     assert res2.backup_path
-    assert pathlib.Path(res2.backup_path).read_bytes() == b"PK\x03\x04user-word-edit"
+    first_backup = pathlib.Path(res2.backup_path)
+    assert first_backup.read_bytes() == b"PK\x03\x04user-word-edit"
     assert res2.abs_path.read_bytes() == b"PK\x03\x04engine-v2"
+
+    # A second accepted external edit must never overwrite the first backup,
+    # even when both saves happen within the same timestamp second.
+    res2.abs_path.write_bytes(b"PK\x03\x04user-word-edit-v2")
+    res3 = working_copies.atomic_write(
+        root,
+        rel,
+        b"PK\x03\x04engine-v3",
+        expected_existing_sha256=res2.sha256,
+        backup_external=True,
+    )
+    second_backup = pathlib.Path(res3.backup_path)
+    assert second_backup != first_backup
+    assert first_backup.read_bytes() == b"PK\x03\x04user-word-edit"
+    assert second_backup.read_bytes() == b"PK\x03\x04user-word-edit-v2"
+    assert res3.abs_path.read_bytes() == b"PK\x03\x04engine-v3"
 
 
 def test_locked_file_preserves_existing_copy(tmp_path: pathlib.Path) -> None:
@@ -76,3 +95,10 @@ def test_path_traversal_and_symlink_escape_rejected(tmp_path: pathlib.Path) -> N
     link.symlink_to(outside)
     with pytest.raises(working_copies.WorkingCopyPathError):
         working_copies.resolve_safe_path(root, "escape.docx")
+
+    class CleanupProbe(DraftServiceMixin):
+        def inventory_legacy_working_files(self) -> dict:
+            return {"duplicates": [], "reclaimable_bytes": 0, "cleanup_supported": False}
+
+    with pytest.raises(EngineError, match="معطّل"):
+        CleanupProbe().cleanup_legacy_working_files(dry_run=False, confirmed=True)

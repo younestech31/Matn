@@ -101,10 +101,21 @@ class WriteResult:
 
 
 def _backup_external_file(target: pathlib.Path) -> pathlib.Path:
-    """Create a single timestamped backup of an externally modified file."""
+    """Create a unique, durable backup of an externally modified file."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    backup = target.with_name(f"{target.stem}_نسخة_خارجية_{stamp}{target.suffix}")
-    backup.write_bytes(target.read_bytes())
+    unique = uuid.uuid4().hex[:8]
+    backup = target.with_name(
+        f"{target.stem}_نسخة_خارجية_{stamp}_{unique}{target.suffix}"
+    )
+    try:
+        # Exclusive creation prevents a same-second backup from overwriting an earlier one.
+        with backup.open("xb") as handle:
+            handle.write(target.read_bytes())
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        backup.unlink(missing_ok=True)
+        raise
     return backup
 
 

@@ -41,3 +41,9 @@ def test_no_download_base64_for_working_copy() -> None:
     assert "downloadBase64" not in match.group(0), (
         "downloadWorkingCopyHandler must not use downloadBase64/Blob for working copies"
     )
+    assert "data-preserve-external" in editor_events, (
+        "Externally modified working copies must present an explicit preservation decision"
+    )
+    assert "backup_external: true" in editor_events, (
+        "The preservation action must opt into backup_external at the Python engine boundary"
+    )
