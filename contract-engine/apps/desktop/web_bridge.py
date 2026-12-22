@@ -8,10 +8,25 @@ Uses a dedicated single-thread worker (SerialBridgeWorker) so:
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import pathlib
+import re
 import sys
 
-from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, Signal, Slot
+from PySide6.QtCore import (
+    Q_ARG,
+    QIODevice,
+    QMetaObject,
+    QObject,
+    QSaveFile,
+    QStandardPaths,
+    Qt,
+    Signal,
+    Slot,
+)
+from PySide6.QtWidgets import QFileDialog
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -49,6 +64,7 @@ class QtCEBridge(QObject):
     def __init__(self, data_dir: pathlib.Path | str, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._data_dir = pathlib.Path(data_dir)
+        self._parent_window = parent
         self._worker = SerialBridgeWorker(
             factory=lambda: BridgeDispatcher(self._data_dir),
             parse_request=parse_and_validate_request,
@@ -58,6 +74,101 @@ class QtCEBridge(QObject):
                 "internal": ERROR_INTERNAL,
             },
         )
+
+    @staticmethod
+    def _safe_download_name(filename: str) -> str:
+        """Reduce a suggested export name to a safe, plain filename."""
+        candidate = re.split(r"[\\/]", str(filename or ""))[-1]
+        candidate = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", candidate).strip(" .")
+        if not candidate:
+            candidate = "document"
+        reserved = {"CON", "PRN", "AUX", "NUL"} | {
+            f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
+        }
+        if candidate.split(".", 1)[0].upper() in reserved:
+            candidate = f"_{candidate}"
+        if len(candidate) > 180:
+            suffix = pathlib.Path(candidate).suffix[:16]
+            stem = candidate[:-len(suffix)] if suffix else candidate
+            candidate = stem[: 180 - len(suffix)] + suffix
+        return candidate
+
+    @staticmethod
+    def _download_filter(filename: str) -> str:
+        suffix = pathlib.Path(filename).suffix.lower()
+        labels = {
+            ".docx": "مستند Word (*.docx)",
+            ".pdf": "مستند PDF (*.pdf)",
+            ".zip": "أرشيف ZIP (*.zip)",
+            ".ceb": "نسخة احتياطية مشفّرة (*.ceb)",
+            ".json": "ملف JSON (*.json)",
+        }
+        return f"{labels.get(suffix, 'كل الملفات (*)')};;كل الملفات (*)"
+
+    @Slot(str, str, str, result=str)
+    def saveFile(self, filename: str, mime: str, content_b64: str) -> str:  # noqa: N802
+        """Open a native Save As dialog and atomically write trusted app export bytes."""
+        try:
+            encoded = str(content_b64 or "")
+            if not encoded:
+                raise ValueError("لا توجد بيانات لحفظها")
+            payload = base64.b64decode(encoded, validate=True)
+            if not payload:
+                raise ValueError("الملف الناتج فارغ")
+
+            safe_name = self._safe_download_name(filename)
+            downloads = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DownloadLocation
+            )
+            start_dir = pathlib.Path(downloads) if downloads else pathlib.Path.home()
+            if not start_dir.is_dir():
+                documents = QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.DocumentsLocation
+                )
+                start_dir = pathlib.Path(documents) if documents else pathlib.Path.home()
+            initial_path = start_dir / safe_name
+
+            target, _selected_filter = QFileDialog.getSaveFileName(
+                self._parent_window,
+                "حفظ الملف",
+                str(initial_path),
+                self._download_filter(safe_name),
+            )
+            if not target:
+                return json.dumps(
+                    {"ok": True, "saved": False, "canceled": True},
+                    ensure_ascii=False,
+                )
+
+            output = QSaveFile(target)
+            if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(output.errorString() or "تعذّر فتح الملف للكتابة")
+            written = output.write(payload)
+            if written != len(payload):
+                error = output.errorString() or "لم تُكتب كل بايتات الملف"
+                output.cancelWriting()
+                raise OSError(error)
+            if not output.commit():
+                raise OSError(output.errorString() or "تعذّر تثبيت الملف المحفوظ")
+
+            saved_path = pathlib.Path(target).expanduser().resolve()
+            return json.dumps(
+                {
+                    "ok": True,
+                    "saved": True,
+                    "canceled": False,
+                    "filename": saved_path.name,
+                    "path": str(saved_path),
+                    "bytes": len(payload),
+                    "mime": str(mime or "application/octet-stream"),
+                },
+                ensure_ascii=False,
+            )
+        except (binascii.Error, ValueError, OSError, RuntimeError) as exc:
+            return json.dumps(
+                {"ok": False, "error": str(exc) or "تعذّر حفظ الملف"},
+                ensure_ascii=False,
+            )
 
     @Slot(str, str)
     def invokeAsync(self, request_id: str, raw_json: str) -> None:  # noqa: N802
