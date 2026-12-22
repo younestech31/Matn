@@ -152,7 +152,12 @@ class ExportServiceMixin:
         pdf_doc_type = row["doc_type"] + "_pdf"
         pdf_mode = row.get("mode") or "official"
         # Idempotency for PDF: reuse existing identical PDF (same SHA-256, doc_type, mode, template_key)
-        for existing in self.files.for_depot(depot_id, mode=pdf_mode):
+        existing_rows = (
+            self.files.for_depot(depot_id, mode=pdf_mode)
+            if hasattr(self.files, "for_depot")
+            else []
+        )
+        for existing in existing_rows:
             if (
                 existing.get("sha256") == pdf_sha
                 and existing.get("doc_type") == pdf_doc_type
