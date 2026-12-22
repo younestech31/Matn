@@ -88,3 +88,45 @@ test('QWebChannel request IDs use a unique per-session prefix across reloads', a
   assert.match(seenIds[0], /^matn-[a-z0-9-]+-1$/);
   assert.match(seenIds[1], /^matn-[a-z0-9-]+-1$/);
 });
+
+test('native file save is awaited through the QWebChannel result callback', async () => {
+  const calls = [];
+  const bridge = loadBridge({
+    ceBridge: {
+      saveFile(filename, mime, contentB64, callback) {
+        calls.push({ filename, mime, contentB64 });
+        callback(JSON.stringify({
+          ok: true,
+          saved: true,
+          canceled: false,
+          filename: 'working-copy.docx',
+          path: 'C:/Users/Test/Downloads/working-copy.docx',
+          bytes: 12,
+        }));
+      },
+    },
+  });
+
+  const result = await bridge.saveFile('working-copy.docx', 'application/docx', 'UEsDBA==');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].filename, 'working-copy.docx');
+  assert.equal(calls[0].mime, 'application/docx');
+  assert.equal(calls[0].contentB64, 'UEsDBA==');
+  assert.equal(result.saved, true);
+  assert.equal(result.path, 'C:/Users/Test/Downloads/working-copy.docx');
+});
+
+test('native file save propagates Python write errors to the caller', async () => {
+  const bridge = loadBridge({
+    ceBridge: {
+      saveFile(_filename, _mime, _contentB64, callback) {
+        callback(JSON.stringify({ ok: false, error: 'تعذّر تثبيت الملف المحفوظ' }));
+      },
+    },
+  });
+
+  await assert.rejects(
+    bridge.saveFile('working-copy.docx', 'application/docx', 'UEsDBA=='),
+    /تعذّر تثبيت الملف المحفوظ/,
+  );
+});
