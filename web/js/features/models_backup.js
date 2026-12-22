@@ -1,7 +1,7 @@
 (function (g) {
   'use strict';
 
-  const { esc, fmtBytes, toast, openModal, downloadBase64, fileToBase64 } = g.UI;
+  const { esc, fmtBytes, toast, openModal, downloadBase64, savedFileMessage, fileToBase64 } = g.UI;
   const ic = g.ic;
   const CE = g.CE;
   const mods = g.MatnFeatureModules || (g.MatnFeatureModules = {});
@@ -266,8 +266,12 @@
         content.querySelector('#bkCreateBtn').onclick = async () => {
           try {
             const res = await CE.call('backup_create');
-            downloadBase64(res.content_b64, res.filename, res.mime);
-            toast(res.info && res.info.warning ? res.info.warning : `تم إنشاء النسخة المشفّرة (${fmtBytes(res.bytes)})`, res.info && res.info.warning ? 'error' : undefined);
+            const saved = await downloadBase64(res.content_b64, res.filename, res.mime);
+            if (saved.canceled) return;
+            const label = res.info && res.info.warning
+              ? res.info.warning
+              : `تم حفظ النسخة الاحتياطية (${fmtBytes(res.bytes)})`;
+            toast(savedFileMessage(saved, label), res.info && res.info.warning ? 'error' : undefined);
           } catch (err) {
             setError(err.message);
           }
@@ -278,8 +282,9 @@
         content.querySelector('#bkAuditBtn').onclick = async () => {
           try {
             const res = await CE.call('audit_export', { depot_id: getState().depotId });
-            downloadBase64(res.content_b64, res.filename, res.mime);
-            toast('تم تصدير سجل التدقيق');
+            const saved = await downloadBase64(res.content_b64, res.filename, res.mime);
+            if (saved.canceled) return;
+            toast(savedFileMessage(saved, 'تم حفظ سجل التدقيق'));
           } catch (err) {
             setError(err.message);
           }
