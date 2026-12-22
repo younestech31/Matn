@@ -283,9 +283,21 @@ function createMatnServer(options = {}) {
         clearTimeout(guard);
         resolve();
       };
-      const guard = setTimeout(finish, 5000);
+      const guard = setTimeout(() => {
+        // A healthy bridge exits when stdin reaches EOF. Force-kill only if it
+        // cannot complete graceful Engine/SQLite cleanup within the deadline.
+        if (proc.exitCode === null && !proc.killed) proc.kill();
+        finish();
+      }, 10000);
       proc.once('exit', finish);
-      proc.kill();
+      if (proc.stdin && !proc.stdin.destroyed && proc.exitCode === null) {
+        proc.stdin.once('error', () => {
+          if (proc.exitCode === null && !proc.killed) proc.kill();
+        });
+        proc.stdin.end();
+      } else if (proc.exitCode === null && !proc.killed) {
+        proc.kill();
+      }
     });
   }
 
@@ -499,18 +511,33 @@ if (require.main === module) {
       console.error('Failed to pre-warm Python bridge:', err.message);
     });
 
-  srv.app.listen(port, host, () => {
+  const httpServer = srv.app.listen(port, host, () => {
     console.log(`Matn server running on http://${host}:${port}`);
   });
 
-  process.on('SIGINT', () => {
-    srv.closeBridge();
-    process.exit(0);
-  });
-  process.on('SIGTERM', () => {
-    srv.closeBridge();
-    process.exit(0);
-  });
+  let shutdownPromise = null;
+  const shutdown = () => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      const httpClosed = new Promise((resolve) => {
+        httpServer.close(resolve);
+        if (typeof httpServer.closeAllConnections === 'function') {
+          httpServer.closeAllConnections();
+        }
+      });
+      await Promise.all([srv.closeBridge(), httpClosed]);
+    })().then(
+      () => process.exit(0),
+      (err) => {
+        console.error('Matn shutdown failed:', err.message);
+        process.exit(1);
+      },
+    );
+    return shutdownPromise;
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 module.exports = { createMatnServer, ALLOWED_CE_METHODS };

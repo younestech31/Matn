@@ -103,9 +103,10 @@ class UnifiedWebE2ETest(unittest.TestCase):
             env["CE_KDF_ITERATIONS"] = "1200"
 
             proc = subprocess.Popen(
-                ["node", "server.js"],
+                ["node", "tests/web_e2e_server.js"],
                 cwd=ROOT,
                 env=env,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -254,15 +255,24 @@ class UnifiedWebE2ETest(unittest.TestCase):
                 self.assertEqual(counts.get("attestation"), 1, report)
                 self.assertEqual(counts.get("signing_date"), 1, report)
             finally:
-                proc.terminate()
+                # Do not terminate Node abruptly: its Python bridge owns SQLite
+                # connections in a child process. The harness closes the HTTP
+                # listener, sends EOF to Python, and waits for Engine.close().
                 try:
+                    if proc.poll() is None and proc.stdin:
+                        proc.stdin.write("MATN_TEST_SHUTDOWN\\n")
+                        proc.stdin.flush()
+                        proc.stdin.close()
+                    proc.wait(timeout=15)
+                except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
+                    if proc.poll() is None:
+                        proc.kill()
                     proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                if proc.stdout:
-                    proc.stdout.close()
-                if proc.stderr:
-                    proc.stderr.close()
+                finally:
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stderr:
+                        proc.stderr.close()
 
 
 if __name__ == "__main__":
