@@ -16,7 +16,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 MIGRATIONS_DIR = pathlib.Path(__file__).with_name("migrations")
 
 

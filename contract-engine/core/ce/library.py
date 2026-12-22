@@ -181,6 +181,23 @@ def check_library(templates_dir: pathlib.Path) -> dict:
             "files": files, "problems": problems, "complete": not problems}
 
 
+def verified_original(templates_dir: pathlib.Path, key: str) -> bytes:
+    """Bytes of the official file for ``key``, verified against the manifest.
+
+    The shipped file is never written by this function; it is the source of the
+    \"القالب الافتراضي\" that office customisation is compared against and can be
+    downloaded from. Raises ``ValueError`` with the refusal reason otherwise.
+    """
+    if key not in OFFICIAL_KEYS:
+        raise ValueError("no-official-template")
+    templates_dir = pathlib.Path(templates_dir)
+    data = _read(templates_dir / f"{key}.docx")
+    problem = _file_problem(key, load_manifest(templates_dir).get(key), data)
+    if problem:
+        raise ValueError(problem)
+    return data
+
+
 def _is_current(installed: pathlib.Path, row: dict | None) -> bool:
     data = _read(installed)
     return bool(row and data is not None and sha256_hex(data) == row.get("sha256"))

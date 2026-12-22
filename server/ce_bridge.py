@@ -1200,16 +1200,52 @@ class BridgeDispatcher:
     # ------------------------------------------------------------ library & settings
     def op_library(self) -> dict[str, Any]:
         statuses = {r["key"]: r for r in self.engine.template_status()}
+        office = self.engine.office_template_statuses()
         parity = self.engine.parity()
         rows = []
         for d in library.DOC_TYPES:
             st = statuses.get(d.key, {})
-            rows.append({
+            row = {
                 "key": d.key, "label": d.label, "group": d.group, "doc_type": d.doc_type,
                 "reference_path": d.reference_path or "", "note": d.note,
                 "status": st.get("status", "UNKNOWN"), "sha256": st.get("file_sha256", ""), "bytes": st.get("bytes", 0),
-            })
+            }
+            if d.key in office:
+                # حالة استخدام القالب فقط: لا بصمات ولا مسارات داخلية في الواجهة
+                row["default_available"] = st.get("status") == "INSTALLED"
+                row["office_state"] = office[d.key]["office_state"]
+                row["office_imported_at"] = office[d.key]["office_imported_at"]
+            rows.append(row)
         return {"parity": parity, "rows": rows}
+
+    # ------------------------------------------ تخصيص قوالب المكاتب (Python مصدر الحقيقة)
+    def op_import_office_template(self, key: str, source_path: str = "") -> dict[str, Any]:
+        """استيراد قالب معدّل من Word: Python يقرأ الملف بالمسار ويفحصه ثم يفعّله."""
+        if not source_path:
+            raise EngineError("اختر ملف DOCX أولًا")
+        data, _path = self._read_source_file(source_path)
+        result = self.engine.import_office_template(str(key), data)
+        return {**result, "label": library.BY_KEY[str(key)].label}
+
+    def op_restore_default_template(self, key: str) -> dict[str, Any]:
+        """استعادة الافتراضي لنوع واحد فقط."""
+        result = self.engine.restore_default_template(str(key))
+        return {**result, "label": library.BY_KEY[str(key)].label}
+
+    def op_download_default_template(self, key: str, dest_path: str = "") -> dict[str, Any]:
+        data = self.engine.default_template_bytes(str(key))
+        return self._template_download(data, str(key), "الأصلي", dest_path)
+
+    def op_download_office_template(self, key: str, dest_path: str = "") -> dict[str, Any]:
+        data = self.engine.download_office_template_bytes(str(key))
+        return self._template_download(data, str(key), "قالب المكتب", dest_path)
+
+    def _template_download(self, data: bytes, key: str, suffix: str,
+                           dest_path: str = "") -> dict[str, Any]:
+        label = library.BY_KEY[key].label
+        result = self._write_dest_file(data, dest_path, f"{label} - {suffix}.docx")
+        result["key"] = key
+        return result
 
     def op_install_library(self) -> dict[str, Any]:
         result = self.engine.install_library()

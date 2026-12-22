@@ -387,6 +387,8 @@ class ApprovalServiceMixin:
             revision=current_revision,
             brouillon_id=current_draft["id"],
         )
+        # تثبيت قالب أصل العقد الذي اعتُمد به: التصدير لاحقًا لا يُنشئ أصلًا بقالب آخر
+        row["template_sha"] = self.template_fingerprint("acte")
         self.attestations.create(**row)
         num_for_name = int(acte["num"]) if acte else int(depot["ref_no"])
         year_for_name = int(acte["year"]) if acte else int(depot["year"])

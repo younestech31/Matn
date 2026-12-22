@@ -63,6 +63,7 @@ from .services import (
     DraftServiceMixin,
     EngineError,
     NumberingServiceMixin,
+    OfficeTemplateServiceMixin,
     SecurityServiceMixin,
     _check_typed_value,
     _fmt_date,
@@ -120,6 +121,7 @@ class Engine(
     DocumentServiceMixin,
     BackupServiceMixin,
     SecurityServiceMixin,
+    OfficeTemplateServiceMixin,
 ):
     #: Fictional demo modèle (never a real office text — study rule: no copying).
     DEMO_MODELE = """# حضر

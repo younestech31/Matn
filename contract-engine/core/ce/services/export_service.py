@@ -9,6 +9,23 @@ from .common import EngineError
 
 
 class ExportServiceMixin:
+    def _require_approved_acte_template(self, depot_id: int) -> None:
+        """أصل العقد المُصدَّر يجب أن يُصيَّر بالقالب الذي اعتمده الموثق.
+
+        الاعتماد يسجّل بصمة قالب أصل العقد. الاعتمادات القديمة (قبل الترحيل 0008)
+        كانت كلها بالقالب الافتراضي، فتُقارن بصمته. إن تغيّر القالب بعد الاعتماد
+        يُرفض التصدير بدل إنشاء أصل يختلف عمّا اعتمده الموثق.
+        """
+        attestation = self.attestations.by_depot(depot_id) or {}
+        pinned = attestation.get("template_sha") or sha256_hex(
+            self.default_template_bytes("acte"))
+        if pinned != self.template_fingerprint("acte"):
+            raise EngineError(
+                "التصدير ممنوع: قالب أصل العقد تغيّر بعد اعتماد هذا الإصدار، ولا يُصدَّر "
+                "أصل معتمد بقالب مختلف. أعِد القالب الذي اعتُمد به أو افتح مراجعة جديدة "
+                "لاعتمادها بالقالب الحالي."
+            )
+
     def export_document(
         self,
         depot_id: int,
@@ -28,6 +45,8 @@ class ExportServiceMixin:
         acte = self.actes.by_depot(depot_id)
         if not depot.get("is_indexed") or not acte:
             raise EngineError("يجب فهرسة العقد المعتمد في السجل قبل تصدير الوثائق الرسمية")
+        if template_key == "acte":
+            self._require_approved_acte_template(depot_id)
         payload, report = self.render_preview(depot_id, template_key, mode="official")
         result = validate_render(report, payload, require_index=True, require_signing_date=True)
         if not result.ok:

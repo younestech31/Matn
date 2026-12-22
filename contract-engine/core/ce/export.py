@@ -170,6 +170,18 @@ class Vault:
             count += 1
         return count
 
+    def delete(self, rel_path: str) -> bool:
+        """حذف ملف واحد داخل الخزنة (مثلًا استعادة قالب مكتب). يعيد True إذا حُذف.
+
+        يمرّ عبر ``path()`` نفسه فلا يُحذف إلا داخل جذر الخزنة. لا يُستخدم لحذف
+        المستندات المُنتَجة (تبقى محفوظة للتدقيق)؛ هو مخصص لملفات ذات مسار ثابت.
+        """
+        target = self.path(rel_path)
+        if not target.is_file():
+            return False
+        target.unlink()
+        return True
+
     def usage(self) -> dict:
         files = [p for p in self.root.rglob("*") if p.is_file()]
         return {"files": len(files), "bytes": sum(p.stat().st_size for p in files)}
