@@ -55,11 +55,6 @@
     const readiness = detail.readiness;
     const isFrozen = !!(draft && draft.frozen);
 
-    const varValueMap = {};
-    vars.forEach((v) => {
-      varValueMap[v.name] = v.value || '';
-    });
-
     const filteredVars = vars.filter((v) => {
       if (!state.varSearch) return true;
       return v.name.toLowerCase().includes(state.varSearch.toLowerCase()) || (v.value || '').toLowerCase().includes(state.varSearch.toLowerCase());
@@ -214,7 +209,7 @@
 
           <div id="paperScroll">
             <div class="paperpad">
-              ${parts.renderEditorCenter(detail, excluded, varValueMap, isFrozen, clauseMeta)}
+              ${parts.renderEditorCenter(detail, excluded, isFrozen, clauseMeta)}
             </div>
           </div>
 

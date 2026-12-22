@@ -190,6 +190,56 @@ def render_clause_body(clause: Clause, values: dict[str, str]) -> str:
     return VARIABLE_RE.sub(repl, clause.body)
 
 
+# Combined scan the editor UI renders: bold spans and [variable|filter] chips.
+_SEGMENT_RE = re.compile(r"(\*\*[^*\n]+\*\*|\[[^\[\]\n]{1,60}\])")
+
+
+def body_segments(body: str, values: dict[str, str] | None = None) -> list[dict]:
+    """Split a clause body into presentation-ready segments (Python-owned syntax).
+
+    Returns ordered dicts the web UI renders verbatim — it must never re-parse
+    ``[name|filter]`` itself:
+      * ``{"type": "text", "text": ...}``
+      * ``{"type": "strong", "text": ...}``  (``**bold**`` span, markers stripped)
+      * ``{"type": "ref", "text": raw, "raw": raw}``  (explicit ``وسم:...`` tag)
+      * ``{"type": "variable", "name": ..., "raw": inner, "filters": [...],
+             "tafqeet_kind": "amount"|"date"|"year"|"area"|"number"|"",
+             "value": filled value or "", "filled": bool}``
+    """
+    values = values or {}
+    segments: list[dict] = []
+    pos = 0
+    for m in _SEGMENT_RE.finditer(body or ""):
+        if m.start() > pos:
+            segments.append({"type": "text", "text": body[pos:m.start()]})
+        token = m.group(1)
+        if token.startswith("**"):
+            segments.append({"type": "strong", "text": token[2:-2]})
+        else:
+            inner = token[1:-1].strip()
+            if inner.startswith("وسم:"):
+                segments.append({"type": "ref", "text": inner, "raw": inner})
+            else:
+                parts = [p.strip() for p in inner.split("|")]
+                name = parts[0]
+                filters = parts[1:]
+                value = str(values.get(name) or "")
+                kind = tokens.tafqeet_kind_for_filter(filters[0]) if filters else ""
+                segments.append({
+                    "type": "variable",
+                    "name": name,
+                    "raw": inner,
+                    "filters": filters,
+                    "tafqeet_kind": kind,
+                    "value": value,
+                    "filled": bool(value.strip()),
+                })
+        pos = m.end()
+    if pos < len(body or ""):
+        segments.append({"type": "text", "text": body[pos:]})
+    return segments
+
+
 def unresolved_in(markdown: str, values: dict[str, str]) -> list[str]:
     """Names of variables that still appear verbatim in a rendered text."""
     left = []

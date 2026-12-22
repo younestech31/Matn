@@ -42,6 +42,18 @@ class WorkingCopyExternallyModifiedError(WorkingCopyError):
         self.expected_sha256 = expected_sha256
 
 
+class WorkingCopyOrphanedError(WorkingCopyExternallyModifiedError):
+    """Raised when a file exists at the expected working-copy path but the engine
+    has NO record of it (no DB row, no legacy SHA-256).
+
+    This is the orphan case: a leftover file from a previous install, a lost DB
+    record, or a file the user placed there themselves. It must never be
+    silently overwritten — only an explicit ``backup_external=True`` decision
+    (the UI preservation choice) may replace it, and only after a durable
+    backup copy is kept next to it.
+    """
+
+
 class WorkingCopyPathError(PermissionError):
     """Raised when a path escapes the managed Matn working copies root."""
 
@@ -127,17 +139,38 @@ def atomic_write(
     expected_existing_sha256: str = "",
     backup_external: bool = False,
 ) -> WriteResult:
-    """Write ``payload`` atomically to ``root/rel_path`` with external-edit and lock protection."""
+    """Write ``payload`` atomically to ``root/rel_path`` with external-edit and lock protection.
+
+    Orphan rule: when the target file already exists but the caller has no
+    recorded SHA-256 for it (``expected_existing_sha256`` empty — no DB record),
+    the write is refused unless the caller makes the explicit preservation
+    decision via ``backup_external=True`` (which first keeps a durable backup).
+    A missing target file is the only case a first write proceeds silently.
+    """
     target = resolve_safe_path(root, rel_path)
     expected_new_sha = sha256_hex(payload)
     backup_path_str = ""
 
-    # External modification protection
+    # External modification / orphan protection
     if target.exists():
         if not target.is_file():
             raise WorkingCopyError(f"المسار ليس ملفًا صالحًا: {target}")
         disk_sha = file_sha256(target)
-        if expected_existing_sha256 and disk_sha != expected_existing_sha256:
+        if not expected_existing_sha256:
+            # Orphan: a file is present where the engine expects its working
+            # copy, but no record proves the engine wrote it. Never overwrite
+            # it silently — require the explicit preservation decision.
+            if not backup_external:
+                raise WorkingCopyOrphanedError(
+                    "يوجد ملف نسخة عمل في المسار المتوقع دون سجل مقابل له في قاعدة البيانات "
+                    "(ملف يتيم من نسخة سابقة أو فقدان سجل) — لن يُستبدل تلقائيًا حفاظًا عليه. "
+                    "اختر «الاحتفاظ بنسخة خارجية والتحديث» أو ألغِ العملية.",
+                    path=target,
+                    disk_sha256=disk_sha,
+                    expected_sha256="",
+                )
+            backup_path_str = str(_backup_external_file(target))
+        elif disk_sha != expected_existing_sha256:
             if not backup_external:
                 raise WorkingCopyExternallyModifiedError(
                     "تم تعديل ملف نسخة العمل خارج برنامج مَتْن — لن يُستبدل تلقائيًا حفاظًا على تعديلاتك. "

@@ -17,6 +17,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ce.service import Engine  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolated_working_root(tmp_path, monkeypatch):
+    # Working copies default to ~/Documents/Matn/نسخ العمل — shared mutable
+    # state across tests. Isolate per test so orphan-file protection (which
+    # is correct product behavior) does not trip on other tests' files.
+    monkeypatch.setenv("MATN_WORKING_DIR", str(tmp_path / "working-copies"))
+
+
 @pytest.fixture()
 def engine(tmp_path):
     eng = Engine(data_dir=tmp_path / "data")

@@ -47,3 +47,9 @@ QWebEngineView → QWebChannel → QtCEBridge → SerialBridgeWorker → BridgeD
 ```
 
 > **ملاحظة:** لا يجوز فتح `QFileDialog` داخل `SerialBridgeWorker` مباشرةً لأنه يعمل على خيط منفصل عن خيط واجهة Qt. نوافذ اختيار الملفات تُنفَّذ على خيط Qt الرئيسي، ثم يُمرَّر المسار إلى محرك Python.
+
+## التنفيذ الحالي (مُلزم للاختبارات)
+
+- **سطح المكتب:** `QtCEBridge.pickOpenFile` / `pickSaveFile` في `contract-engine/apps/desktop/web_bridge.py` تفتحان `QFileDialog` على خيط GUI وتعيدان **المسار فقط**. قراءة/كتابة الملف تتم في `server/ce_bridge.py` (`source_path` / `dest_path`) بحد 64 MiB. الواجهة لا ترى البايتات أبدًا.
+- **معاينة HTTP (خادم Express):** بديل المواصلات فقط — المتصفح يبثّ الملف المنتقى جسمًا خامًا إلى `POST /api/files/upload` فيُمرحَل على القرص، ويقرأه Python بالمسار من مجلدات مرحّلة مقيدة (`uploads`/`downloads` في مجلد البيانات). التنزيل عبر `prepare-download` برمز لمرة واحدة. هذا المسار لا يُستخدم في نسخة سطح المكتب.
+- **بنود العقد:** يعيد Python مقاطع جاهزة للعرض (`segments` في `authoring.body_segments` + تصنيف المرشحات في `tokens.TAFQEET_KINDS`)؛ الواجهة تعرضها حرفيًا؛ لا محلل ثانٍ لصيغة `[متغير|مرشح]` في JavaScript، وتُحظر هذه الأنماط باختبارات `tests/test_frontend_architecture.py`.

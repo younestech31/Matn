@@ -16,48 +16,38 @@
     }
   };
 
-  // Every tafqeet filter in a contract body is rendered by Python as words + digits.
-  // The UI only asks the engine (`tafqeet`) — it never re-implements the wording.
-  parts.tafqeetKindForFilter = function tafqeetKindForFilter(filter) {
-    const name = String(filter || '').split('=')[0].trim();
-    if (['letters', 'amount_letters', 'amount_words_with_digits'].includes(name)) return 'amount';
-    if (['date_ar', 'date_letters', 'date_words_with_digits'].includes(name)) return 'date';
-    if (name === 'year_letters') return 'year';
-    if (['area', 'area_letters', 'area_words_with_digits'].includes(name)) return 'area';
-    if (['number_letters', 'number_words_with_digits'].includes(name)) return 'number';
-    return '';
-  };
-
-  parts.renderClauseBodyWithChips = function renderClauseBodyWithChips(body, varValueMap) {
-    const re = /(\[[^\[\]\n]{1,60}\]|\*\*[^*\n]+\*\*)/g;
-    let out = '';
-    let last = 0;
-    let m;
-    while ((m = re.exec(body)) !== null) {
-      out += esc(body.slice(last, m.index));
-      const token = m[1];
-      if (token.startsWith('**') && token.endsWith('**')) {
-        out += `<strong>${esc(token.slice(2, -2))}</strong>`;
-      } else {
-        const rawName = token.slice(1, -1).trim();
-        if (rawName.startsWith('وسم:')) {
-          out += `<span class="chip refchip">${esc(rawName)}</span>`;
-        } else {
-          const [name, ...filterParts] = rawName.split('|').map((x) => x.trim());
-          const filter = (filterParts[0] || '').split('=')[0].trim();
-          const val = String(varValueMap[name] || '').trim();
-          const cls = val ? 'chip' : 'chip blank';
-          const filterKind = parts.tafqeetKindForFilter(filter);
-          out += `<button type="button" class="${cls}" data-chip-var="${esc(name)}" ${filterKind ? `data-amount-chip="${esc(name)}" data-amount-filter="${esc(rawName)}" data-tafqeet-kind="${filterKind}"` : ''} title="${esc(rawName)}">${esc(filterKind && val ? 'جارٍ التفقيط…' : (val || rawName))}</button>`;
-        }
-      }
-      last = re.lastIndex;
+  // Clause bodies arrive pre-segmented by the Python engine
+  // (authoring.body_segments): text / strong / ref / variable chips with the
+  // variable name, raw "[name|filter]" text, tafqeet kind and current value
+  // already resolved. This layer only renders those segments — it never
+  // re-parses contract syntax and never classifies filters itself.
+  parts.renderClauseBodyWithChips = function renderClauseBodyWithChips(clause) {
+    const segments = (clause && clause.segments) || null;
+    if (!segments) {
+      // Defensive fallback for payloads without segments: plain escaped text,
+      // still no syntax interpretation in the UI.
+      return esc((clause && clause.body) || '');
     }
-    out += esc(body.slice(last));
-    return out;
+    return segments.map((seg) => {
+      if (seg.type === 'strong') {
+        return `<strong>${esc(seg.text)}</strong>`;
+      }
+      if (seg.type === 'ref') {
+        return `<span class="chip refchip">${esc(seg.text)}</span>`;
+      }
+      if (seg.type === 'variable') {
+        const name = seg.name || '';
+        const rawName = seg.raw || name;
+        const val = String(seg.value || '').trim();
+        const cls = val ? 'chip' : 'chip blank';
+        const filterKind = seg.tafqeet_kind || '';
+        return `<button type="button" class="${cls}" data-chip-var="${esc(name)}" ${filterKind ? `data-amount-chip="${esc(name)}" data-amount-filter="${esc(rawName)}" data-tafqeet-kind="${esc(filterKind)}"` : ''} title="${esc(rawName)}">${esc(filterKind && val ? 'جارٍ التفقيط…' : (val || rawName))}</button>`;
+      }
+      return esc(seg.text || '');
+    }).join('');
   };
 
-  parts.renderEditorCenter = function renderEditorCenter(detail, excluded, varValueMap, isFrozen, clauseMeta) {
+  parts.renderEditorCenter = function renderEditorCenter(detail, excluded, isFrozen, clauseMeta) {
     const state = M.state;
     const depot = detail.depot;
     const acte = detail.acte;
@@ -144,7 +134,7 @@
         ${
           clauses.length
             ? clauses.map((c) => {
-                const bodyHtml = parts.renderClauseBodyWithChips(c.body, varValueMap);
+                const bodyHtml = parts.renderClauseBodyWithChips(c);
                 const align = (meta[String(c.position)] && meta[String(c.position)].align) || 'right';
                 return `
                   <section class="clause ${state.activeClausePos === c.position ? 'active' : ''} ${excluded.has(c.position) ? 'excluded' : ''}" id="clause-${c.position}">

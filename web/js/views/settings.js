@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64 } = globalThis.UI;
+  const { esc, fmtBytes, shortDate, toast, openModal } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -111,8 +111,7 @@
             ${lic.error ? `<div class="notice warm" style="margin-top:10px;">${esc(lic.error)}</div>` : ''}
             <form id="licActivateForm" style="margin-top:12px;">
               <div class="inline" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
-                <label class="btn outline small" for="licFileInput" style="cursor:pointer;">${ic('upload', 14)}<span>اختيار ملف ترخيص (.lic / .json)</span></label>
-                <input type="file" id="licFileInput" accept=".lic,.json,.dat,.txt" style="display:none;" />
+                <button class="btn outline small" type="button" id="licPickFileBtn">${ic('upload', 14)}<span>اختيار ملف ترخيص (.lic / .json)</span></button>
                 <span class="muted" id="licFileNameHint" style="font-size:12px;">أو الصق نص التوقيع JSON أدناه</span>
               </div>
               <label class="formlabel">محتوى ملف الترخيص الموقع
@@ -360,17 +359,22 @@
       };
     }
 
-    const licFileIn = root.querySelector('#licFileInput');
-    const licTextIn = root.querySelector('#licContentInput');
+    const licPickBtn = root.querySelector('#licPickFileBtn');
     const licFileHint = root.querySelector('#licFileNameHint');
-    if (licFileIn && licTextIn) {
-      licFileIn.onchange = async () => {
-        const f = licFileIn.files && licFileIn.files[0];
-        licFileIn.value = '';
-        if (!f) return;
+    if (licPickBtn) {
+      licPickBtn.onclick = async () => {
         try {
-          licTextIn.value = await f.text();
-          if (licFileHint) licFileHint.textContent = `تم تحميل: ${f.name}`;
+          const picked = await CE.pickOpenFile({
+            caption: 'اختر ملف الترخيص',
+            accept: '.lic,.json,.dat,.txt',
+            filter: 'ملفات الترخيص (*.lic *.json *.dat *.txt)',
+          });
+          if (!picked) return;
+          if (licFileHint) licFileHint.textContent = `تم تحميل: ${picked.filename}`;
+          const res = await CE.call('activate_license_file', { source_path: picked.source_path });
+          if (M.state.meta) M.state.meta.license = res;
+          toast('تم تفعيل ترخيص الجهاز بنجاح');
+          await M.views.settings(root);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -402,14 +406,15 @@
       licDeactBtn.onclick = async () => {
         if (!window.confirm('هل تريد إلغاء تفعيل الترخيص على هذا الجهاز وإصدار وصل النقل؟')) return;
         try {
-          const res = await CE.call('deactivate_license');
-          if (res && res.transfer_receipt) {
-            const jsonStr = JSON.stringify(res.transfer_receipt, null, 2);
-            const bytes = new TextEncoder().encode(jsonStr);
-            let bin = '';
-            bytes.forEach((b) => { bin += String.fromCharCode(b); });
-            downloadBase64(btoa(bin), `matn-transfer-receipt-${res.transfer_receipt.license_id || 'device'}.json`, 'application/json');
-          }
+          // Pick the receipt destination FIRST: cancelling the dialog must
+          // never deactivate the license.
+          const dest = await CE.pickSaveFile({
+            suggestedName: 'matn-transfer-receipt.json',
+            filter: 'وصل نقل الترخيص (*.json)',
+          });
+          if (dest === null) return;
+          const res = await CE.call('deactivate_license', { dest_path: dest || '' });
+          await CE.triggerStagedDownload(res && res.receipt_file && res.receipt_file.staged_rel);
           if (M.state.meta) M.state.meta.license = await CE.call('license_status').catch(() => M.state.meta.license);
           toast('تم إلغاء تفعيل الترخيص وتنزيل وصل النقل');
           await M.views.settings(root);

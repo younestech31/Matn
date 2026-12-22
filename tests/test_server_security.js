@@ -255,6 +255,80 @@ test('an explicitly configured public origin survives rewritten host and strippe
   } finally { await t.close(); }
 });
 
+test('HTTP file staging: raw upload + one-time staged download require auth and confine paths', async () => {
+  delete process.env.MATN_ACCESS_PASSCODE;
+  const t = await startTempServer({ demoMode: false });
+  try {
+    const setupRes = await fetch(`${t.baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { Origin: t.baseUrl, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: 'office-pass-2026' }),
+    });
+    assert.equal(setupRes.status, 200);
+    const { token } = await setupRes.json();
+    const auth = { Origin: t.baseUrl, Authorization: `Bearer ${token}`, 'X-Matn-Request': '1' };
+
+    // Unauthenticated upload is rejected before any staging happens.
+    const unauth = await fetch(`${t.baseUrl}/api/files/upload`, {
+      method: 'POST',
+      headers: { Origin: t.baseUrl, 'X-Filename': encodeURIComponent('x.pdf') },
+      body: Buffer.from('%PDF-1.4 nope'),
+    });
+    assert.equal(unauth.status, 401);
+
+    // Authenticated raw upload is staged on disk with hash + size.
+    const payload = Buffer.from('%PDF-1.4 staged-bytes');
+    const uploadRes = await fetch(`${t.baseUrl}/api/files/upload`, {
+      method: 'POST',
+      headers: { ...auth, 'X-Filename': encodeURIComponent('شهادة.pdf') },
+      body: payload,
+    });
+    assert.equal(uploadRes.status, 200);
+    const uploaded = await uploadRes.json();
+    assert.equal(uploaded.ok, true);
+    assert.equal(uploaded.bytes, payload.length);
+    assert.equal(uploaded.filename, 'شهادة.pdf');
+    assert.ok(uploaded.path.startsWith(path.join(t.tmpDir, 'uploads')));
+    assert.deepEqual(fs.readFileSync(uploaded.path), payload);
+
+    // backup_create stages the file for HTTP download (no base64 payload).
+    const backupRes = await fetch(`${t.baseUrl}/api/ce`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'backup_create', params: {} }),
+    });
+    assert.equal(backupRes.status, 200);
+    const backup = await backupRes.json();
+    assert.equal(backup.ok, true);
+    assert.ok(backup.result.staged_rel.startsWith('downloads/'));
+    assert.equal(backup.result.content_b64, undefined);
+
+    // Traversal outside the downloads staging dir is refused.
+    const traverse = await fetch(`${t.baseUrl}/api/files/prepare-download`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel: 'downloads/../engine.db' }),
+    });
+    assert.equal(traverse.status, 404);
+
+    // One-time token: first GET downloads, second GET is gone.
+    const prep = await fetch(`${t.baseUrl}/api/files/prepare-download`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rel: backup.result.staged_rel }),
+    });
+    assert.equal(prep.status, 200);
+    const { token: downloadToken } = await prep.json();
+    assert.ok(downloadToken);
+    const first = await fetch(`${t.baseUrl}/api/files/download/${downloadToken}`);
+    assert.equal(first.status, 200);
+    assert.match(first.headers.get('content-disposition') || '', /attachment/);
+    assert.ok((await first.arrayBuffer()).byteLength > 0);
+    const second = await fetch(`${t.baseUrl}/api/files/download/${downloadToken}`);
+    assert.equal(second.status, 404);
+  } finally { await t.close(); }
+});
+
 test('configured public origin rejects unsafe or malformed values at startup', () => {
   for (const publicOrigin of ['*', 'https://*.example.com', 'https://example.com/path',
                               'https://user:pass@example.com', 'https://example.com/?x=y', 'null']) {

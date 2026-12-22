@@ -12,12 +12,11 @@
       openLinguistModal: () => mods.openLinguistModal(ctx),
       openPartiesModal: () => mods.openPartiesModal(ctx),
       triggerDocxImport: () => mods.triggerDocxImport(ctx),
-      handleDocxImportFile: (file) => mods.handleDocxImportFile(ctx, file),
+      handleDocxImportFile: () => mods.handleDocxImportFile(ctx),
       openSaveModelModal: (onSaved) => mods.openSaveModelModal(ctx, onSaved),
       openModelEditorModal: (modele, onSaved) => mods.openModelEditorModal(ctx, modele, onSaved),
       openClauseLibraryModal: () => mods.openClauseLibraryModal(ctx),
       openBackupModal: () => mods.openBackupModal(ctx),
-      handleBackupVerifyFile: (file) => mods.handleBackupVerifyFile(file),
     };
   }
 

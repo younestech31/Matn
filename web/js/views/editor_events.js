@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64 } = globalThis.UI;
+  const { esc, fmtBytes, shortDate, toast, openModal } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -672,9 +672,25 @@
     });
 
     root.querySelectorAll('[data-attach-label]').forEach((btn) => {
-      btn.onclick = () => {
-        state.attachTarget = { depot_id: state.depotId, label: btn.dataset.attachLabel };
-        document.getElementById('ceAttachInput').click();
+      btn.onclick = async () => {
+        try {
+          const picked = await CE.pickOpenFile({
+            caption: 'اختر ملف الوثيقة المرفقة',
+            accept: '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png',
+            filter: 'وثائق (PDF/JPG/PNG) (*.pdf *.jpg *.jpeg *.png)',
+          });
+          if (!picked) return;
+          await CE.call('attach_document', {
+            depot_id: state.depotId,
+            label: btn.dataset.attachLabel,
+            filename: picked.filename,
+            source_path: picked.source_path,
+          });
+          toast(`تم إرفاق «${picked.filename}» ببصمة SHA-256`);
+          await M.views.editor(root);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
       };
     });
 
@@ -711,8 +727,8 @@
         try {
           const res = await CE.call('export_document', { depot_id: state.depotId, template_key: tpl });
           toast('تم توليد وحفظ الملف في الخزنة');
-          const dl = await CE.call('download_file', { generated_id: res.file.id });
-          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          const saved = await CE.saveGeneratedFile(res.file.id);
+          if (!saved.cancelled) toast(`تم حفظ الملف: ${saved.filename || ''}`);
           await M.views.editor(root);
         } catch (err) {
           toast(err.message, 'error');
@@ -723,8 +739,8 @@
     root.querySelectorAll('[data-download-file]').forEach((btn) => {
       btn.onclick = async () => {
         try {
-          const dl = await CE.call('download_file', { generated_id: Number(btn.dataset.downloadFile) });
-          downloadBase64(dl.content_b64, dl.filename, dl.mime);
+          const saved = await CE.saveGeneratedFile(Number(btn.dataset.downloadFile));
+          if (!saved.cancelled) toast(`تم حفظ الملف: ${saved.filename || ''}`);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -760,7 +776,7 @@
     const emitReceipt = async (deliveryId, asPdf) => {
       try {
         const res = await CE.call('delivery_receipt', { depot_id: state.depotId, delivery_id: Number(deliveryId), as_pdf: !!asPdf });
-        if (res.download) downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+        if (res.file_id) await CE.saveGeneratedFile(res.file_id);
         toast(res.receipt && res.receipt.reprint ? `تم إصدار نسخة معادة #${res.receipt.print_no}` : 'تم إصدار وصل التسليم الرسمي');
         await M.views.editor(root);
       } catch (err) {

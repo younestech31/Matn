@@ -13,6 +13,11 @@ import sys
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, Signal, Slot
 
+try:  # QtWidgets is part of the desktop build; guard keeps headless imports safe.
+    from PySide6.QtWidgets import QFileDialog
+except ImportError:  # pragma: no cover - exercised only without PySide6-Addons
+    QFileDialog = None  # type: ignore[assignment]
+
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -85,6 +90,43 @@ class QtCEBridge(QObject):
     @Slot(str, result=str)
     def invoke(self, raw_json: str) -> str:
         return self._worker.call_sync(raw_json)
+
+    # ------------------------------------------------------------------
+    # Native file dialogs — GUI thread ONLY.
+    #
+    # QtCEBridge lives on the GUI thread (it is parented to the main window
+    # and QWebChannel delivers these slot calls there), so QFileDialog may
+    # run here. It must NEVER be opened from SerialBridgeWorker: that is a
+    # separate engine thread without a GUI event loop guarantees. The
+    # dialogs return only a *path* to JavaScript; Python reads/writes the
+    # file itself on the worker thread via BridgeDispatcher path params.
+    # ------------------------------------------------------------------
+    def _dialog_parent(self):  # noqa: ANN202 - QWidget | None
+        parent = self.parent()
+        return parent if parent is not None and hasattr(parent, "isWidget") and parent.isWidget() else None
+
+    @Slot(str, str, result=str)
+    def pickOpenFile(self, caption: str, filter_spec: str) -> str:  # noqa: N802
+        """Open-file dialog on the GUI thread; returns the chosen path or ``""``."""
+        if QFileDialog is None:
+            return ""
+        path, _selected = QFileDialog.getOpenFileName(
+            self._dialog_parent(), str(caption or ""), "", str(filter_spec or "")
+        )
+        return str(path or "")
+
+    @Slot(str, str, result=str)
+    def pickSaveFile(self, suggested_name: str, filter_spec: str) -> str:  # noqa: N802
+        """Save-file dialog on the GUI thread; returns the chosen path or ``""``."""
+        if QFileDialog is None:
+            return ""
+        path, _selected = QFileDialog.getSaveFileName(
+            self._dialog_parent(),
+            "حفظ الملف",
+            str(suggested_name or ""),
+            str(filter_spec or ""),
+        )
+        return str(path or "")
 
     def close(self) -> None:
         self._worker.close()

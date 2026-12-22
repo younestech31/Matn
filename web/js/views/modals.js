@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { esc, fmtBytes, shortDate, toast, openModal, downloadBase64 } = globalThis.UI;
+  const { esc, fmtBytes, shortDate, toast, openModal } = globalThis.UI;
   const ic = globalThis.ic;
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
@@ -128,8 +128,7 @@
         if (dlBtn) {
           dlBtn.onclick = async () => {
             try {
-              const res = await CE.call('download_working_copy', { depot_id: M.state.depotId, template_key: 'acte' });
-              if (res.download) downloadBase64(res.download.content_b64, res.download.filename, res.download.mime);
+              await CE.call('download_working_copy', { depot_id: M.state.depotId, template_key: 'acte' });
               close();
               toast('تم تحميل نسخة العمل المطابقة');
               await refreshEditor();
@@ -318,9 +317,9 @@
           btn.onclick = async () => {
             try {
               const res = await CE.call('export_document', { depot_id: M.state.depotId, template_key: btn.dataset.expKey });
-              const dl = await CE.call('download_file', { generated_id: res.file.id });
-              downloadBase64(dl.content_b64, dl.filename, dl.mime);
-              toast(`تم تصدير الملف: \u200E${dl.filename}`);
+              const saved = await CE.saveGeneratedFile(res.file.id);
+              if (saved.cancelled) return;
+              toast(`تم تصدير الملف: \u200E${saved.filename || ''}`);
               close();
               await refreshEditor();
             } catch (err) {
