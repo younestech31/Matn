@@ -279,7 +279,11 @@ jobs:
       # الأثر الأساسي = المثبّت + البصمة فقط (نحو 153 MiB قبل تحسين الحزمة،
       # وأصغر بعده). نسخة Portable الكاملة تُرفع في أثر مستقل عند الحاجة
       # (إصدارات tag فقط) حتى لا يتضخّم ملف التحميل الأساسي.
+      # Do not consume Actions artifact storage for every pull-request build.
+      # PR and main-branch CI still build, hash-check, install, upgrade, and smoke-test
+      # the installer; publishing an artifact is reserved for signed release tags.
       - name: Upload Windows installer artifact
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v4
         with:
           name: matn-windows-build
@@ -287,6 +291,7 @@ jobs:
             contract-engine/build/windows/Matn-Setup-*.exe
             contract-engine/dist/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Windows portable artifact (release tags only)
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
