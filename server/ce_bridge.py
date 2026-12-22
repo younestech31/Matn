@@ -275,7 +275,10 @@ class BridgeDispatcher:
         subdir = self.downloads_dir / uuid.uuid4().hex
         subdir.mkdir(parents=True, exist_ok=True)
         dest = subdir / safe
-        return dest, str(dest.relative_to(self.data_dir))
+        # POSIX separators in the wire format: consumers (server.js
+        # path.resolve, tests) must not depend on the host OS separator —
+        # on Windows str(Path) would yield backslashes.
+        return dest, dest.relative_to(self.data_dir).as_posix()
 
     def _write_dest_file(self, data: bytes, dest_path: str, filename: str) -> dict[str, Any]:
         """Write ``data`` to a picked destination, or stage it for HTTP download."""
@@ -958,7 +961,7 @@ class BridgeDispatcher:
             staged = dest.with_name("matn-contract-engine-backup.zip")
             dest.replace(staged)
             dest = staged
-            staged_rel = str(dest.relative_to(self.data_dir))
+            staged_rel = dest.relative_to(self.data_dir).as_posix()
         data_len = dest.stat().st_size
         sha = _file_sha256(dest)
         result: dict[str, Any] = {

@@ -561,6 +561,8 @@ class PathBasedFileIoTest(unittest.TestCase):
                 self.assertTrue(created["ok"], created)
                 staged_rel = created["result"]["staged_rel"]
                 self.assertTrue(staged_rel.startswith("downloads" + "/"))
+                # Wire format is POSIX on every OS (Windows CI regression guard).
+                self.assertNotIn("\\", staged_rel)
                 self.assertTrue((data_dir / staged_rel).is_file())
             finally:
                 dispatcher.close()
