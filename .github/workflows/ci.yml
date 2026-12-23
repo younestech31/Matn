@@ -115,20 +115,9 @@ jobs:
         env:
           MATN_SIGN_PFX_B64: ${{ secrets.MATN_SIGN_PFX_B64 }}
           MATN_SIGN_CERT_PASSWORD: ${{ secrets.MATN_SIGN_CERT_PASSWORD }}
-          MATN_QA_LICENSE_PUBLIC_KEY_B64: ${{ secrets.MATN_QA_LICENSE_PUBLIC_KEY_B64 || vars.MATN_QA_LICENSE_PUBLIC_KEY_B64 }}
           GITHUB_REF: ${{ github.ref }}
         run: |
           $argsList = @{}
-          if ($env:GITHUB_REF -like "refs/tags/*") {
-            $argsList["BuildChannel"] = "production"
-          } elseif (-not [string]::IsNullOrWhiteSpace($env:MATN_QA_LICENSE_PUBLIC_KEY_B64)) {
-            $argsList["BuildChannel"] = "qa"
-            $argsList["QaPublicKeyB64"] = $env:MATN_QA_LICENSE_PUBLIC_KEY_B64.Trim()
-            Write-Host "::notice::Building QA Windows test installer using MATN_QA_LICENSE_PUBLIC_KEY_B64."
-          } else {
-            $argsList["BuildChannel"] = "production"
-            Write-Host "::notice::MATN_QA_LICENSE_PUBLIC_KEY_B64 not configured; building production-channel Windows test installer."
-          }
           $certPath = $null
           if (-not [string]::IsNullOrWhiteSpace($env:MATN_SIGN_PFX_B64)) {
             $certPath = Join-Path $env:RUNNER_TEMP "matn-signing.pfx"
@@ -177,9 +166,9 @@ jobs:
             return (Get-MiB $sum)
           }
           $setup = Get-ChildItem "contract-engine\build\windows" -File |
-            Where-Object { $_.Name -match '^Matn-(QA-)?Setup-.*\.exe$' } |
+            Where-Object { $_.Name -match '^Matn-Setup-.*\.exe$' } |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $setup) { throw "No Matn-(QA-)Setup-*.exe found under contract-engine\build\windows" }
+          if (-not $setup) { throw "No Matn-Setup-*.exe found under contract-engine\build\windows" }
 
           $total = ($files | Measure-Object -Property Length -Sum).Sum
           Write-Host "Unpacked portable app: $(Get-MiB $total) MiB / $($files.Count) files"
@@ -242,8 +231,8 @@ jobs:
           }
 
           $setupExe = Get-ChildItem "contract-engine\build\windows" -File |
-            Where-Object { $_.Name -match '^Matn-(QA-)?Setup-.*\.exe$' } | Select-Object -First 1
-          if (-not $setupExe) { throw "No Matn-(QA-)Setup-*.exe found under contract-engine\build\windows" }
+            Where-Object { $_.Name -match '^Matn-Setup-.*\.exe$' } | Select-Object -First 1
+          if (-not $setupExe) { throw "No Matn-Setup-*.exe found under contract-engine\build\windows" }
 
           $appRoot = Join-Path $env:LOCALAPPDATA "Matn"
           $progExe = Join-Path $appRoot "Program\Matn.exe"
@@ -289,7 +278,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         shell: pwsh
         run: |
-          $setups = @(Get-ChildItem "contract-engine\\build\\windows" -File | Where-Object { $_.Name -match '^Matn-(QA-)?Setup-.*\.exe$' })
+          $setups = @(Get-ChildItem "contract-engine\\build\\windows" -File | Where-Object { $_.Name -match '^Matn-Setup-.*\.exe$' })
           if ($setups.Count -ne 1) { throw "Expected exactly one Windows setup installer; found $($setups.Count)." }
 
           $previewPath = "contract-engine\\build\\windows\\Matn-PR-Preview-Setup.exe"

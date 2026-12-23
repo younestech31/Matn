@@ -1,8 +1,5 @@
 param(
     [switch]$SkipInstaller,
-    [ValidateSet("production", "qa")]
-    [string]$BuildChannel = "production",
-    [string]$QaPublicKeyB64 = $env:MATN_QA_PUBLIC_KEY_B64,
     [string]$SignCertPath = $env:MATN_SIGN_CERT_PATH,
     [string]$SignCertPassword = $env:MATN_SIGN_CERT_PASSWORD,
     [string]$TimestampUrl = "http://timestamp.digicert.com",
@@ -14,18 +11,6 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $EngineDir = Resolve-Path (Join-Path $ScriptDir "..\..")
 $RepoDir = Resolve-Path (Join-Path $EngineDir "..")
-
-if ($BuildChannel -eq "qa") {
-    if ([string]::IsNullOrWhiteSpace($QaPublicKeyB64)) {
-        throw "QA build requires -QaPublicKeyB64 or MATN_QA_PUBLIC_KEY_B64 (generate offline with contract-engine/tools/matn_license_issuer.py keygen)."
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REF) -and $env:GITHUB_REF -like "refs/tags/*") {
-        throw "Release tag builds ($($env:GITHUB_REF)) must use -BuildChannel production."
-    }
-} elseif (-not [string]::IsNullOrWhiteSpace($QaPublicKeyB64)) {
-    Write-Warning "Ignoring MATN_QA_PUBLIC_KEY_B64 for production build channel."
-    $QaPublicKeyB64 = ""
-}
 
 function Find-SignTool {
     $cmd = Get-Command signtool -ErrorAction SilentlyContinue
@@ -82,18 +67,9 @@ try {
     Pop-Location
 }
 
-Write-Host "==> Freezing Matn desktop binary via PyInstaller (matn_desktop.spec, channel=$BuildChannel)"
+Write-Host "==> Freezing Matn desktop binary via PyInstaller (matn_desktop.spec)"
 Push-Location $EngineDir
-$prevChannel = $env:MATN_BUILD_CHANNEL
-$prevQaPub = $env:MATN_QA_PUBLIC_KEY_B64
 try {
-    $env:MATN_BUILD_CHANNEL = $BuildChannel
-    if ($BuildChannel -eq "qa") {
-        $env:MATN_QA_PUBLIC_KEY_B64 = $QaPublicKeyB64.Trim()
-    } else {
-        Remove-Item Env:MATN_QA_PUBLIC_KEY_B64 -ErrorAction SilentlyContinue
-    }
-
     python -m PyInstaller --clean -y (Join-Path $EngineDir "installer\matn_desktop.spec")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -115,11 +91,11 @@ try {
         }
 
         if ($Iscc) {
-            Write-Host "==> Building Windows installer (Inno Setup 6 — channel=$BuildChannel)"
-            & $Iscc "/DDistDir=$($EngineDir)\dist\Matn" "/DBuildChannel=$BuildChannel" (Join-Path $ScriptDir "matn.iss")
+            Write-Host "==> Building Windows installer (Inno Setup 6)"
+            & $Iscc "/DDistDir=$($EngineDir)\dist\Matn" (Join-Path $ScriptDir "matn.iss")
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            $SetupFilter = if ($BuildChannel -eq "qa") { "Matn-QA-Setup-*.exe" } else { "Matn-Setup-*.exe" }
+            $SetupFilter = "Matn-Setup-*.exe"
             $SetupExes = Get-ChildItem -Path (Join-Path $EngineDir "build\windows") -Filter $SetupFilter -ErrorAction SilentlyContinue
             if (-not $SetupExes) {
                 throw "Expected Inno Setup installer EXE ($SetupFilter) missing under build\windows."
@@ -143,7 +119,5 @@ try {
     Set-Content -Path $SumsPath -Value $Lines -Encoding UTF8
     Write-Host "==> Wrote checksums to $SumsPath"
 } finally {
-    if ($null -eq $prevChannel) { Remove-Item Env:MATN_BUILD_CHANNEL -ErrorAction SilentlyContinue } else { $env:MATN_BUILD_CHANNEL = $prevChannel }
-    if ($null -eq $prevQaPub) { Remove-Item Env:MATN_QA_PUBLIC_KEY_B64 -ErrorAction SilentlyContinue } else { $env:MATN_QA_PUBLIC_KEY_B64 = $prevQaPub }
     Pop-Location
 }

@@ -9,9 +9,6 @@
 #ifndef DistDir
   #define DistDir "..\..\dist\Matn"
 #endif
-#ifndef BuildChannel
-  #define BuildChannel "production"
-#endif
 
 [Setup]
 AppId={{8F64B3A4-2E8C-4D7E-A71F-8D6C3F0E9A11}
@@ -23,11 +20,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\build\windows
-#if BuildChannel == "qa"
-OutputBaseFilename=Matn-QA-Setup-{#MyAppVersion}
-#else
 OutputBaseFilename=Matn-Setup-{#MyAppVersion}
-#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

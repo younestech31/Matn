@@ -694,7 +694,7 @@ class SecurityServiceMixin:
                 )
             reason = status.get("error") or "لا يوجد ترخيص نشط مربوط بهذا الجهاز"
             raise EngineError(
-                f"يتطلب {action_label} ترخيصًا تجاريًا صالحًا لهذا الجهاز ({reason}) "
+                f"يتطلب {action_label} ترخيصًا صالحًا لهذا الجهاز ({reason}) "
                 "— فعّل الترخيص من الإعدادات ← ترخيص الجهاز"
             )
         return status

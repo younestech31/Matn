@@ -416,12 +416,15 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
 
         iss_path = ROOT / "contract-engine" / "installer" / "windows" / "matn.iss"
         iss = iss_path.read_text("utf-8")
+        self.assertIn("AppId={{8F64B3A4-2E8C-4D7E-A71F-8D6C3F0E9A11}", iss)
         self.assertIn(r"DefaultDirName={localappdata}\Matn\Program", iss)
         self.assertIn(r'Name: "{localappdata}\Matn\OfficeData"; Flags: uninsneveruninstall', iss)
         self.assertIn(r'Name: "{localappdata}\Matn\License"; Flags: uninsneveruninstall', iss)
+        self.assertIn("OutputBaseFilename=Matn-Setup-{#MyAppVersion}", iss)
         self.assertIn("Arabic.isl", iss)
         self.assertIn("DataPreservedNote", iss)
-        self.assertIn("Matn-QA-Setup-", iss)
+        self.assertNotIn("Matn-QA-" + "Setup-", iss)
+        self.assertNotIn("Build" + "Channel", iss)
 
         spec_path = ROOT / "contract-engine" / "installer" / "matn_desktop.spec"
         spec_src = spec_path.read_text("utf-8")
@@ -429,8 +432,10 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn("desktop_runtime/web/dist", spec_src)
         self.assertIn("desktop_runtime/server", spec_src)
         self.assertIn("library.check_library", spec_src)
-        self.assertIn("_matn_build_channel", spec_src)
         self.assertIn("matn_license_issuer", spec_src)
+        self.assertNotIn("_matn_build" + "_channel", spec_src)
+        self.assertNotIn("MATN_BUILD_" + "CHANNEL", spec_src)
+        self.assertNotIn("MATN_QA_" + "PUBLIC_KEY_B64", spec_src)
 
         ps_build = (ROOT / "contract-engine" / "installer" / "windows" / "build_windows.ps1").read_text("utf-8")
         self.assertIn("matn_desktop.spec", ps_build)
@@ -440,8 +445,10 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn("signtool verify /pa /all", ps_build)
         self.assertIn("signtool.exe", ps_build)
         self.assertIn("SHA256SUMS.txt", ps_build)
-        self.assertIn("$BuildChannel", ps_build)
-        self.assertIn("$QaPublicKeyB64", ps_build)
+        self.assertIn('Matn-Setup-*.exe', ps_build)
+        self.assertNotIn("Matn-QA-" + "Setup-", ps_build)
+        self.assertNotIn("Build" + "Channel", ps_build)
+        self.assertNotIn("QaPublicKey" + "B64", ps_build)
 
         legacy_main = (ROOT / "contract-engine" / "apps" / "desktop" / "main.py").read_text("utf-8")
         self.assertIn("MATN_ALLOW_LEGACY_QT", legacy_main)
@@ -453,7 +460,9 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn("AllowUnsignedDevBuild", ci_yml)
         self.assertIn("unins000.exe", ci_yml)
         self.assertIn("SHA256SUMS.txt", ci_yml)
-        self.assertIn("MATN_QA_LICENSE_PUBLIC_KEY_B64", ci_yml)
+        self.assertNotIn("MATN_QA_" + "LICENSE_PUBLIC_KEY_B64", ci_yml)
+        self.assertNotIn("Build" + "Channel", ci_yml)
+        self.assertNotIn("Matn-(QA-)?" + "Setup-", ci_yml)
 
         self.assertTrue((ROOT / "contract-engine" / "tools" / "matn_license_issuer.py").is_file())
 

@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""Matn License Issuer — standalone offline Ed25519 license signing & inspection CLI.
+"""Matn License Issuer — standalone offline Ed25519 license signing & verification CLI.
 
 Runs 100% offline with zero network dependencies and never ships inside client
-desktop installers. Supports:
-  - ``keygen``: generate a dedicated Ed25519 keypair (e.g. for QA test builds)
+desktop installers. Uses ONE unified verifying public key embedded in Matn
+(``ce.licensing.DEFAULT_PUBLIC_KEY_B64``) across all three editions (``qa``,
+``trial``, ``commercial``).
+
+Subcommands:
+  - ``check-key``: verify offline that a private key matches the embedded public key
+    without ever printing or logging the private key
+  - ``keygen``: generate a new Ed25519 keypair saved directly to explicit files
+    (never printed to stdout or JSON)
   - ``inspect-request``: verify and inspect an exported ``matn-activation-request`` file
-  - ``issue``: sign a device-bound ``.lic`` JSON license from an activation request or 64-hex device_id
-  - ``verify``: verify a signed ``.lic`` file offline against a public verifying key
+  - ``issue``: sign a device-bound ``.lic`` JSON license (strictly rejects any
+    private key that does not match ``DEFAULT_PUBLIC_KEY_B64``)
+  - ``verify``: verify a signed ``.lic`` file offline against ``DEFAULT_PUBLIC_KEY_B64``
 
 Note on ``max_devices``: offline desktop installs bind cryptographically to one
 device fingerprint (``device_id``). ``max_devices`` is stored in the signed payload
-as descriptive seat metadata only and is not centrally enforced online.
+as descriptive metadata only and is not centrally enforced online.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime as dt
 import getpass
 import json
@@ -32,40 +39,27 @@ if str(ENGINE_CORE) not in sys.path:
 from ce import licensing  # noqa: E402
 
 
-def _derive_public_b64(private_key_b64: str) -> str:
-    if not licensing.HAVE_ED25519:
-        raise RuntimeError("Ed25519 crypto backend is unavailable in this Python environment")
-    raw = base64.b64decode(private_key_b64.strip().encode("ascii"), validate=True)
-    priv = licensing.Ed25519PrivateKey.from_private_bytes(raw)
-    pub = priv.public_key()
-    pub_raw = pub.public_bytes(
-        encoding=licensing.serialization.Encoding.Raw,
-        format=licensing.serialization.PublicFormat.Raw,
-    )
-    return base64.b64encode(pub_raw).decode("ascii")
-
-
-def _load_key_text(*, key_file: str | None, env_var: str | None, prompt: bool, label: str) -> str:
+def _load_private_key(*, key_file: str | None, env_var: str | None, prompt: bool) -> str:
     if key_file:
         if key_file == "-":
             val = sys.stdin.read().strip()
         else:
             val = pathlib.Path(key_file).read_text(encoding="utf-8").strip()
         if not val:
-            raise ValueError(f"{label} file is empty: {key_file}")
+            raise ValueError(f"Private key file is empty: {key_file}")
         return val
     if env_var:
         val = os.environ.get(env_var, "").strip()
         if val:
             return val
-    fallback = os.environ.get("MATN_ISSUER_PRIVATE_KEY", "").strip() if "Private" in label else ""
+    fallback = os.environ.get("MATN_ISSUER_PRIVATE_KEY", "").strip()
     if fallback:
         return fallback
     if prompt:
-        val = getpass.getpass(f"Enter {label} (base64): ").strip()
+        val = getpass.getpass("Enter Private key (base64): ").strip()
         if val:
             return val
-    raise ValueError(f"Missing {label}. Provide --{'private' if 'Private' in label else 'public'}-key-file or env var.")
+    raise ValueError("Missing private key. Provide --private-key-file, --private-key-env, or --prompt-key.")
 
 
 def _parse_expiry(
@@ -110,42 +104,61 @@ def _atomic_write_text(dest: pathlib.Path, content: str, *, private_mode: bool =
         os.chmod(dest, 0o600)
 
 
+def cmd_check_key(args: argparse.Namespace) -> int:
+    priv_b64 = _load_private_key(
+        key_file=args.private_key_file,
+        env_var=args.private_key_env,
+        prompt=args.prompt_key,
+    )
+    matches, derived_pub = licensing.verify_private_key_matches_embedded(priv_b64)
+    out = {
+        "matches_embedded_public_key": matches,
+        "derived_public_key_b64": derived_pub,
+        "embedded_public_key_b64": licensing.DEFAULT_PUBLIC_KEY_B64,
+    }
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        print(f"Matches embedded key: {'YES' if matches else 'NO'}")
+        print(f"Derived public key:   {derived_pub}")
+        print(f"Embedded public key:  {licensing.DEFAULT_PUBLIC_KEY_B64}")
+    return 0 if matches else 2
+
+
 def cmd_keygen(args: argparse.Namespace) -> int:
-    priv_b64, pub_b64 = licensing.generate_keypair()
     if args.out_dir:
         out_dir = pathlib.Path(args.out_dir)
         priv_path = out_dir / f"{args.prefix}.key"
         pub_path = out_dir / f"{args.prefix}.pub"
+    elif args.private_out and args.public_out:
+        priv_path = pathlib.Path(args.private_out)
+        pub_path = pathlib.Path(args.public_out)
     else:
-        priv_path = pathlib.Path(args.private_out) if args.private_out else None
-        pub_path = pathlib.Path(args.public_out) if args.public_out else None
+        raise ValueError("Explicit file output is required: pass --out-dir or both --private-out and --public-out")
 
-    if priv_path and pub_path:
-        for p in (priv_path, pub_path):
-            if p.exists() and not args.force:
-                raise SystemExit(f"Refusing to overwrite existing key file without --force: {p}")
-        _atomic_write_text(priv_path, priv_b64 + "\n", private_mode=True)
-        _atomic_write_text(pub_path, pub_b64 + "\n", private_mode=False)
-    elif priv_path or pub_path:
-        raise SystemExit("Provide both --private-out and --public-out, or use --out-dir")
+    for p in (priv_path, pub_path):
+        if p.exists() and not args.force:
+            raise ValueError(f"Refusing to overwrite existing key file without --force: {p}")
+
+    priv_b64, pub_b64 = licensing.generate_keypair()
+    _atomic_write_text(priv_path, priv_b64 + "\n", private_mode=True)
+    _atomic_write_text(pub_path, pub_b64 + "\n", private_mode=False)
 
     out: dict[str, Any] = {
         "algorithm": "ed25519",
         "public_key_b64": pub_b64,
-        "private_key_saved": str(priv_path) if priv_path else None,
-        "public_key_saved": str(pub_path) if pub_path else None,
+        "private_key_saved": str(priv_path),
+        "public_key_saved": str(pub_path),
+        "matches_current_embedded_public_key": pub_b64 == licensing.DEFAULT_PUBLIC_KEY_B64,
     }
-    if not priv_path:
-        out["private_key_b64"] = priv_b64
     if args.json:
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
-        print(f"Public key (pass as -QaPublicKeyB64 for QA build): {pub_b64}")
-        if priv_path:
-            print(f"Private key saved offline to: {priv_path}")
-            print(f"Public key saved to:          {pub_path}")
-        else:
-            print(f"Private key (store offline ONLY): {priv_b64}")
+        print(f"Generated Ed25519 keypair.")
+        print(f"  Public key:        {pub_b64}")
+        print(f"  Public key file:   {pub_path}")
+        print(f"  Private key file:  {priv_path} (kept out of stdout/logs)")
+        print("  Note: Active Matn builds verify exclusively against DEFAULT_PUBLIC_KEY_B64.")
     return 0
 
 
@@ -158,12 +171,10 @@ def cmd_inspect_request(args: argparse.Namespace) -> int:
         print(f"Type:             {req.get('type')}")
         print(f"Device code:      {req['device_code']}")
         print(f"Device ID (hex):  {req['device_id']}")
-        print(f"Channel:          {req['channel']}")
-        print(f"Edition hint:     {req.get('edition_requested') or ''}")
         print(f"Office name:      {req.get('office_name') or '(not set)'}")
         print(f"Platform/Version: {req.get('platform') or '?'} / {req.get('app_version') or '?'}")
         print(f"Created at:       {req.get('created_at') or ''}")
-        print(f"SHA-256 valid:    {'yes' if req.get('request_sha256') else 'no digest'}")
+        print("SHA-256 valid:    yes (integrity check only)")
     return 0
 
 
@@ -181,13 +192,7 @@ def cmd_issue(args: argparse.Namespace) -> int:
     if not office_name:
         raise ValueError("Office name is required (--office-name or present inside --request)")
 
-    req_channel = str(req.get("channel") or "production").lower() if req else None
-    channel = str(args.channel or req_channel or ("qa" if args.edition == "qa" else "production")).strip().lower()
-    if req_channel and args.channel and req_channel != channel:
-        raise ValueError(
-            f"Channel mismatch: activation request is for '{req_channel}' but --channel='{channel}' was requested"
-        )
-    edition = str(args.edition or ("qa" if channel == "qa" else "commercial")).strip().lower()
+    edition = str(args.edition).strip().lower()
     expires_at = _parse_expiry(
         days=args.days,
         expires_at=args.expires_at,
@@ -195,36 +200,38 @@ def cmd_issue(args: argparse.Namespace) -> int:
         edition=edition,
     )
 
-    priv_b64 = _load_key_text(
+    priv_b64 = _load_private_key(
         key_file=args.private_key_file,
         env_var=args.private_key_env,
         prompt=args.prompt_key,
-        label="Private key",
     )
-    derived_pub_b64 = _derive_public_b64(priv_b64)
-    if channel == "qa" and derived_pub_b64 == licensing.DEFAULT_PUBLIC_KEY_B64:
-        raise ValueError("QA license cannot be issued using the commercial production key")
+    matches, derived_pub_b64 = licensing.verify_private_key_matches_embedded(priv_b64)
+    if not matches:
+        raise ValueError(
+            "Private key mismatch: derived public key "
+            f"({derived_pub_b64}) does not match Matn embedded DEFAULT_PUBLIC_KEY_B64 "
+            f"({licensing.DEFAULT_PUBLIC_KEY_B64}). No license file was created."
+        )
 
     token = licensing.issue_license(
         priv_b64,
         device_id=device_id,
         office_name=office_name,
         edition=edition,
-        channel=channel,
         max_devices=args.max_devices,
         expires_at=expires_at,
         license_id=args.license_id,
+        require_embedded_key=True,
     )
 
-    # Self-verify immediately against derived public key before writing output.
+    # Always verify the signed token against Matn's embedded verifying key before saving.
     verified = licensing.verify_license_token(
         token,
         current_device_id=device_id,
-        public_key_b64=derived_pub_b64,
-        expected_channel=channel,
+        public_key_b64=licensing.DEFAULT_PUBLIC_KEY_B64,
     )
     if not verified["licensed"]:
-        raise RuntimeError(f"Self-verification of newly signed license failed: {verified['error']}")
+        raise RuntimeError(f"Verification against embedded key failed: {verified['error']}")
 
     if args.out:
         out_path = pathlib.Path(args.out)
@@ -240,11 +247,10 @@ def cmd_issue(args: argparse.Namespace) -> int:
         "device_id": device_id,
         "office_name": verified["office_name"],
         "edition": verified["edition"],
-        "channel": channel,
         "expires_at": verified["expires_at"],
         "max_devices": verified["max_devices"],
         "max_devices_note": "Descriptive metadata only; offline installs enforce cryptographic binding per device_id.",
-        "verifying_public_key_b64": derived_pub_b64,
+        "verifying_public_key_b64": licensing.DEFAULT_PUBLIC_KEY_B64,
     }
     if args.json:
         if not args.out:
@@ -252,11 +258,11 @@ def cmd_issue(args: argparse.Namespace) -> int:
         else:
             print(json.dumps(summary, ensure_ascii=False, indent=2))
     elif args.out:
-        print(f"Issued & verified {channel}/{edition} license: {args.out}")
+        print(f"Issued & verified ({edition}) license: {args.out}")
         print(f"  License ID:  {summary['license_id']}")
         print(f"  Device:      {summary['device_code']} ({device_id})")
         print(f"  Expires at:  {summary['expires_at'] or 'perpetual'}")
-        print(f"  Public key:  {derived_pub_b64}")
+        print(f"  Public key:  {licensing.DEFAULT_PUBLIC_KEY_B64}")
     return 0
 
 
@@ -278,35 +284,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
         target_dev = str(payload.get("device_id") or "")
         device_checked = False
 
-    if args.public_key_b64:
-        pub_b64 = licensing.validate_public_key_b64(args.public_key_b64)
-    elif args.public_key_file or args.public_key_env:
-        pub_b64 = licensing.validate_public_key_b64(
-            _load_key_text(
-                key_file=args.public_key_file,
-                env_var=args.public_key_env,
-                prompt=False,
-                label="Public verifying key",
-            )
-        )
-    elif args.channel == "production":
-        pub_b64 = licensing.DEFAULT_PUBLIC_KEY_B64
-    else:
-        raise ValueError("Specify --public-key-file, --public-key-b64, or --channel production")
-
-    expected_ch = args.channel or str(payload.get("channel") or ("qa" if payload.get("edition") == "qa" else "production")).lower()
     info = licensing.verify_license_token(
         raw,
         current_device_id=target_dev,
-        public_key_b64=pub_b64,
-        expected_channel=expected_ch,
+        public_key_b64=licensing.DEFAULT_PUBLIC_KEY_B64,
     )
     info["device_binding_checked"] = device_checked
     if args.json:
         print(json.dumps(info, ensure_ascii=False, indent=2))
     else:
         print(f"Valid:       {info['licensed']} (status={info['status']})")
-        print(f"Channel:     {expected_ch} (token={info.get('token_channel')})")
         print(f"Edition:     {info.get('edition')}")
         print(f"License ID:  {info.get('license_id')}")
         print(f"Office:      {info.get('office_name')}")
@@ -320,16 +307,23 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Matn Offline Ed25519 License Issuer (Matn License Issuer)")
+    p = argparse.ArgumentParser(description="Matn Offline Ed25519 License Issuer")
     sub = p.add_subparsers(dest="command", required=True)
 
-    kg = sub.add_parser("keygen", help="Generate a new offline Ed25519 keypair (never embed private key in builds)")
+    ck = sub.add_parser("check-key", help="Check whether a private key matches Matn's embedded DEFAULT_PUBLIC_KEY_B64")
+    ck.add_argument("--private-key-file", help="Path to base64 Ed25519 private key file (or '-' for stdin)")
+    ck.add_argument("--private-key-env", default="MATN_ISSUER_PRIVATE_KEY", help="Env var holding base64 private key")
+    ck.add_argument("--prompt-key", action="store_true", help="Prompt interactively via getpass if no key file/env")
+    ck.add_argument("--json", action="store_true", help="Emit JSON summary (never prints private key)")
+    ck.set_defaults(func=cmd_check_key)
+
+    kg = sub.add_parser("keygen", help="Generate an offline Ed25519 keypair saved directly to files")
     kg.add_argument("--out-dir", help="Directory where <prefix>.key and <prefix>.pub will be written")
-    kg.add_argument("--prefix", default="matn_qa", help="Filename prefix when using --out-dir (default: matn_qa)")
+    kg.add_argument("--prefix", default="matn_signing", help="Filename prefix when using --out-dir (default: matn_signing)")
     kg.add_argument("--private-out", help="Explicit output path for private key (chmod 0600 on POSIX)")
     kg.add_argument("--public-out", help="Explicit output path for public verifying key")
     kg.add_argument("--force", action="store_true", help="Overwrite existing key files")
-    kg.add_argument("--json", action="store_true", help="Emit JSON output")
+    kg.add_argument("--json", action="store_true", help="Emit JSON metadata (never prints private key)")
     kg.set_defaults(func=cmd_keygen)
 
     ir = sub.add_parser("inspect-request", help="Verify and display an exported activation request (.json)")
@@ -337,7 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     ir.add_argument("--json", action="store_true", help="Emit JSON output")
     ir.set_defaults(func=cmd_inspect_request)
 
-    iss = sub.add_parser("issue", help="Sign an offline device-bound .lic JSON file")
+    iss = sub.add_parser("issue", help="Sign an offline device-bound .lic JSON file using the vendor private key")
     src = iss.add_mutually_exclusive_group(required=True)
     src.add_argument("--request", help="Path to matn-activation-request-*.json exported from Matn Settings")
     src.add_argument("--device-id", help="Full 64-hex device_id (truncated MATN-XXXX codes are rejected)")
@@ -345,8 +339,12 @@ def build_parser() -> argparse.ArgumentParser:
     iss.add_argument("--private-key-env", default="MATN_ISSUER_PRIVATE_KEY", help="Env var holding base64 private key")
     iss.add_argument("--prompt-key", action="store_true", help="Prompt interactively via getpass if no key file/env")
     iss.add_argument("--office-name", help="Licensed office name (defaults to office_name from --request)")
-    iss.add_argument("--edition", choices=list(licensing.LICENSE_EDITIONS), help="License edition (qa/commercial/trial)")
-    iss.add_argument("--channel", choices=list(licensing.BUILD_CHANNELS), help="Target build channel (qa/production)")
+    iss.add_argument(
+        "--edition",
+        required=True,
+        choices=list(licensing.LICENSE_EDITIONS),
+        help="License edition chosen by issuer (qa / trial / commercial)",
+    )
     iss.add_argument("--days", type=int, help="Validity duration in days (default: 30 for qa/trial)")
     iss.add_argument("--expires-at", help="Explicit UTC date/timestamp (YYYY-MM-DD or ISO-8601)")
     iss.add_argument("--perpetual", action="store_true", help="Issue non-expiring license (requires explicit flag)")
@@ -356,12 +354,8 @@ def build_parser() -> argparse.ArgumentParser:
     iss.add_argument("--json", action="store_true", help="Emit JSON summary")
     iss.set_defaults(func=cmd_issue)
 
-    vf = sub.add_parser("verify", help="Verify a signed .lic file offline")
+    vf = sub.add_parser("verify", help="Verify a signed .lic file offline against Matn's embedded public key")
     vf.add_argument("--license", required=True, help="Path to signed .lic/.json file")
-    vf.add_argument("--public-key-file", help="Path to base64 Ed25519 public key file")
-    vf.add_argument("--public-key-b64", help="Base64 Ed25519 public key")
-    vf.add_argument("--public-key-env", default="MATN_QA_PUBLIC_KEY_B64", help="Env var holding public verifying key")
-    vf.add_argument("--channel", choices=list(licensing.BUILD_CHANNELS), help="Expected channel (qa/production)")
     vf.add_argument("--request", help="Optional activation request file to verify machine binding")
     vf.add_argument("--device-id", help="Optional 64-hex device_id to verify machine binding")
     vf.add_argument("--json", action="store_true", help="Emit JSON output")

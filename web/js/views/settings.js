@@ -25,6 +25,19 @@
     }
   }
 
+  function editionLabel(edition) {
+    switch (String(edition || '').toLowerCase()) {
+      case 'qa':
+        return 'اختبار داخلي (QA)';
+      case 'trial':
+        return 'تجريبي (Trial)';
+      case 'commercial':
+        return 'تجاري (Commercial)';
+      default:
+        return edition || '—';
+    }
+  }
+
   M.views.settings = async function renderSettings(root) {
     const features = M.getFeatures();
     const [data, libData] = await Promise.all([
@@ -84,23 +97,15 @@
             <div class="ce-card-head">
               <h2>${ic('scales', 18)}<span>ترخيص الجهاز (بدون اتصال)</span></h2>
               <div class="inline" style="gap:6px;">
-                ${lic.channel === 'qa' ? `<span class="ce-tag warn" id="licChannelTag">نسخة اختبار (QA)</span>` : `<span class="ce-tag" id="licChannelTag">نسخة تجارية</span>`}
-                <span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'بوابة تجارية مفروضة' : 'بوابة التطوير'}</span>
+                <span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'حماية الترخيص مفروضة' : 'بوابة التطوير'}</span>
                 <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
               </div>
             </div>
             <p class="explain">يُربط الترخيص ببصمة هذا الجهاز فقط باستخدام توقيع Ed25519 دون اتصال بالإنترنت، ويُحفظ خارج مجلد قاعدة البيانات.</p>
             ${
-              lic.channel === 'qa'
-                ? `<div class="notice warm" style="margin-bottom:10px;">
-                    <strong>نسخة اختبار QA:</strong> تقبل هذه النسخة تراخيص الاختبار الموقّعة بمفتاح QA فقط، بينما تبقى النسخة التجارية الإنتاجية مقيّدة بمفتاح الإنتاج وحده وترفض تراخيص QA.
-                  </div>`
-                : ''
-            }
-            ${
               lic.enforced
                 ? `<div class="notice ${lic.licensed ? '' : 'warm'}" style="margin-bottom:10px;">
-                    ${lic.licensed ? 'الترخيص نشط ومفعل: التصدير الرسمي وإصدار PDF ووصولات التسليم وحزم الأرشيف متاحة.' : 'البوابة التجارية مفعّلة: التصدير الرسمي وPDF ووصولات التسليم والأرشفة مقيّدة حتى تفعيل ترخيص هذا الجهاز.'}
+                    ${lic.licensed ? 'الترخيص نشط ومفعل: التصدير الرسمي وإصدار PDF ووصولات التسليم وحزم الأرشيف متاحة.' : 'بوابة الترخيص مفعّلة: التصدير الرسمي وPDF ووصولات التسليم والأرشفة مقيّدة حتى تفعيل ترخيص صالح لهذا الجهاز.'}
                   </div>`
                 : ''
             }
@@ -126,7 +131,7 @@
               </div>
             </div>
             ${lic.license_id ? `<div class="ce-doc-row"><span>رقم الترخيص / المكتب</span><span class="mono" dir="ltr">${esc(lic.license_id)}${lic.office_name ? ` — ${esc(lic.office_name)}` : ''}</span></div>` : ''}
-            ${lic.edition ? `<div class="ce-doc-row"><span>النسخة / الانتهاء</span><span>${esc(lic.edition)}${lic.token_channel ? ` (${esc(lic.token_channel)})` : ''}${lic.expires_at ? ` · ينتهي في ${esc(shortDate(lic.expires_at))}` : ' · ترخيص دائم'}${lic.max_devices ? ` · أجهزة مسجّلة في البيان: ${esc(lic.max_devices)} (وصفي)` : ''}</span></div>` : ''}
+            ${lic.edition ? `<div class="ce-doc-row"><span>نوع الترخيص / الصلاحية</span><span id="licEditionSummary">${esc(editionLabel(lic.edition))}${lic.expires_at ? ` · ينتهي في ${esc(shortDate(lic.expires_at))}` : ' · ترخيص دائم'}${lic.max_devices ? ` · أجهزة مسجّلة في البيان: ${esc(lic.max_devices)} (وصفي)` : ''}</span></div>` : ''}
             ${lic.error ? `<div class="notice warm" style="margin-top:10px;">${esc(lic.error)}</div>` : ''}
             <form id="licActivateForm" style="margin-top:12px;">
               <div class="inline" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
