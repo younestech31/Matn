@@ -84,11 +84,19 @@
             <div class="ce-card-head">
               <h2>${ic('scales', 18)}<span>ترخيص الجهاز (بدون اتصال)</span></h2>
               <div class="inline" style="gap:6px;">
+                ${lic.channel === 'qa' ? `<span class="ce-tag warn" id="licChannelTag">نسخة اختبار (QA)</span>` : `<span class="ce-tag" id="licChannelTag">نسخة تجارية</span>`}
                 <span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'بوابة تجارية مفروضة' : 'بوابة التطوير'}</span>
                 <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
               </div>
             </div>
             <p class="explain">يُربط الترخيص ببصمة هذا الجهاز فقط باستخدام توقيع Ed25519 دون اتصال بالإنترنت، ويُحفظ خارج مجلد قاعدة البيانات.</p>
+            ${
+              lic.channel === 'qa'
+                ? `<div class="notice warm" style="margin-bottom:10px;">
+                    <strong>نسخة اختبار QA:</strong> تقبل هذه النسخة تراخيص الاختبار الموقّعة بمفتاح QA فقط، بينما تبقى النسخة التجارية الإنتاجية مقيّدة بمفتاح الإنتاج وحده وترفض تراخيص QA.
+                  </div>`
+                : ''
+            }
             ${
               lic.enforced
                 ? `<div class="notice ${lic.licensed ? '' : 'warm'}" style="margin-bottom:10px;">
@@ -98,16 +106,27 @@
             }
             <div class="ce-doc-row">
               <div>
-                <strong>رمز بصمة هذا الجهاز</strong>
-                <div class="muted">أرسل هذا الرمز عند طلب إصدار ترخيص الجهاز</div>
+                <strong>رمز بصمة هذا الجهاز (للعرض السريع)</strong>
+                <div class="muted">رمز مختصر للتعريف — لإصدار الترخيص صدّر ملف طلب التفعيل أو أرسل معرّف الجهاز الكامل أدناه</div>
               </div>
-              <div class="inline" style="gap:8px;align-items:center;">
+              <div class="inline" style="gap:8px;align-items:center;flex-wrap:wrap;">
                 <code class="mono" id="licDeviceCode" dir="ltr" style="user-select:all;padding:4px 8px;background:#f5f7f8;border-radius:6px;">${esc(lic.device_code || '—')}</code>
                 <button class="btn outline small" type="button" id="licCopyDeviceBtn">نسخ الرمز</button>
+                <button class="btn primary small" type="button" id="licExportReqBtn">${ic('download', 14)}<span>تصدير طلب التفعيل (.json)</span></button>
+              </div>
+            </div>
+            <div class="ce-doc-row">
+              <div>
+                <strong>معرّف الجهاز الكامل (device_id — 64 hex)</strong>
+                <div class="muted">المعرّف الكامل المطلوب لتوقيع الترخيص دون اتصال</div>
+              </div>
+              <div class="inline" style="gap:8px;align-items:center;flex-wrap:wrap;max-width:100%;">
+                <code class="mono" id="licDeviceIdFull" dir="ltr" style="user-select:all;padding:4px 8px;background:#f5f7f8;border-radius:6px;font-size:11.5px;word-break:break-all;">${esc(lic.device_id || '—')}</code>
+                <button class="btn outline small" type="button" id="licCopyDeviceIdBtn">نسخ المعرّف الكامل</button>
               </div>
             </div>
             ${lic.license_id ? `<div class="ce-doc-row"><span>رقم الترخيص / المكتب</span><span class="mono" dir="ltr">${esc(lic.license_id)}${lic.office_name ? ` — ${esc(lic.office_name)}` : ''}</span></div>` : ''}
-            ${lic.edition ? `<div class="ce-doc-row"><span>النسخة / الانتهاء</span><span>${esc(lic.edition)}${lic.expires_at ? ` · ينتهي في ${esc(shortDate(lic.expires_at))}` : ' · ترخيص دائم'}</span></div>` : ''}
+            ${lic.edition ? `<div class="ce-doc-row"><span>النسخة / الانتهاء</span><span>${esc(lic.edition)}${lic.token_channel ? ` (${esc(lic.token_channel)})` : ''}${lic.expires_at ? ` · ينتهي في ${esc(shortDate(lic.expires_at))}` : ' · ترخيص دائم'}${lic.max_devices ? ` · أجهزة مسجّلة في البيان: ${esc(lic.max_devices)} (وصفي)` : ''}</span></div>` : ''}
             ${lic.error ? `<div class="notice warm" style="margin-top:10px;">${esc(lic.error)}</div>` : ''}
             <form id="licActivateForm" style="margin-top:12px;">
               <div class="inline" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
@@ -385,6 +404,42 @@
           /* ignore clipboard denial */
         }
         toast(`رمز الجهاز: ${code}`);
+      };
+    }
+
+    const copyFullBtn = root.querySelector('#licCopyDeviceIdBtn');
+    if (copyFullBtn) {
+      copyFullBtn.onclick = async () => {
+        const devId = lic.device_id || '';
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(devId);
+            toast('تم نسخ معرّف الجهاز الكامل');
+            return;
+          }
+        } catch (_err) {
+          /* ignore clipboard denial */
+        }
+        toast(`معرّف الجهاز: ${devId}`);
+      };
+    }
+
+    const exportReqBtn = root.querySelector('#licExportReqBtn');
+    if (exportReqBtn) {
+      exportReqBtn.onclick = async () => {
+        try {
+          const code = lic.device_code || 'device';
+          const dest = await CE.pickSaveFile({
+            suggestedName: `matn-activation-request-${code}.json`,
+            filter: 'طلب تفعيل مَتْن (*.json)',
+          });
+          if (dest === null) return;
+          const res = await CE.call('export_activation_request', { dest_path: dest || '' });
+          await CE.triggerStagedDownload(res && res.request_file && res.request_file.staged_rel);
+          toast('تم تصدير ملف طلب التفعيل');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
       };
     }
 

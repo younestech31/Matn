@@ -17,6 +17,7 @@ collected through binary dependency analysis and are never touched here.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 
@@ -30,7 +31,44 @@ if str(SPEC_DIR) not in sys.path:
 sys.path.insert(0, str(ENGINE_DIR / "core"))
 
 from bundle_trim import trim_toc  # noqa: E402
-from ce import library  # noqa: E402
+from ce import library, licensing  # noqa: E402
+
+BUILD_CHANNEL = os.environ.get("MATN_BUILD_CHANNEL", "production").strip().lower() or "production"
+if BUILD_CHANNEL not in licensing.BUILD_CHANNELS:
+    raise SystemExit(f"matn_desktop.spec: unsupported MATN_BUILD_CHANNEL={BUILD_CHANNEL!r}")
+
+QA_PUBLIC_KEY_B64 = os.environ.get("MATN_QA_PUBLIC_KEY_B64", "").strip()
+CHANNEL_BUILD_DIR = ENGINE_DIR / "build" / "generated_channel"
+CHANNEL_MODULE_PATH = CHANNEL_BUILD_DIR / "_matn_build_channel.py"
+CHANNEL_PATHEX: list[str] = []
+CHANNEL_HIDDEN: list[str] = []
+
+if BUILD_CHANNEL == "qa":
+    if not QA_PUBLIC_KEY_B64:
+        raise SystemExit(
+            "matn_desktop.spec: MATN_QA_PUBLIC_KEY_B64 is required when MATN_BUILD_CHANNEL=qa"
+        )
+    try:
+        validated_qa_pub = licensing.validate_public_key_b64(QA_PUBLIC_KEY_B64)
+    except ValueError as exc:
+        raise SystemExit(f"matn_desktop.spec: invalid MATN_QA_PUBLIC_KEY_B64: {exc}") from exc
+    if validated_qa_pub == licensing.DEFAULT_PUBLIC_KEY_B64:
+        raise SystemExit("matn_desktop.spec: QA build must use an independent QA public key")
+    CHANNEL_BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    CHANNEL_MODULE_PATH.write_text(
+        '"""Build-time generated channel manifest (never contains private keys)."""\n'
+        'BUILD_CHANNEL = "qa"\n'
+        f"QA_PUBLIC_KEY_B64 = {validated_qa_pub!r}\n",
+        encoding="utf-8",
+    )
+    CHANNEL_PATHEX.append(str(CHANNEL_BUILD_DIR))
+    CHANNEL_HIDDEN.append("_matn_build_channel")
+else:
+    if QA_PUBLIC_KEY_B64:
+        raise SystemExit(
+            "matn_desktop.spec: MATN_QA_PUBLIC_KEY_B64 must NOT be set during a production build"
+        )
+    CHANNEL_MODULE_PATH.unlink(missing_ok=True)
 
 WEB_DIST = REPO_DIR / "web" / "dist" / "index.html"
 if not WEB_DIST.is_file():
@@ -70,6 +108,7 @@ hiddenimports = [
     "fpdf",
     "arabic_reshaper",
     "bidi",
+    *CHANNEL_HIDDEN,
 ]
 
 # وحدات لا تستخدمها واجهة مَتْن (widgets + QWebEngineView + QWebChannel).
@@ -109,7 +148,7 @@ excludes = [
 
 a = Analysis(
     [str(ENGINE_DIR / "apps" / "desktop" / "web_main.py")],
-    pathex=[str(ENGINE_DIR / "core"), str(ENGINE_DIR / "apps" / "desktop"), str(SERVER_DIR)],
+    pathex=[*CHANNEL_PATHEX, str(ENGINE_DIR / "core"), str(ENGINE_DIR / "apps" / "desktop"), str(SERVER_DIR)],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,
@@ -119,6 +158,14 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+for group_name, entries in (("datas", a.datas), ("pure", a.pure), ("scripts", a.scripts)):
+    for item in entries:
+        entry_name = str(item[0]).lower()
+        if "matn_license_issuer" in entry_name or entry_name.endswith((".key", ".pem", ".pfx")):
+            raise SystemExit(
+                f"matn_desktop.spec: forbidden vendor key/issuer asset in {group_name}: {item[0]}"
+            )
 
 # سياسة الحجم: قصّ موارد Debug ولغات WebEngine وشجرة QML من TOC قبل التجميع
 # (خط الدفاع الثاني؛ الخط الأول excludes أعلاه). لا يُحذف أي DLL هنا.

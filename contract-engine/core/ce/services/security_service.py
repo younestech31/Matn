@@ -668,6 +668,16 @@ class SecurityServiceMixin:
         info["enforced"] = bool(licensing.is_frozen_build() or getattr(self, "enforce_license", False))
         return info
 
+    def activation_request(self, office_name: str = "") -> dict[str, Any]:
+        resolved_office = str(office_name or "").strip()
+        if not resolved_office and not self.locked:
+            try:
+                office = self.office.get_office() or {}
+                resolved_office = str(office.get("name_ar") or office.get("name_fr") or "").strip()
+            except Exception:
+                resolved_office = ""
+        return licensing.build_activation_request(office_name=resolved_office)
+
     def require_active_license(self, action_label: str = "التصدير والتسليم") -> dict[str, Any]:
         if not licensing.is_frozen_build() and not getattr(self, "enforce_license", False):
             return {"enforced": False, "licensed": True}

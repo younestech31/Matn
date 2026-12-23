@@ -79,6 +79,7 @@ def main() -> None:
         )
         run(sys.executable, "tests/test_engine.py")
         run(sys.executable, "tests/test_ce_parity.py")
+        run(sys.executable, "tests/test_qa_licensing.py")
         run(sys.executable, "tests/test_bridge_contract.py")
         run(sys.executable, "tests/test_web_e2e.py")
         run(sys.executable, "tests/test_desktop_web_shell.py")

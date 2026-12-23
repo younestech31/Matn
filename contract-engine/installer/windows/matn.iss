@@ -1,4 +1,4 @@
-﻿; Inno Setup 6 script for Matn standalone Windows desktop installer
+; Inno Setup 6 script for Matn standalone Windows desktop installer
 ; Separates immutable Program runtime from user OfficeData and License directories.
 
 #define MyAppName "Matn"
@@ -8,6 +8,9 @@
 #define MyAppExeName "Matn.exe"
 #ifndef DistDir
   #define DistDir "..\..\dist\Matn"
+#endif
+#ifndef BuildChannel
+  #define BuildChannel "production"
 #endif
 
 [Setup]
@@ -20,7 +23,11 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\build\windows
+#if BuildChannel == "qa"
+OutputBaseFilename=Matn-QA-Setup-{#MyAppVersion}
+#else
 OutputBaseFilename=Matn-Setup-{#MyAppVersion}
+#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

@@ -75,7 +75,9 @@ _UNLOCK_ALLOWED_METHODS = frozenset({
     "unlock_encryption",
     "lock_encryption",
     "license_status",
+    "export_activation_request",
     "activate_license",
+    "activate_license_file",
 })
 
 
@@ -1400,6 +1402,18 @@ class BridgeDispatcher:
 
     def op_license_status(self, public_key_b64: str = "") -> dict[str, Any]:
         return self.engine.license_status(public_key_b64=self._checked_license_key(public_key_b64))
+
+    def op_export_activation_request(self, office_name: str = "", dest_path: str = "") -> dict[str, Any]:
+        """Build and write a canonical activation request JSON containing the full 64-hex device_id."""
+        req = self.engine.activation_request(office_name=str(office_name or ""))
+        code = str(req.get("device_code") or "device").strip()
+        payload = (json.dumps(req, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        return {
+            "request": req,
+            "request_file": self._write_dest_file(
+                payload, dest_path, f"matn-activation-request-{code}.json"
+            ),
+        }
 
     def op_activate_license(self, content: str, public_key_b64: str = "") -> dict[str, Any]:
         return self.engine.activate_license(

@@ -97,6 +97,7 @@
   "auto_recovery_code",
   "ack_auto_recovery",
   "license_status",
+  "export_activation_request",
   "activate_license",
   "activate_license_file",
   "deactivate_license",

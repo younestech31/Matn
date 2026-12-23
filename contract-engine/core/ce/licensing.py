@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import subprocess
 import sys
 import uuid
@@ -214,6 +215,11 @@ except ImportError:  # pragma: no cover - minimal env without cryptography
 LICENSE_FILENAME = "license.dat"
 TRANSFERRED_FILENAME = "transferred.json"
 FORMAT_VERSION = 1
+ACTIVATION_REQUEST_TYPE = "matn-activation-request"
+BUILD_CHANNELS = ("production", "qa")
+LICENSE_EDITIONS = ("commercial", "qa", "trial")
+_FROZEN_CHANNEL_MODULE = "_matn_build_channel"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 #: Embedded Matn vendor verifying public key (Ed25519 raw base64) — never holds private signing key.
 #: Pinned in frozen/packaged builds: neither env vars nor caller arguments may substitute it.
@@ -225,17 +231,77 @@ def is_frozen_build() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def validate_public_key_b64(key_b64: str) -> str:
+    """Validate and normalize a raw 32-byte Ed25519 public key in base64."""
+    clean = str(key_b64 or "").strip()
+    if not clean:
+        raise ValueError("مفتاح التحقق العمومي (Ed25519) فارغ")
+    try:
+        raw = base64.b64decode(clean.encode("ascii"), validate=True)
+    except Exception as exc:
+        raise ValueError("صيغة base64 لمفتاح التحقق غير صالحة") from exc
+    if len(raw) != 32:
+        raise ValueError(f"طول مفتاح التحقق Ed25519 يجب أن يكون 32 بايت (المستلم: {len(raw)})")
+    return clean
+
+
+def _load_frozen_channel_config() -> tuple[str, str]:
+    """Read build-time channel config compiled into frozen bundles.
+
+    Production builds never embed a QA key and always pin DEFAULT_PUBLIC_KEY_B64.
+    QA builds must embed both BUILD_CHANNEL='qa' and a valid 32-byte QA_PUBLIC_KEY_B64
+    distinct from DEFAULT_PUBLIC_KEY_B64 (no private key is ever embedded).
+    """
+    try:
+        mod = __import__(_FROZEN_CHANNEL_MODULE)
+    except ImportError:
+        return "production", DEFAULT_PUBLIC_KEY_B64
+    raw_channel = str(getattr(mod, "BUILD_CHANNEL", "production") or "production").strip().lower()
+    if raw_channel != "qa":
+        return "production", DEFAULT_PUBLIC_KEY_B64
+    qa_pub = validate_public_key_b64(str(getattr(mod, "QA_PUBLIC_KEY_B64", "") or ""))
+    if qa_pub == DEFAULT_PUBLIC_KEY_B64:
+        raise ValueError("مفتاح نسخة الاختبار QA يجب أن يكون مستقلاً عن المفتاح التجاري")
+    return "qa", qa_pub
+
+
+def build_channel() -> str:
+    """Return active build channel ('production' or 'qa')."""
+    if is_frozen_build():
+        return _load_frozen_channel_config()[0]
+    raw = os.environ.get("MATN_BUILD_CHANNEL", "production").strip().lower()
+    return "qa" if raw == "qa" else "production"
+
+
+def active_pinned_public_key() -> str:
+    """Return the pinned public verifying key for the active build."""
+    if is_frozen_build():
+        return _load_frozen_channel_config()[1]
+    if build_channel() == "qa":
+        qa_env = os.environ.get("MATN_QA_PUBLIC_KEY_B64", "").strip()
+        if qa_env:
+            return validate_public_key_b64(qa_env)
+    return DEFAULT_PUBLIC_KEY_B64
+
+
 def resolve_public_key(public_key_b64: str | None = None) -> str:
     """Return the active Ed25519 verifying key, rejecting external keys in frozen builds."""
     caller_key = (public_key_b64 or "").strip()
     env_key = os.environ.get("MATN_LICENSE_PUBLIC_KEY", "").strip()
     if is_frozen_build():
-        if caller_key and caller_key != DEFAULT_PUBLIC_KEY_B64:
+        pinned = active_pinned_public_key()
+        if caller_key and caller_key != pinned:
             raise ValueError("مفتاح التحقق الخارجي غير مسموح به في النسخة المجمّعة")
-        if env_key and env_key != DEFAULT_PUBLIC_KEY_B64:
+        if env_key and env_key != pinned:
             raise ValueError("تجاوز مفتاح الترخيص عبر متغيرات البيئة غير مسموح به في النسخة المجمّعة")
-        return DEFAULT_PUBLIC_KEY_B64
-    return (caller_key or env_key or DEFAULT_PUBLIC_KEY_B64).strip()
+        return pinned
+    if caller_key:
+        return caller_key
+    if env_key:
+        return env_key
+    if build_channel() == "qa":
+        return active_pinned_public_key()
+    return DEFAULT_PUBLIC_KEY_B64
 
 
 def license_enforcement_enabled(explicit: bool | None = None) -> bool:
@@ -344,28 +410,127 @@ def generate_keypair() -> tuple[str, str]:
     return base64.b64encode(priv_raw).decode("ascii"), base64.b64encode(pub_raw).decode("ascii")
 
 
+def is_valid_device_id(device_id: str) -> bool:
+    return bool(_HEX64_RE.fullmatch(str(device_id or "").strip().lower()))
+
+
+def normalize_device_id(device_id: str) -> str:
+    clean = str(device_id or "").strip()
+    if clean.upper().startswith("MATN-"):
+        raise ValueError(
+            "رمز العرض المختصر (MATN-...) يعرض أول 16 محرفًا فقط ولا يكفي لتوقيع الترخيص؛ "
+            "استخدم ملف طلب التفعيل (.json) أو معرّف الجهاز الكامل (64 محرفًا hex)."
+        )
+    low = clean.lower()
+    if not _HEX64_RE.fullmatch(low):
+        raise ValueError("معرّف الجهاز (device_id) غير صالح: يجب أن يكون 64 محرفًا ست عشريًا (hex)")
+    return low
+
+
+def build_activation_request(
+    *,
+    office_name: str = "",
+    channel: str | None = None,
+    app_version: str = "0.3.0",
+    raw_source: str | None = None,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Build an offline activation request containing the full 64-hex device_id."""
+    fp = machine_fingerprint(raw_source=raw_source)
+    active_ch = build_channel()
+    if channel is not None and not is_frozen_build():
+        req_ch = str(channel).strip().lower()
+        if req_ch not in BUILD_CHANNELS:
+            raise ValueError(f"قناة البناء غير صالحة: {channel}")
+    else:
+        req_ch = active_ch
+    payload: dict[str, Any] = {
+        "type": ACTIVATION_REQUEST_TYPE,
+        "v": FORMAT_VERSION,
+        "device_id": fp["device_id"],
+        "device_code": fp["device_code"],
+        "channel": req_ch,
+        "edition_requested": "qa" if req_ch == "qa" else "commercial",
+        "office_name": str(office_name or "").strip(),
+        "platform": platform.system(),
+        "app_version": str(app_version or "0.3.0").strip(),
+        "created_at": created_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    payload["request_sha256"] = hashlib.sha256(_canonical_json(payload)).hexdigest()
+    return payload
+
+
+def parse_activation_request(raw_content: str) -> dict[str, Any]:
+    """Parse and integrity-verify an exported activation request JSON document."""
+    try:
+        data = json.loads(raw_content)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"ملف طلب التفعيل ليس JSON صالحًا: {exc.msg}") from exc
+    if not isinstance(data, dict) or data.get("type") != ACTIVATION_REQUEST_TYPE:
+        raise ValueError("صيغة ملف طلب التفعيل غير معروفة")
+    if int(data.get("v") or 0) != FORMAT_VERSION:
+        raise ValueError("إصدار طلب التفعيل غير مدعوم")
+    device_id = normalize_device_id(str(data.get("device_id") or ""))
+    expected_code = format_device_code(device_id)
+    given_code = str(data.get("device_code") or "").strip().upper()
+    if given_code and given_code != expected_code:
+        raise ValueError("عدم تطابق رمز العرض المختصر مع معرّف الجهاز الكامل في طلب التفعيل")
+    ch = str(data.get("channel") or "production").strip().lower()
+    if ch not in BUILD_CHANNELS:
+        raise ValueError(f"قناة طلب التفعيل غير صالحة: {ch}")
+    digest = str(data.get("request_sha256") or "").strip().lower()
+    if digest:
+        unsigned = {k: v for k, v in data.items() if k != "request_sha256"}
+        expected_digest = hashlib.sha256(_canonical_json(unsigned)).hexdigest()
+        if digest != expected_digest:
+            raise ValueError("تعذّر التحقق من سلامة ملف طلب التفعيل (تعديل أو تلف في SHA-256)")
+    normalized = dict(data)
+    normalized["device_id"] = device_id
+    normalized["device_code"] = expected_code
+    normalized["channel"] = ch
+    return normalized
+
+
 def issue_license(
     private_key_b64: str,
     *,
     device_id: str,
     office_name: str,
     edition: str = "commercial",
+    channel: str | None = None,
     max_devices: int = 1,
     expires_at: str | None = None,
     license_id: str | None = None,
     issued_at: str | None = None,
 ) -> str:
-    """Sign an offline device-bound license file (vendor-side tool / test helper)."""
+    """Sign an offline device-bound license file (vendor-side tool / test helper).
+
+    Note: ``max_devices`` is recorded as descriptive metadata only; offline installs
+    bind strictly to one hardware ``device_id`` and do not run a central seat server.
+    """
     if not HAVE_ED25519:
         raise RuntimeError("cryptography is required to sign Matn licenses")
+    norm_dev = normalize_device_id(device_id)
+    ed = str(edition or "commercial").strip().lower()
+    if ed not in LICENSE_EDITIONS:
+        raise ValueError(f"نوع الترخيص غير صالح: {edition}")
+    eff_channel = str(channel).strip().lower() if channel else ("qa" if ed == "qa" else "production")
+    if eff_channel not in BUILD_CHANNELS:
+        raise ValueError(f"قناة الترخيص غير صالحة: {eff_channel}")
+    if eff_channel == "production" and ed == "qa":
+        raise ValueError("لا يمكن إصدار ترخيص QA لقناة الإنتاج التجارية")
+    if eff_channel == "qa" and ed == "commercial":
+        raise ValueError("لا يمكن إصدار ترخيص تجاري على قناة الاختبار QA")
+
     priv = Ed25519PrivateKey.from_private_bytes(base64.b64decode(private_key_b64))
     payload = {
         "v": FORMAT_VERSION,
         "license_id": license_id or uuid.uuid4().hex[:16].upper(),
         "office_name": str(office_name or "").strip(),
-        "device_id": str(device_id).strip().lower(),
+        "device_id": norm_dev,
         "max_devices": max(1, int(max_devices)),
-        "edition": str(edition or "commercial"),
+        "edition": ed,
+        "channel": eff_channel,
         "issued_at": issued_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "expires_at": expires_at,
     }
@@ -385,17 +550,27 @@ def verify_license_token(
     public_key_b64: str | None = None,
     now_utc: dt.datetime | None = None,
     transferred_ids: set[str] | None = None,
+    expected_channel: str | None = None,
 ) -> dict[str, Any]:
     fp_code = format_device_code(current_device_id)
+    active_channel = build_channel()
+    check_channel = (
+        active_channel
+        if (is_frozen_build() or expected_channel is None)
+        else str(expected_channel).strip().lower()
+    )
     base_info: dict[str, Any] = {
         "licensed": False,
         "status": "invalid",
         "device_id": current_device_id,
         "device_code": fp_code,
+        "channel": check_channel,
+        "token_channel": "",
         "license_id": "",
         "office_name": "",
         "edition": "",
         "max_devices": 0,
+        "max_devices_enforced": False,
         "issued_at": "",
         "expires_at": None,
         "error": "",
@@ -430,14 +605,26 @@ def verify_license_token(
         return base_info
 
     lic_id = str(payload.get("license_id") or "")
+    tok_edition = str(payload.get("edition") or "").strip().lower()
+    tok_channel = str(payload.get("channel") or ("qa" if tok_edition == "qa" else "production")).strip().lower()
     base_info.update({
         "license_id": lic_id,
         "office_name": str(payload.get("office_name") or ""),
         "edition": str(payload.get("edition") or ""),
+        "token_channel": tok_channel,
         "max_devices": int(payload.get("max_devices") or 1),
         "issued_at": str(payload.get("issued_at") or ""),
         "expires_at": payload.get("expires_at"),
     })
+
+    if check_channel == "production" and (tok_channel == "qa" or tok_edition == "qa"):
+        base_info["status"] = "channel_mismatch"
+        base_info["error"] = "هذا الترخيص مخصّص لنسخة الاختبار (QA) ولا يمكن استخدامه على النسخة التجارية"
+        return base_info
+    if check_channel == "qa" and tok_channel != "qa" and tok_edition not in ("qa", "trial"):
+        base_info["status"] = "channel_mismatch"
+        base_info["error"] = "هذا الترخيص مخصّص للإنتاج التجاري ولا يطابق نسخة الاختبار (QA)"
+        return base_info
 
     if transferred_ids and lic_id in transferred_ids:
         base_info["status"] = "transferred"
@@ -492,16 +679,20 @@ class LicenseManager:
 
     def status(self, *, public_key_b64: str | None = None) -> dict[str, Any]:
         fp = machine_fingerprint()
+        active_channel = build_channel()
         if not self.license_file.is_file():
             return {
                 "licensed": False,
                 "status": "unlicensed",
                 "device_id": fp["device_id"],
                 "device_code": fp["device_code"],
+                "channel": active_channel,
+                "token_channel": "",
                 "license_id": "",
                 "office_name": "",
                 "edition": "",
                 "max_devices": 0,
+                "max_devices_enforced": False,
                 "issued_at": "",
                 "expires_at": None,
                 "license_path": str(self.license_file),
