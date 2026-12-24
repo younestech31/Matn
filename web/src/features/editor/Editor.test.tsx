@@ -333,9 +333,9 @@ describe('Matn React Editor Screen (Phase 4)', () => {
   });
 
   it('guards unsaved markdown edits on navigation and saves draft cleanly via #btnSaveDraft', async () => {
-    const { api, callSpy, detailState } = makeHarness(async (method) => {
+    const { api, callSpy, detailState } = makeHarness(async (method, params) => {
       if (method === 'save_draft') {
-        detailState.draft!.markdown = String(params.markdown || '');
+        detailState.draft!.markdown = String(params.markdown ?? '');
         return detailState;
       }
       return undefined;
@@ -390,7 +390,7 @@ describe('Matn React Editor Screen (Phase 4)', () => {
     const partiesStore: CePartyRecord[] = [
       { id: 'p1', kind: 'individual', name: 'عمر بوزيد', summary: 'بائع', version: 1 },
     ];
-    const { api, callSpy, detailState } = makeHarness(async (method, params) => {
+    const { api, callSpy, detailState } = makeHarness(async (method) => {
       if (method === 'clause_set_meta') return detailState;
       if (method === 'clause_add') return detailState;
       if (method === 'clause_duplicate') return detailState;
