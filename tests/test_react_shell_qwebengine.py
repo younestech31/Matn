@@ -1,7 +1,7 @@
-"""Real PySide6 QWebEngineView + QWebChannel integration test for web/dist/react-shell.html.
+"""Real PySide6 QWebEngineView + QWebChannel integration test for the default React UI.
 
-Verifies the Phase 1 React IIFE shell WITHOUT replacing the default web/dist/index.html:
-  1. Loads web/dist/react-shell.html strictly over file:// inside MatnWebWindow.
+Verifies that MatnWebWindow selects web/dist/react-shell.html by default:
+  1. Loads the production React shell strictly over file:// inside MatnWebWindow.
   2. Zero JavaScript console errors and zero CSP violations.
   3. React mounts and reaches data-app-ready="true".
   4. QWebChannel is detected (globalThis.CE.isQt() === true).
@@ -83,6 +83,11 @@ class ReactShellQWebEngineTest(unittest.TestCase):
             REACT_SHELL_DIST.is_file(),
             "Run `npm run build` first to produce web/dist/react-shell.html",
         )
+        self.assertEqual(
+            web_main.WEB_DIST.resolve(),
+            REACT_SHELL_DIST.resolve(),
+            "The desktop launcher must prefer React when its production shell is built.",
+        )
         raw_html = REACT_SHELL_DIST.read_text(encoding="utf-8")
         self.assertIsNone(
             re.search(r"""<(?:script[^>]+src|link[^>]+href)\s*=\s*["']https?://""", raw_html, re.IGNORECASE),
@@ -94,7 +99,7 @@ class ReactShellQWebEngineTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             data_dir = pathlib.Path(td) / "office"
-            win = web_main.MatnWebWindow(data_dir, REACT_SHELL_DIST)
+            win = web_main.MatnWebWindow(data_dir, web_main.WEB_DIST)
             original_console = win.page.javaScriptConsoleMessage
 
             def capture_console(level, message, line_number, source_id):

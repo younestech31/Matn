@@ -32,9 +32,18 @@ sys.path.insert(0, str(ENGINE_DIR / "core"))
 from bundle_trim import trim_toc  # noqa: E402
 from ce import library  # noqa: E402
 
-WEB_DIST = REPO_DIR / "web" / "dist" / "index.html"
+WEB_DIST_DIR = REPO_DIR / "web" / "dist"
+if not (WEB_DIST_DIR / "index.html").is_file():
+    WEB_DIST_DIR = ENGINE_DIR / "desktop_runtime" / "web" / "dist"
+WEB_DIST = WEB_DIST_DIR / "index.html"
+REACT_WEB_DIST = WEB_DIST_DIR / "react-shell.html"
 if not WEB_DIST.is_file():
-    WEB_DIST = ENGINE_DIR / "desktop_runtime" / "web" / "dist" / "index.html"
+    raise SystemExit(f"matn_desktop.spec: Vanilla fallback shell is missing: {WEB_DIST}")
+if not REACT_WEB_DIST.is_file():
+    raise SystemExit(
+        "matn_desktop.spec: React production shell is missing. "
+        "Run npm run build before packaging."
+    )
 
 SERVER_DIR = REPO_DIR / "server"
 if not (SERVER_DIR / "ce_bridge.py").is_file():
@@ -54,6 +63,8 @@ datas = [
     (str(ENGINE_DIR / "core" / "ce" / "migrations"), "ce/migrations"),
     (str(MATN_TEMPLATES_DIR), "assets/templates/matn"),
     (str(MATN_MANIFEST), "assets/templates"),
+    # React is the default UI; the Vanilla shell remains available for rollback.
+    (str(REACT_WEB_DIST), "desktop_runtime/web/dist"),
     (str(WEB_DIST), "desktop_runtime/web/dist"),
     (str(SERVER_DIR / "ce_bridge.py"), "desktop_runtime/server"),
     (str(SERVER_DIR / "ce_methods.json"), "desktop_runtime/server"),

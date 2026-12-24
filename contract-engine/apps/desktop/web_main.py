@@ -29,16 +29,34 @@ HERE = pathlib.Path(__file__).resolve().parent
 ENGINE_ROOT = HERE.parents[1]
 REPO_ROOT = HERE.parents[2]
 _MEIPASS = pathlib.Path(getattr(sys, "_MEIPASS", ENGINE_ROOT))
-_MONO_WEB_DIST = REPO_ROOT / "web" / "dist" / "index.html"
-_PKG_WEB_DIST = ENGINE_ROOT / "desktop_runtime" / "web" / "dist" / "index.html"
-_FROZEN_WEB_DIST = _MEIPASS / "desktop_runtime" / "web" / "dist" / "index.html"
-ROOT = REPO_ROOT if _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file() else ENGINE_ROOT
-if getattr(sys, "frozen", False) and _FROZEN_WEB_DIST.is_file():
-    WEB_DIST = _FROZEN_WEB_DIST
-elif _MONO_WEB_DIST.is_file() or not _PKG_WEB_DIST.is_file():
-    WEB_DIST = _MONO_WEB_DIST
-else:
-    WEB_DIST = _PKG_WEB_DIST
+
+
+def _resolve_default_web_dist() -> tuple[pathlib.Path, pathlib.Path]:
+    """Prefer React; keep Vanilla JS as an automatic rollback when React is absent."""
+    if getattr(sys, "frozen", False):
+        packaged_dist = _MEIPASS / "desktop_runtime" / "web" / "dist"
+        candidates = [
+            (packaged_dist / "react-shell.html", ENGINE_ROOT),
+            (packaged_dist / "index.html", ENGINE_ROOT),
+        ]
+    else:
+        mono_dist = REPO_ROOT / "web" / "dist"
+        packaged_dist = ENGINE_ROOT / "desktop_runtime" / "web" / "dist"
+        candidates = [
+            (mono_dist / "react-shell.html", REPO_ROOT),
+            (packaged_dist / "react-shell.html", ENGINE_ROOT),
+            (mono_dist / "index.html", REPO_ROOT),
+            (packaged_dist / "index.html", ENGINE_ROOT),
+        ]
+
+    for html_path, root_path in candidates:
+        if html_path.is_file():
+            return html_path, root_path
+
+    return candidates[0]
+
+
+WEB_DIST, ROOT = _resolve_default_web_dist()
 
 
 def default_data_dir() -> pathlib.Path:
@@ -262,16 +280,31 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
             on_meta_ok,
         )
 
-    def on_loaded(ok: bool) -> None:
-        if not ok:
-            finish(1, "load-failed")
-            return
-        _smoke_log("stage=load ok")
+    def on_react_ready() -> None:
         step_sync(
             "Boolean(globalThis.CE && globalThis.CE.isQt()) ? 'OK' : 'ERR:isQt-unavailable'",
             "bridge",
             on_bridge,
         )
+
+    def on_loaded(ok: bool) -> None:
+        if not ok:
+            finish(1, "load-failed")
+            return
+        _smoke_log("stage=load ok")
+        wait_for_react = (
+            "window.__matnSmoke = null;"
+            "window.__matnReactStarted = Date.now();"
+            "(function waitForMatnReact(){"
+            "if (document.getElementById('matn-react-root') && "
+            "document.querySelector('#workbench[data-app-ready=true]')) {"
+            "window.__matnSmoke = 'OK'; return;}"
+            f"if (Date.now() - window.__matnReactStarted > {SMOKE_STAGE_MS}) {{"
+            "window.__matnSmoke = 'ERR:react-app-not-ready'; return;}"
+            "setTimeout(waitForMatnReact, 80);"
+            "})();'QUEUED';"
+        )
+        step_queued(wait_for_react, "react-ui", on_react_ready)
 
     def on_timeout() -> None:
         finish(2, "timeout")
@@ -283,7 +316,7 @@ def run_smoke_test(app: QApplication, win: MatnWebWindow) -> None:
     outcome["timer"] = timer  # يبقى حيًا طوال حلقة الأحداث عبر إغلاقات finish/on_timeout
     timer.start(SMOKE_TIMEOUT_MS)
     _smoke_log(
-        f"smoke start (timeout {SMOKE_TIMEOUT_MS} ms) web={WEB_DIST} exists={WEB_DIST.is_file()} frozen={bool(getattr(sys, 'frozen', False))}"
+        f"smoke start (timeout {SMOKE_TIMEOUT_MS} ms) web={win.html_path} exists={win.html_path.is_file()} frozen={bool(getattr(sys, 'frozen', False))}"
     )
 
 
@@ -301,7 +334,7 @@ def main() -> int:
 
     html_path = pathlib.Path(args.html)
     if not html_path.is_file():
-        print(f"UI bundle missing: {html_path}. Run: python3 web/build_web.py", file=sys.stderr)
+        print(f"UI bundle missing: {html_path}. Run: npm run build", file=sys.stderr)
         if args.smoke_test:
             _smoke_log(f"ui-bundle-missing:{html_path}")
         return 1

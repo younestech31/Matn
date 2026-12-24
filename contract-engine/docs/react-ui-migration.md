@@ -238,3 +238,16 @@
 | دورة الحياة، نسخة العمل، الإمضاء، الوثائق، الفهرسة، التصدير، التسجيل/الشهر/التسليم/الأرشيف | `editor_lifecycle.js`، `editor_events.js` (534–809) | `advance`, `save_working_copy`, `open_working_copy`, `reveal_working_copy`, `attach_document`, `detach_document`, `set_docs_complete`, `index_acte`, `export_document`, `export_pdf`, `save_generated_file`, `record_registration`, `record_publication`, `deliver`, `delivery_receipt`, `receipt_history`, `archive_package` | `features/editor/EditorLifecyclePanel.tsx` + `dialogs/LifecycleDialogs.tsx` | `Editor.test.tsx` (نسخة العمل الخارجية، `set_docs_complete`، الفهرسة، التصدير والأرشفة) |
 | نوافذ البنود، خصائص المتغير، الصياغة والتفقيط، المساعد اللغوي، الأطراف، استيراد Word، مكتبة البنود، حفظ نموذج، تواريخ الإمضاء، اللقطات والفروق، الإصدارات، فحص القالب، المتابعة، النسخ الاحتياطي | `features/drafting.js`, `linguistics.js`, `parties.js`, `models_backup.js`, `modals.js` | `clause_*`, `var_*`, `grammar_compute`, `append_grammar_phrase`, `tafqeet`, `linguist_*`, `parties_*`, `docx_import_*`, `search_clauses`, `modele_save`, `set_signing_dates`, `approve`, `download_working_copy`, `open_new_revision`, `snapshot_diff`, `restore_snapshot`, `template_report_for_depot`, `log_followup`, `backup_*`, `audit_export` | `features/editor/dialogs/` + `BackupDialog.tsx` + `FollowupDialog.tsx` | `Editor.test.tsx` (تغطية الوظائف وحصر التركيز Focus Trap ومقاومة أخطاء Python) |
 
+---
+
+## 11. اعتماد React كواجهة التشغيل الافتراضية
+
+بعد اكتمال ترحيل الشاشات الخمس والتحقق من React عبر QWebEngine، أصبحت حزمة React هي واجهة التشغيل الافتراضية في سطح المكتب:
+
+- يختار web_main.py ملف react-shell.html أولًا في بيئة المستودع، وفي الحزمة المجمّعة desktop_runtime/web/dist/react-shell.html.
+- يبقى index.html المبني من Vanilla JS محفوظًا داخل الحزمة كمسار رجوع تلقائي عند غياب حزمة React، ولم تُحذف ملفات web/js/.
+- يضمّن PyInstaller ملفي React وVanilla معًا؛ ويرفض بناء نسخة سطح المكتب إذا غابت حزمة React الإنتاجية.
+- فحص التشغيل المجمّع لا يكتفي بتحميل HTML أو نجاح QWebChannel؛ بل ينتظر تركيب React ووصول #workbench[data-app-ready="true"] قبل متابعة فحوص الجسر والبيانات والنسخ الاحتياطي والطباعة.
+- أصبح اختبار QWebChannel الشامل يفتح المسار الذي يختاره المشغّل افتراضيًا، ويظل اختبار React المنفصل يتحقق من CSP وعدم وجود أخطاء JavaScript أو طلبات أصول خارجية.
+
+هذا التغيير يبدّل واجهة العرض الافتراضية فقط. محرك Python وقاعدة SQLite وجسر QWebChannel وعمليات الأعمال لم تتغير.

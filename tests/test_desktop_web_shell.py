@@ -4,7 +4,7 @@ Runs in CI where PySide6-Addons + libegl1 + QT_QPA_PLATFORM=offscreen are instal
 and skips cleanly on environments without Qt WebEngine.
 
 Verifies:
-  1. MatnWebWindow loads the trusted local web/dist/index.html bundle.
+  1. MatnWebWindow loads the launcher-selected UI (React by default, Vanilla fallback).
   2. MatnWebEnginePage blocks external navigation, popups, and actively connects
      to Qt's real permission-denial signal (permissionRequested or featurePermissionRequested).
   3. The full workflow — office identity, depot with declared_value, drafting with
@@ -25,8 +25,6 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DESKTOP_DIR = ROOT / "contract-engine" / "apps" / "desktop"
-WEB_DIST = ROOT / "web" / "dist" / "index.html"
-
 try:
     from PySide6.QtCore import QEventLoop, QTimer, QUrl
     from PySide6.QtWebEngineCore import QWebEnginePage
@@ -37,6 +35,12 @@ try:
     HAVE_QT_WEBENGINE = True
 except Exception:
     HAVE_QT_WEBENGINE = False
+
+WEB_DIST = (
+    web_main.WEB_DIST
+    if HAVE_QT_WEBENGINE
+    else ROOT / "web" / "dist" / "react-shell.html"
+)
 
 
 def _pump_until(predicate, timeout_ms: int = 15000, *, tick_counter: list[int] | None = None) -> bool:
@@ -145,7 +149,10 @@ class DesktopWebShellIntegrationTest(unittest.TestCase):
         self.assertTrue(self._run_js(win, "Boolean(globalThis.CE && globalThis.CE.isQt())"))
 
     def test_desktop_window_isolation_async_docx_and_persistence(self) -> None:
-        self.assertTrue(WEB_DIST.is_file(), "Run python3 web/build_web.py first")
+        self.assertTrue(WEB_DIST.is_file(), "Run npm run build first")
+        react_shell = ROOT / "web" / "dist" / "react-shell.html"
+        if react_shell.is_file():
+            self.assertEqual(WEB_DIST.resolve(), react_shell.resolve())
         with tempfile.TemporaryDirectory() as td:
             working_root = pathlib.Path(td) / "working-copies"
             working_root_patch = patch.dict(
