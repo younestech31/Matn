@@ -21,12 +21,20 @@ export interface ModelsFilterState {
 
 export type SettingsAnchor = 'library' | 'docsPolicy' | null;
 
+export interface PendingNavigation {
+  screen: ScreenKey;
+  depotId?: number | null;
+  settingsAnchor?: SettingsAnchor;
+}
+
 export interface AppUiState {
   activeScreen: ScreenKey;
   selectedDepotId: number | null;
   settingsAnchor: SettingsAnchor;
   selectedPolicyType: string;
   notice: string | null;
+  editorDirty: boolean;
+  pendingNavigation: PendingNavigation | null;
   receptionFilter: ReceptionFilterState;
   modelsFilter: ModelsFilterState;
 }
@@ -37,7 +45,11 @@ export type AppUiAction =
       screen: ScreenKey;
       depotId?: number | null;
       settingsAnchor?: SettingsAnchor;
+      force?: boolean;
     }
+  | { type: 'confirmPendingNavigation' }
+  | { type: 'cancelPendingNavigation' }
+  | { type: 'setEditorDirty'; dirty: boolean }
   | { type: 'notify'; message: string | null }
   | { type: 'setReceptionFilter'; filter: ReceptionFilterState }
   | { type: 'setModelsFilter'; filter: ModelsFilterState }
@@ -50,6 +62,8 @@ const initialState: AppUiState = {
   settingsAnchor: null,
   selectedPolicyType: '',
   notice: null,
+  editorDirty: false,
+  pendingNavigation: null,
   receptionFilter: {
     query: '',
     state: '',
@@ -61,16 +75,53 @@ const initialState: AppUiState = {
   },
 };
 
+function applyNavigation(state: AppUiState, nav: PendingNavigation): AppUiState {
+  const nextDepotId = nav.depotId !== undefined ? nav.depotId : state.selectedDepotId;
+  const depotChanged = nextDepotId !== state.selectedDepotId;
+  const screenChanged = nav.screen !== state.activeScreen;
+  return {
+    ...state,
+    activeScreen: nav.screen,
+    selectedDepotId: nextDepotId,
+    settingsAnchor: nav.screen === 'settings' ? (nav.settingsAnchor ?? null) : null,
+    editorDirty: screenChanged || depotChanged ? false : state.editorDirty,
+    pendingNavigation: null,
+  };
+}
+
 function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
   switch (action.type) {
-    case 'navigate':
-      return {
-        ...state,
-        activeScreen: action.screen,
-        selectedDepotId: action.depotId !== undefined ? action.depotId : state.selectedDepotId,
-        settingsAnchor:
-          action.screen === 'settings' ? (action.settingsAnchor ?? null) : null,
-      };
+    case 'navigate': {
+      const targetDepotId =
+        action.depotId !== undefined ? action.depotId : state.selectedDepotId;
+      const leavesUnsavedEditor =
+        state.activeScreen === 'editor' &&
+        state.editorDirty &&
+        !action.force &&
+        (action.screen !== 'editor' || targetDepotId !== state.selectedDepotId);
+      if (leavesUnsavedEditor) {
+        return {
+          ...state,
+          pendingNavigation: {
+            screen: action.screen,
+            depotId: action.depotId,
+            settingsAnchor: action.settingsAnchor,
+          },
+        };
+      }
+      return applyNavigation(state, {
+        screen: action.screen,
+        depotId: action.depotId,
+        settingsAnchor: action.settingsAnchor,
+      });
+    }
+    case 'confirmPendingNavigation':
+      if (!state.pendingNavigation) return state;
+      return applyNavigation(state, state.pendingNavigation);
+    case 'cancelPendingNavigation':
+      return { ...state, pendingNavigation: null };
+    case 'setEditorDirty':
+      return { ...state, editorDirty: action.dirty };
     case 'notify':
       return { ...state, notice: action.message };
     case 'setReceptionFilter':

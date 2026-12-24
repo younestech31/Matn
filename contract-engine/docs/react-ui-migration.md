@@ -219,3 +219,22 @@
   - `UnlockVaultDialog.tsx`، و`RotatePassphraseDialog.tsx`، و`TemplateReportDialog.tsx`، وإعادة استخدام `ConfirmDeleteDialog.tsx` مع `useDialogFocusTrap`.
 - تبقى شاشة `Editor` فقط خارج نطاق الترحيل مؤقتًا، مع بقاء `web/js/*` و`web/dist/index.html` وPython/SQLite دون تغيير.
 
+---
+
+## 10. المرحلة 4 (الأخيرة): ترحيل شاشة المحرر (`Editor.tsx`) والنوافذ المرتبطة
+
+### خريطة التكافؤ الوظيفي الكاملة قبل التنفيذ
+
+| الوظيفة / القسم في المحرر | ملف Vanilla JS القديم | عملية Python / CE API المقابلة | مكون React الجديد | التغطية الاختبارية المخططة |
+| --- | --- | --- | --- | --- |
+| الحالة الفارغة واختيار الملف الافتراضي | `editor.js` (13–41)، `editor_workspace.js` (`ensureDepotList`) | `search_depots`, `load_demo_data`, `security_status` → `create_depot` | `features/editor/Editor.tsx` + `NewDepotDialog.tsx` | `Editor.test.tsx` (حالة القاعدة الفارغة وتحميل التجريبي) |
+| شريط الملف العلوي والتبديل بين الأوضاع والملفات وحفظ المسوّدة | `editor.js` (76–126)، `editor_events.js` (14–29, 397, 490–502) | `depot_detail`, `save_draft` | `Editor.tsx` + `ConfirmDeleteDialog.tsx` (حارس التعديلات غير المحفوظة بدل `window.confirm`) | `Editor.test.tsx` (منع فقدان التعديلات عند التنقل/تغيير الملف) |
+| فهرس البنود الأيمن والسحب والإفلات وقائمة الأدوات | `editor.js` (129–186)، `editor_events.js` (247–271, 403–481, 811–827) | `clause_move`, `clause_add`, `clause_update`, `clause_duplicate`, `clause_delete`, `clause_set_rule`, `set_exclusions` | `features/editor/EditorOutlineRail.tsx` + `phoneBar` للأجهزة اللوحية | `Editor.test.tsx` + Playwright `1440×900` و`768×1024` |
+| شريط الأدوات (تراجع، عريض، محاذاة، إدراج حقل/بند، تكبير) | `editor.js` (188–208)، `editor_events.js` (31–36, 283–395) | `restore_snapshot`, `clause_set_meta`, `insert_variable` | `features/editor/EditorPaperWorkspace.tsx` | `Editor.test.tsx` (تراجع عبر `#tbUndo`, محاذاة، إدراج متغير/بند) |
+| بدء الصياغة من نموذج أو مسوّدة فارغة | `editor_workspace.js` (66–95)، `editor_events.js` (504–532) | `start_draft` | `EditorPaperWorkspace.tsx` | `Editor.test.tsx` (`start_draft` من نموذج وفارغة) |
+| ورقة العقد (`paper`) وشرائح المتغيرات المفقطة | `editor_workspace.js` (24–48, 121–157)، `editor_events.js` (86–245) | `depot_detail.clauses[].segments`, `tafqeet` | `EditorPaperWorkspace.tsx` (عرض JSX مباشر دون `dangerouslySetInnerHTML`) | `Editor.test.tsx` (`tafqeet` ونقر الرقائق والتركيز) |
+| محرر المصدر (`markdown`) والمعاينة الحية | `editor_workspace.js` (97–118)، `editor_events.js` (50–84, 273–281) | `preview_draft_text`, `save_draft` | `EditorPaperWorkspace.tsx` (يحافظ على نص المؤلف وموضع المؤشر) | `Editor.test.tsx` (`preview_draft_text` وبقاء المؤشر والنص) |
+| لوحة المتغيرات والبحث المحلي وتبويب الجاهزية | `editor.js` (231–345)، `editor_events.js` (38–48, 86–234) | `set_variable`, `tafqeet`, `draft_readiness`, `transitions` | `features/editor/EditorFieldsRail.tsx` | `Editor.test.tsx` (**0** استدعاءات `depot_detail` أثناء `#varSearchInput`) |
+| دورة الحياة، نسخة العمل، الإمضاء، الوثائق، الفهرسة، التصدير، التسجيل/الشهر/التسليم/الأرشيف | `editor_lifecycle.js`، `editor_events.js` (534–809) | `advance`, `save_working_copy`, `open_working_copy`, `reveal_working_copy`, `attach_document`, `detach_document`, `set_docs_complete`, `index_acte`, `export_document`, `export_pdf`, `save_generated_file`, `record_registration`, `record_publication`, `deliver`, `delivery_receipt`, `receipt_history`, `archive_package` | `features/editor/EditorLifecyclePanel.tsx` + `dialogs/LifecycleDialogs.tsx` | `Editor.test.tsx` (نسخة العمل الخارجية، `set_docs_complete`، الفهرسة، التصدير والأرشفة) |
+| نوافذ البنود، خصائص المتغير، الصياغة والتفقيط، المساعد اللغوي، الأطراف، استيراد Word، مكتبة البنود، حفظ نموذج، تواريخ الإمضاء، اللقطات والفروق، الإصدارات، فحص القالب، المتابعة، النسخ الاحتياطي | `features/drafting.js`, `linguistics.js`, `parties.js`, `models_backup.js`, `modals.js` | `clause_*`, `var_*`, `grammar_compute`, `append_grammar_phrase`, `tafqeet`, `linguist_*`, `parties_*`, `docx_import_*`, `search_clauses`, `modele_save`, `set_signing_dates`, `approve`, `download_working_copy`, `open_new_revision`, `snapshot_diff`, `restore_snapshot`, `template_report_for_depot`, `log_followup`, `backup_*`, `audit_export` | `features/editor/dialogs/` + `BackupDialog.tsx` + `FollowupDialog.tsx` | `Editor.test.tsx` (تغطية الوظائف وحصر التركيز Focus Trap ومقاومة أخطاء Python) |
+

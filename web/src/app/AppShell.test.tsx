@@ -39,6 +39,7 @@ function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdap
     call: vi.fn(async (method: string) => {
       if (method === 'meta') return defaultMeta;
       if (method === 'dashboard') return defaultDashboard;
+      if (method === 'search_depots') return { rows: [] };
       throw new Error(`Unexpected method: ${method}`);
     }) as MatnBridgeAdapter['call'],
     authStatus: vi.fn(async () => ({
@@ -59,8 +60,8 @@ function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdap
   };
 }
 
-describe('Matn React AppShell (Phase 2.1)', () => {
-  it('loads meta + Dashboard over desktop adapter and switches to unmigrated screen placeholders without refetching meta', async () => {
+describe('Matn React AppShell (Phase 4)', () => {
+  it('loads meta + Dashboard over desktop adapter and switches to migrated Editor without refetching meta', async () => {
     const adapter = makeMockAdapter();
     const api = createCeApi(adapter);
     const user = userEvent.setup();
@@ -79,7 +80,9 @@ describe('Matn React AppShell (Phase 2.1)', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'تحرير الملف' }));
-    expect(screen.getByText('تحرير الملف — لم تُرحّل بعد')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'لا توجد ملفات عقود بعد' })).toBeTruthy();
+    });
     const metaCalls = (adapter.call as ReturnType<typeof vi.fn>).mock.calls.filter(
       (args) => args[0] === 'meta',
     );

@@ -360,6 +360,30 @@ describe('Dashboard React screen (Phase 2.1)', () => {
     const adapter = makeAdapter(async (method) => {
       if (method === 'meta') return { contract: { api_version: '1.0' }, states: [] };
       if (method === 'dashboard') return sparseDashboard;
+      if (method === 'search_depots') {
+        return {
+          rows: [{ id: 77, ref_no: '77', party1: '', state: 'DEPOSIT', state_label: 'إيداع' }],
+        };
+      }
+      if (method === 'depot_detail') {
+        return {
+          depot: { id: 77, ref_no: '77', party1: '', state: 'DEPOSIT' },
+          state_label: 'إيداع',
+          clauses: [],
+          variables: [],
+          warnings: [],
+          excluded: [],
+          manual_excluded: [],
+          rule_hidden: [],
+          readiness: {},
+          transitions: [],
+          working_copy: {},
+          docs_completeness: {},
+          modeles: [],
+          signing: {},
+          export_templates: [],
+        };
+      }
       throw new Error(`Unexpected call: ${method}`);
     });
     const user = userEvent.setup();
@@ -372,8 +396,10 @@ describe('Dashboard React screen (Phase 2.1)', () => {
     expect(screen.getByText('0 / 0')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'فتح' }));
-    expect(screen.getByText('تحرير الملف — لم تُرحّل بعد')).toBeTruthy();
-    expect(screen.getByText('#77')).toBeTruthy();
+    await waitFor(() => {
+      expect((screen.getByLabelText('اختر ملف العقد') as HTMLSelectElement).value).toBe('77');
+    });
+    expect(screen.getByText('فهرس البنود')).toBeTruthy();
   });
 
   it('checks security_status in NewDepotDialog: redirects when locked and creates depot when unlocked', async () => {
@@ -397,6 +423,38 @@ describe('Dashboard React screen (Phase 2.1)', () => {
       if (method === 'create_depot') {
         expect(params?.party1).toBe('يوسف منصور');
         return { depot_id: 99, view: { depot: { id: 99, ref_no: '2026-099' } } };
+      }
+      if (method === 'search_depots') {
+        return {
+          rows: [
+            {
+              id: 99,
+              ref_no: '2026-099',
+              party1: 'يوسف منصور',
+              state: 'DEPOSIT',
+              state_label: 'إيداع',
+            },
+          ],
+        };
+      }
+      if (method === 'depot_detail') {
+        return {
+          depot: { id: 99, ref_no: '2026-099', party1: 'يوسف منصور', state: 'DEPOSIT' },
+          state_label: 'إيداع',
+          clauses: [],
+          variables: [],
+          warnings: [],
+          excluded: [],
+          manual_excluded: [],
+          rule_hidden: [],
+          readiness: {},
+          transitions: [],
+          working_copy: {},
+          docs_completeness: {},
+          modeles: [],
+          signing: {},
+          export_templates: [],
+        };
       }
       throw new Error(`Unexpected call: ${method}`);
     });
@@ -427,9 +485,8 @@ describe('Dashboard React screen (Phase 2.1)', () => {
     await user.click(screen.getByRole('button', { name: 'إنشاء الملف' }));
 
     await waitFor(() => {
-      expect(screen.getByText('تحرير الملف — لم تُرحّل بعد')).toBeTruthy();
+      expect((screen.getByLabelText('اختر ملف العقد') as HTMLSelectElement).value).toBe('99');
     });
-    expect(screen.getByText('#99')).toBeTruthy();
     expect(screen.getByText('تم إنشاء الملف #2026-099')).toBeTruthy();
   });
 });

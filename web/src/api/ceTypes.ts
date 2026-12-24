@@ -158,11 +158,19 @@ export interface CeSigningRuleMeta {
   label: string;
 }
 
+export interface CeKeyLabelItem {
+  key: string;
+  label: string;
+}
+
 export interface CeMetaResponse {
   contract: CeContractInfo;
   states: CeStateMeta[];
   act_types?: string[];
   signing_rules?: CeSigningRuleMeta[];
+  variable_types?: CeKeyLabelItem[];
+  grammar_roles?: CeKeyLabelItem[];
+  party_kinds?: CeKeyLabelItem[];
   modeles?: ReadonlyArray<Record<string, unknown>>;
   license?: CeLicenseInfo;
   office_ready?: boolean;
@@ -372,6 +380,7 @@ export interface CeDocsCompleteness {
   total_expected?: number;
   docs_enforced?: boolean;
   missing_documents?: string[];
+  requiredMissingLabels?: string[];
   blocking?: boolean;
 }
 
@@ -428,14 +437,355 @@ export interface CeDepotDetailRecord {
   party2?: string;
   state: string;
   type_acte_id?: number;
+  is_approved?: boolean | number;
+  is_indexed?: boolean | number;
+  signing_date_rule?: string;
+}
+
+export type CeClauseAlign = 'right' | 'justify' | 'center' | 'left';
+
+export interface CeClauseSegment {
+  type: 'text' | 'strong' | 'ref' | 'variable' | string;
+  text?: string;
+  name?: string;
+  raw?: string;
+  value?: string;
+  tafqeet_kind?: string;
+}
+
+export interface CeClause {
+  position: number;
+  title: string;
+  body: string;
+  segments?: CeClauseSegment[];
+}
+
+export interface CeVariable {
+  name: string;
+  vtype: string;
+  value: string;
+  occurrences: number;
+  clauses?: number[];
+}
+
+export interface CeValidationErrorItem {
+  name: string;
+  vtype?: string;
+  reason: string;
+  field?: string;
+  message: string;
+}
+
+export interface CeVariableValidation {
+  errors: CeValidationErrorItem[];
+  warnings?: Array<{ message: string; [key: string]: unknown }>;
+  ok: boolean;
+}
+
+export interface CeReadinessIssue {
+  field?: string;
+  name?: string;
+  code?: string;
+  message: string;
+}
+
+export interface CeReadiness {
+  ok: boolean;
+  approvable: boolean;
+  blocking: CeReadinessIssue[];
+  warnings: CeReadinessIssue[];
+  headline: string;
+}
+
+export interface CeTransition {
+  source: string;
+  target: string;
+  target_label?: string;
+  label: string;
+  ok: boolean;
+  reasons: string[];
+  warnings?: string[];
+}
+
+export interface CeWorkingCopyInfo {
+  up_to_date?: boolean;
+  downloaded?: boolean;
+  stale?: boolean;
+  status?: 'externally_modified' | 'missing' | string;
+  reason?: string;
+  filename?: string;
+  file_bytes?: number;
+  abs_path?: string;
+  working_copy_docx_sha?: string;
+  downloaded_fingerprint?: string;
+  current_fingerprint?: string;
+  last_generated_at?: string;
+  working_copy_at?: string;
+  exists_on_disk?: boolean;
+}
+
+export interface CeSigningDateItem {
+  seq?: number;
+  signed_at: string;
+  party_label?: string;
+  note?: string;
+  is_designated?: boolean | number;
+}
+
+export interface CeSigningInfo {
+  date?: string;
+  rule?: string;
+  rule_label?: string;
+  override_rule?: string;
+  office_default_rule?: string;
+  dates?: CeSigningDateItem[];
+}
+
+export interface CeClauseRule {
+  var?: string;
+  op?: string;
+  value?: string;
+}
+
+export interface CePartyBinding {
+  var_name: string;
+  display_value: string;
+  role_label?: string;
+  party_version?: number;
+}
+
+export interface CeDocumentRow {
+  label: string;
+  stored_uuid?: string;
+  original_name?: string;
+  bytes?: number;
+  sha256?: string;
+}
+
+export interface CeGeneratedFileRow {
+  id: number;
+  doc_type?: string;
+  mode?: string;
+  original_name?: string;
+  sha256?: string;
+  bytes?: number;
+}
+
+export interface CeIntegrationRow {
+  id?: number;
+  kind: 'registration' | 'publication' | string;
+  ref_no: string;
+  ref_date?: string;
+  office_name?: string;
+}
+
+export interface CeDeliveryRow {
+  id: number;
+  doc_kind: string;
+  recipient: string;
+  delivered_at?: string;
+}
+
+export interface CeArchiveRow {
+  id?: number;
+  [key: string]: unknown;
+}
+
+export interface CeRevisionItem {
+  revision_no: number;
+  current?: boolean;
+  frozen?: boolean;
+  reason?: string;
+  attestation?: string;
+  docx_sha?: string;
+}
+
+export interface CeSnapshotItem {
+  revision: number;
+  current?: boolean;
+  reason?: string;
+  created_at?: string;
+  chars?: number;
+}
+
+export interface CeTimelineItem {
+  label: string;
+  detail?: string;
+  at?: string;
+}
+
+export interface CeExportTemplateOption {
+  key: string;
+  label: string;
+  group?: string;
+  doc_type?: string;
+}
+
+export interface CeDraftRecord {
+  id: number;
+  revision_no?: number;
+  markdown: string;
+  frozen?: boolean | number;
 }
 
 export interface CeDepotDetailResponse {
   depot: CeDepotDetailRecord;
-  state_label?: string;
+  type?: { id?: number; label_ar?: string };
+  acte?: CeActeSummary | null;
+  draft?: CeDraftRecord | null;
+  clauses?: CeClause[];
+  variables?: CeVariable[];
+  warnings?: string[];
+  excluded?: number[];
+  manual_excluded?: number[];
+  rule_hidden?: number[];
+  clause_meta?: Record<string, { align?: CeClauseAlign }>;
+  clause_rules?: Record<string, CeClauseRule>;
+  party_bindings?: Record<string, CePartyBinding>;
+  readiness?: CeReadiness | null;
+  validation?: CeVariableValidation | null;
+  transitions?: CeTransition[];
+  working_copy?: CeWorkingCopyInfo;
+  signing?: CeSigningInfo;
+  signing_dates?: CeSigningDateItem[];
+  documents?: CeDocumentRow[];
+  missing_documents?: string[];
+  requiredMissingLabels?: string[];
   docs_completeness?: CeDocsCompleteness;
+  attestation?: { number?: string; docx_sha?: string; [key: string]: unknown } | null;
+  files?: CeGeneratedFileRow[];
+  integrations?: CeIntegrationRow[];
+  deliveries?: CeDeliveryRow[];
+  archives?: CeArchiveRow[];
+  revisions?: CeRevisionItem[];
+  snapshots?: CeSnapshotItem[];
+  timeline?: CeTimelineItem[];
+  export_templates?: CeExportTemplateOption[];
+  modeles?: CeModeleSummary[];
+  state_label?: string;
   followups?: CeFollowupItem[];
   [key: string]: unknown;
+}
+
+export interface CeVarOccurrenceItem {
+  clause_pos: number;
+  clause_title: string;
+  snippet: string;
+}
+
+export interface CeSnapshotDiffItem {
+  title: string;
+  status: 'added' | 'modified' | 'removed' | string;
+  before?: string;
+  after?: string;
+}
+
+export interface CeSnapshotDiffResult {
+  summary: { added: number; modified: number; removed: number };
+  items: CeSnapshotDiffItem[];
+}
+
+export interface CeGrammarComputeResult {
+  word: string;
+  phrase: string;
+}
+
+export interface CeLinguistSuggestion {
+  id: string;
+  title: string;
+  reason: string;
+  clause_pos: number;
+  sensitive?: boolean;
+  applicable?: boolean;
+}
+
+export interface CeLinguistReport {
+  count: number;
+  applicable_count: number;
+  sensitive_count: number;
+  suggestions: CeLinguistSuggestion[];
+}
+
+export interface CePartyMember {
+  name: string;
+  identifier?: string;
+  share?: string;
+}
+
+export interface CePartyRepresentative {
+  name?: string;
+  role?: string;
+  basis?: string;
+}
+
+export interface CePartyRecord {
+  id: string;
+  kind: 'individual' | 'group' | 'entity' | string;
+  name: string;
+  identifier?: string;
+  capacity?: string;
+  address?: string;
+  version?: number;
+  summary?: string;
+  members?: CePartyMember[];
+  representative?: CePartyRepresentative | null;
+}
+
+export interface CeDocxImportPreview {
+  filename: string;
+  clause_count: number;
+  markdown: string;
+  warnings: string[];
+  diff: CeSnapshotDiffResult;
+}
+
+export interface CeClauseLibraryRow {
+  title: string;
+  body: string;
+}
+
+export interface CeWorkingCopySaveResult {
+  file?: {
+    action?: 'reused' | 'updated' | 'created' | string;
+    backup_path?: string;
+    [key: string]: unknown;
+  };
+  view?: CeDepotDetailResponse;
+}
+
+export interface CeExportResult {
+  file: {
+    id: number;
+    faithful?: boolean;
+    note?: string;
+    [key: string]: unknown;
+  };
+  view?: CeDepotDetailResponse;
+}
+
+export interface CeDeliveryReceiptResult {
+  file_id?: number;
+  filename?: string;
+  receipt?: {
+    reprint?: boolean;
+    print_no?: number;
+    [key: string]: unknown;
+  };
+  view?: CeDepotDetailResponse;
+}
+
+export interface CeReceiptHistoryRow {
+  print_no: number;
+  reprint?: boolean;
+  at?: string;
+  bytes?: number;
+  sha256?: string;
+}
+
+export interface CeDepotTemplateReport {
+  missing_in_context?: string[];
+  unused_tokens?: string[];
+  structure_problems?: string[];
 }
 
 export interface CeLogFollowupParams {
@@ -728,6 +1078,8 @@ export interface SaveGeneratedFileResult {
 
 export interface TafqeetResult {
   text: string;
+  normalized?: string;
+  words?: string;
   [key: string]: unknown;
 }
 

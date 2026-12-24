@@ -18,3 +18,19 @@ export function fmtBytes(bytes?: number | string | null): string {
 export function shortDate(value?: string | null): string {
   return value ? String(value).slice(0, 10) : '—';
 }
+
+const OK_STATES = new Set([
+  'APPROVED',
+  'EXPORTED',
+  'REGISTERED',
+  'PUBLISHED',
+  'DELIVERED',
+  'ARCHIVED',
+]);
+
+export function stateTagClass(key: string): string {
+  if (OK_STATES.has(key)) return 'ok';
+  if (key === 'DRAFTED' || key === 'INDEXED') return 'warn';
+  return '';
+}
+

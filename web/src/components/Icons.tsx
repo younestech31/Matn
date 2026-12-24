@@ -177,3 +177,192 @@ export function ListIcon({ size }: IconProps) {
     </SvgIcon>
   );
 }
+
+export function PrintIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M6 9V3h12v6" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="7" />
+    </SvgIcon>
+  );
+}
+
+export function CopyIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </SvgIcon>
+  );
+}
+
+export function MoreIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" />
+    </SvgIcon>
+  );
+}
+
+export function CodeIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />
+    </SvgIcon>
+  );
+}
+
+export function GridIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </SvgIcon>
+  );
+}
+
+export function EyeIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </SvgIcon>
+  );
+}
+
+export function LinkIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7l-1.5 1.5" />
+      <path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5" />
+    </SvgIcon>
+  );
+}
+
+export function HelpIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.2a2.7 2.7 0 0 1 5.2.9c0 1.8-2.7 2.3-2.7 3.9" />
+      <circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none" />
+    </SvgIcon>
+  );
+}
+
+export function BoldIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" />
+    </SvgIcon>
+  );
+}
+
+export function BracesIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M8 4H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1" />
+      <path d="M16 4h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1" />
+    </SvgIcon>
+  );
+}
+
+export function MinusIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M5 12h14" />
+    </SvgIcon>
+  );
+}
+
+export function SettingsIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.65 1.65 0 0 0-1.8-.3 1.65 1.65 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.65 1.65 0 0 0-1-1.5 1.65 1.65 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.65 1.65 0 0 0 .3-1.8 1.65 1.65 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.65 1.65 0 0 0 1.5-1 1.65 1.65 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.65 1.65 0 0 0 1.8.3H9a1.65 1.65 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.65 1.65 0 0 0 1 1.5 1.65 1.65 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.65 1.65 0 0 0-.3 1.8V9a1.65 1.65 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.65 1.65 0 0 0-1.5 1Z" />
+    </SvgIcon>
+  );
+}
+
+export function WarnIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9.5v4.5M12 17.2h.01" />
+    </SvgIcon>
+  );
+}
+
+export function ChevronDownIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="m6 9 6 6 6-6" />
+    </SvgIcon>
+  );
+}
+
+export function ArrowUpIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </SvgIcon>
+  );
+}
+
+export function ArrowDownIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M12 5v14M6 13l6 6 6-6" />
+    </SvgIcon>
+  );
+}
+
+export function TrashIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M9 7V4h6v3" />
+    </SvgIcon>
+  );
+}
+
+export function NextArrowIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="m15 6-6 6 6 6" />
+    </SvgIcon>
+  );
+}
+
+export function AlignIcon({ align, size }: IconProps & { align?: string }) {
+  if (align === 'justify') {
+    return (
+      <SvgIcon size={size}>
+        <path d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+      </SvgIcon>
+    );
+  }
+  if (align === 'center') {
+    return (
+      <SvgIcon size={size}>
+        <path d="M4 6h16M7 10h10M5 14h14M8 18h8" />
+      </SvgIcon>
+    );
+  }
+  if (align === 'left') {
+    return (
+      <SvgIcon size={size}>
+        <path d="M4 6h16M4 10h10M4 14h14M4 18h9" />
+      </SvgIcon>
+    );
+  }
+  return (
+    <SvgIcon size={size}>
+      <path d="M4 6h16M10 10h10M6 14h14M11 18h9" />
+    </SvgIcon>
+  );
+}
+

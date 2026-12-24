@@ -248,7 +248,7 @@ describe('Reception screen (Phase 2.2) & Dialog Focus Trap', () => {
 
   it('shows empty state, error notice with retry, and opens editor with selected depot id', async () => {
     let mode: 'error' | 'empty' | 'ok' = 'error';
-    const adapter = makeAdapter(async (method) => {
+    const adapter = makeAdapter(async (method, params) => {
       if (method === 'meta') return makeMeta();
       if (method === 'dashboard') return makeDashboard();
       if (method === 'search_depots') {
@@ -256,6 +256,7 @@ describe('Reception screen (Phase 2.2) & Dialog Focus Trap', () => {
         if (mode === 'empty') return { rows: [], overview: { total: 0, with_missing: 0, stale: 0 } };
         return makeSearchResponse();
       }
+      if (method === 'depot_detail') return makeDepotDetail(Number(params?.depot_id));
       throw new Error(`Unexpected call: ${method}`);
     });
     const user = userEvent.setup();
@@ -281,8 +282,10 @@ describe('Reception screen (Phase 2.2) & Dialog Focus Trap', () => {
 
     const openButtons = screen.getAllByRole('button', { name: 'فتح' });
     await user.click(openButtons[0]);
-    expect(screen.getByText('تحرير الملف — لم تُرحّل بعد')).toBeTruthy();
-    expect(screen.getByText('#10')).toBeTruthy();
+    await waitFor(() => {
+      expect((screen.getByLabelText('اختر ملف العقد') as HTMLSelectElement).value).toBe('10');
+    });
+    expect(screen.getByText('فهرس البنود')).toBeTruthy();
   });
 
   it('opens FollowupDialog, traps keyboard focus, logs followup via Python, and restores focus', async () => {

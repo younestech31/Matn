@@ -517,3 +517,139 @@
   overflow: hidden;
 }
 
+/* Editor workspace layout & RTL polish (Phase 4) */
+.matn-editor-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.matn-editor-banner {
+  padding: 8px 18px;
+  background: #fff;
+  border-bottom: 1px solid var(--line, #e1e7e7);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.matn-editor-banner-msg {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.matn-editor-banner-msg.error {
+  color: var(--red, #b42318);
+}
+
+.matn-editor-banner-msg.ok {
+  color: var(--strong, #095541);
+}
+
+.matn-editor-align-btn {
+  width: 42px;
+  gap: 2px;
+}
+
+.matn-editor-paper-empty {
+  min-height: auto;
+}
+
+.matn-editor-live-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+
+.matn-editor-warnings {
+  margin-top: 12px;
+}
+
+.matn-editor-lifecycle-wrap {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.matn-editor-modal-row-sep {
+  margin-top: 10px;
+}
+
+.matn-editor-modal-foot-gap {
+  margin-top: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.matn-editor-vtype-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.matn-editor-rule-box {
+  margin-top: 12px;
+}
+
+.matn-signing-row {
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.matn-signing-seq {
+  min-width: 24px;
+}
+
+.matn-signing-date {
+  margin: 0;
+  flex: 1;
+  min-width: 140px;
+}
+
+.matn-signing-party {
+  margin: 0;
+  flex: 1.2;
+  min-width: 150px;
+}
+
+.matn-signing-note {
+  margin: 0;
+  flex: 1.4;
+  min-width: 150px;
+}
+
+.matn-signing-radio {
+  margin: 0 4px;
+}
+
+.matn-signing-actions {
+  gap: 4px;
+}
+
+@media (max-width: 900px) {
+  .ce-file-strip {
+    padding: 8px 14px;
+    gap: 8px;
+  }
+
+  .ce-file-meta select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .desk #shade:not([hidden]) {
+    backdrop-filter: none;
+  }
+
+  .matn-phone-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+
