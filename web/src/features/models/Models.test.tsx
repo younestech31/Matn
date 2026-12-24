@@ -432,4 +432,69 @@ describe('Matn Models Screen & Dialogs (Phase 2.3)', () => {
       ).toBeTruthy();
     });
   });
+
+  it('inserts [اسم المتغير] at end when textarea is untouched, at manual selection/caret, and after + بند while updating markdown_stats', async () => {
+    const adapter = makeAdapter();
+    const user = userEvent.setup();
+
+    render(<App api={createCeApi(adapter)} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'لوحة القيادة' })).toBeTruthy());
+    await user.click(screen.getByRole('button', { name: 'نماذج العقود' }));
+    await waitFor(() => expect(screen.getByRole('table')).toBeTruthy());
+
+    // 1. Open new model (focus starts on label input, textarea never touched) -> + [متغير] appends at end and selects inner name
+    await user.click(screen.getByRole('button', { name: 'نموذج عقد جديد' }));
+    const createDialog = await screen.findByRole('dialog');
+    const createArea = within(createDialog).getByLabelText('نص النموذج وبنوده') as HTMLTextAreaElement;
+    const labelInput = within(createDialog).getByLabelText(/اسم النموذج/) as HTMLInputElement;
+    expect(document.activeElement).toBe(labelInput);
+
+    const initialCreateValue = createArea.value;
+    await user.click(within(createDialog).getByRole('button', { name: '+ [متغير]' }));
+
+    expect(createArea.value).toBe(`${initialCreateValue}[اسم المتغير]`);
+    expect(createArea.value.startsWith('[اسم المتغير]')).toBe(false);
+    expect(document.activeElement).toBe(createArea);
+    expect(createArea.value.slice(createArea.selectionStart, createArea.selectionEnd)).toBe('اسم المتغير');
+    await waitFor(() => {
+      expect(within(createDialog).getByText('2 بند · 4 متغير فريد')).toBeTruthy();
+    });
+
+    // 2. + بند appends clause, moves cursor to end, and subsequent + [متغير] appends after the new clause
+    await user.click(within(createDialog).getByRole('button', { name: '+ بند' }));
+    expect(createArea.value.endsWith('# عنوان البند الجديد\nنص البند مع [اسم المتغير].\n')).toBe(true);
+    expect(createArea.selectionStart).toBe(createArea.value.length);
+    expect(createArea.selectionEnd).toBe(createArea.value.length);
+
+    const afterClauseValue = createArea.value;
+    await user.click(within(createDialog).getByRole('button', { name: '+ [متغير]' }));
+    expect(createArea.value).toBe(`${afterClauseValue}[اسم المتغير]`);
+    expect(createArea.value.slice(createArea.selectionStart, createArea.selectionEnd)).toBe('اسم المتغير');
+    await waitFor(() => {
+      expect(within(createDialog).getByText('3 بند · 4 متغير فريد')).toBeTruthy();
+    });
+
+    await user.click(within(createDialog).getByRole('button', { name: 'إلغاء' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // 3. Edit existing model: manually position selection inside textarea -> replaces selection even after blur
+    await user.click(screen.getByRole('button', { name: 'تحرير عقد إيجار محلي بسيط' }));
+    const editDialog = await screen.findByRole('dialog');
+    const editArea = within(editDialog).getByLabelText('نص النموذج وبنوده') as HTMLTextAreaElement;
+    expect(editArea.value).toBe('# التزامات\nنص بدون متغيرات.\n');
+
+    const replaceStart = editArea.value.indexOf('بدون');
+    const replaceEnd = replaceStart + 'بدون'.length;
+    editArea.focus();
+    editArea.setSelectionRange(replaceStart, replaceEnd);
+    fireEvent.select(editArea);
+    fireEvent.blur(editArea);
+
+    await user.click(within(editDialog).getByRole('button', { name: '+ [متغير]' }));
+    expect(editArea.value).toBe('# التزامات\nنص [اسم المتغير] متغيرات.\n');
+    expect(editArea.value.slice(editArea.selectionStart, editArea.selectionEnd)).toBe('اسم المتغير');
+    await waitFor(() => {
+      expect(within(editDialog).getByText('2 بند · 4 متغير فريد')).toBeTruthy();
+    });
+  });
 });

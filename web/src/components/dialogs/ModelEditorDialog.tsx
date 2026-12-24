@@ -37,6 +37,7 @@ export function ModelEditorDialog({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const statsSeqRef = useRef(0);
   const statsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSelectionRef = useRef<{ start: number; end: number } | null>(null);
   const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
   const isEdit = Boolean(modele && modele.id);
@@ -127,12 +128,16 @@ export function ModelEditorDialog({
     if (!open) {
       clearStatsTimer();
       statsSeqRef.current += 1;
+      lastSelectionRef.current = null;
+      pendingSelectionRef.current = null;
       return;
     }
     const nextLabel = isEdit && modele ? modele.label : '';
     const nextType = isEdit && modele ? modele.type_label : baseActTypes[0] || 'عام';
     const nextMd = isEdit && modele ? modele.markdown || '' : DEFAULT_NEW_MARKDOWN;
 
+    lastSelectionRef.current = { start: nextMd.length, end: nextMd.length };
+    pendingSelectionRef.current = null;
     setLabel(nextLabel);
     setTypeLabel(nextType);
     setMarkdown(nextMd);
@@ -154,11 +159,24 @@ export function ModelEditorDialog({
     if (!area) return;
     area.focus();
     area.setSelectionRange(pending.start, pending.end);
+    lastSelectionRef.current = { start: pending.start, end: pending.end };
   }, [markdown]);
 
   if (!open) return null;
 
-  function handleMarkdownChange(nextText: string) {
+  function syncTextareaSelection(area: HTMLTextAreaElement) {
+    lastSelectionRef.current = {
+      start: area.selectionStart ?? area.value.length,
+      end: area.selectionEnd ?? area.value.length,
+    };
+  }
+
+  function handleMarkdownChange(nextText: string, area?: HTMLTextAreaElement) {
+    if (area) {
+      syncTextareaSelection(area);
+    } else {
+      lastSelectionRef.current = { start: nextText.length, end: nextText.length };
+    }
     setMarkdown(nextText);
     scheduleStats(nextText);
   }
@@ -166,18 +184,23 @@ export function ModelEditorDialog({
   function handleInsertClause() {
     const suffix = markdown.endsWith('\n') ? '\n' : '\n\n';
     const nextText = `${markdown}${suffix}# عنوان البند الجديد\nنص البند مع [اسم المتغير].\n`;
+    const endSelection = { start: nextText.length, end: nextText.length };
+    lastSelectionRef.current = endSelection;
+    pendingSelectionRef.current = endSelection;
     setMarkdown(nextText);
     scheduleStats(nextText);
-    textareaRef.current?.focus();
   }
 
   function handleInsertVariable() {
-    const area = textareaRef.current;
-    const start = area?.selectionStart ?? markdown.length;
-    const end = area?.selectionEnd ?? start;
+    const fallback = markdown.length;
+    const saved = lastSelectionRef.current;
+    const start = saved ? Math.max(0, Math.min(saved.start, saved.end, fallback)) : fallback;
+    const end = saved ? Math.max(start, Math.min(Math.max(saved.start, saved.end), fallback)) : start;
     const token = '[اسم المتغير]';
     const nextText = markdown.slice(0, start) + token + markdown.slice(end);
-    pendingSelectionRef.current = { start: start + 1, end: start + token.length - 1 };
+    const innerSelection = { start: start + 1, end: start + token.length - 1 };
+    lastSelectionRef.current = innerSelection;
+    pendingSelectionRef.current = innerSelection;
     setMarkdown(nextText);
     scheduleStats(nextText);
   }
@@ -291,7 +314,9 @@ export function ModelEditorDialog({
               className="ce-md-area matn-model-md-area"
               required
               value={markdown}
-              onChange={(e) => handleMarkdownChange(e.target.value)}
+              onChange={(e) => handleMarkdownChange(e.target.value, e.currentTarget)}
+              onSelect={(e) => syncTextareaSelection(e.currentTarget)}
+              onBlur={(e) => syncTextareaSelection(e.currentTarget)}
               disabled={saveMutation.isPending}
             />
 
