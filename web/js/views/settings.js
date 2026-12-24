@@ -97,17 +97,25 @@
             <div class="ce-card-head">
               <h2>${ic('scales', 18)}<span>ترخيص الجهاز (بدون اتصال)</span></h2>
               <div class="inline" style="gap:6px;">
-                <span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'حماية الترخيص مفروضة' : 'بوابة التطوير'}</span>
+                ${
+                  lic.enforcement_paused
+                    ? `<span class="ce-tag ok" id="licPausedTag">مجمّد مؤقتًا (نسخة تجريبية)</span>`
+                    : `<span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'حماية الترخيص مفروضة' : 'بوابة التطوير'}</span>`
+                }
                 <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
               </div>
             </div>
             <p class="explain">يُربط الترخيص ببصمة هذا الجهاز فقط باستخدام توقيع Ed25519 دون اتصال بالإنترنت، ويُحفظ خارج مجلد قاعدة البيانات.</p>
             ${
-              lic.enforced
-                ? `<div class="notice ${lic.licensed ? '' : 'warm'}" style="margin-bottom:10px;">
-                    ${lic.licensed ? 'الترخيص نشط ومفعل: التصدير الرسمي وإصدار PDF ووصولات التسليم وحزم الأرشيف متاحة.' : 'بوابة الترخيص مفعّلة: التصدير الرسمي وPDF ووصولات التسليم والأرشفة مقيّدة حتى تفعيل ترخيص صالح لهذا الجهاز.'}
+              lic.enforcement_paused
+                ? `<div class="notice" id="licPausedNotice" style="margin-bottom:10px;">
+                    <strong>الترخيص مجمّد مؤقتًا لهذه النسخة التجريبية:</strong> جميع خصائص البرنامج (التصدير الرسمي، PDF، الوصولات، والأرشفة) مفتوحة بحرية للتجربة دون الحاجة إلى كود أو ملف تفعيل.
                   </div>`
-                : ''
+                : lic.enforced
+                  ? `<div class="notice ${lic.licensed ? '' : 'warm'}" style="margin-bottom:10px;">
+                      ${lic.licensed ? 'الترخيص نشط ومفعل: التصدير الرسمي وإصدار PDF ووصولات التسليم وحزم الأرشيف متاحة.' : 'بوابة الترخيص مفعّلة: التصدير الرسمي وPDF ووصولات التسليم والأرشفة مقيّدة حتى تفعيل ترخيص صالح لهذا الجهاز.'}
+                    </div>`
+                  : ''
             }
             <div class="ce-doc-row">
               <div>

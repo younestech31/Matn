@@ -224,6 +224,10 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 #: Pinned in frozen/packaged builds: neither env vars nor caller arguments may substitute it.
 DEFAULT_PUBLIC_KEY_B64 = "pnKppEYX8lWEG+rSsaG91n3JF/6ME3ghhrrqfqGUpPE="
 
+#: Temporary trial/testing freeze: when True, license gating does not restrict any
+#: app feature (even in frozen desktop builds). Set to False to restore enforcement.
+LICENSING_ENFORCEMENT_PAUSED = True
+
 
 def is_frozen_build() -> bool:
     """Return True when running inside a packaged/frozen desktop executable (e.g., PyInstaller)."""
@@ -290,7 +294,9 @@ def resolve_public_key(public_key_b64: str | None = None) -> str:
 
 
 def license_enforcement_enabled(explicit: bool | None = None) -> bool:
-    """Always enforce licensing in frozen builds; allow env/explicit toggle only in dev/test source runs."""
+    """Always enforce licensing in frozen builds unless temporarily paused for trial/testing."""
+    if LICENSING_ENFORCEMENT_PAUSED:
+        return False
     if is_frozen_build():
         return True
     if explicit is not None:

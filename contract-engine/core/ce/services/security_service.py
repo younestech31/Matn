@@ -665,7 +665,11 @@ class SecurityServiceMixin:
 
     def license_status(self, public_key_b64: str | None = None) -> dict[str, Any]:
         info = self._license_manager().status(public_key_b64=public_key_b64)
-        info["enforced"] = bool(licensing.is_frozen_build() or getattr(self, "enforce_license", False))
+        paused = bool(licensing.LICENSING_ENFORCEMENT_PAUSED)
+        info["enforcement_paused"] = paused
+        info["enforced"] = False if paused else bool(
+            licensing.is_frozen_build() or getattr(self, "enforce_license", False)
+        )
         return info
 
     def activation_request(self, office_name: str = "") -> dict[str, Any]:
@@ -679,6 +683,8 @@ class SecurityServiceMixin:
         return licensing.build_activation_request(office_name=resolved_office)
 
     def require_active_license(self, action_label: str = "التصدير والتسليم") -> dict[str, Any]:
+        if licensing.LICENSING_ENFORCEMENT_PAUSED:
+            return {"enforced": False, "enforcement_paused": True, "licensed": True}
         if not licensing.is_frozen_build() and not getattr(self, "enforce_license", False):
             return {"enforced": False, "licensed": True}
         status = self.license_status()

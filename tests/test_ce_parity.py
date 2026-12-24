@@ -1033,46 +1033,47 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
             # give it its own working-copy root so its first depot (ref 1) does
             # not collide with the bridge DB's orphan-protected file above.
             os.environ["MATN_WORKING_DIR"] = str(pathlib.Path(td) / "wc-direct")
-            eng = Engine(pathlib.Path(td) / "lic_engine.db", enforce_license=True)
-            try:
-                eng.seed_baseline()
-                eng.install_library()
-                eng.save_office_identity({"name_ar": "مكتب الاختبار", "addr_ar": "العنوان", "wilaya": "الجزائر"})
-                did = eng.create_depot("أحمد", "بدر", "بيع عقار")
-                eng.start_draft(did, markdown="# البند\n[أ] و[ب].")
-                eng.set_variable(did, "أ", "أحمد")
-                eng.set_variable(did, "ب", "بدر")
-                eng.set_signing_dates(did, [{"signed_at": "2026-12-01", "party_label": "الطرفان"}])
-                # Working copy remains usable before license activation
-                eng.download_working_copy(did)
-                eng.approve(did, signer="موثق")
-                eng.index_acte(did, pages=1, copies=1)
+            with mock.patch.object(licensing, "LICENSING_ENFORCEMENT_PAUSED", False):
+                eng = Engine(pathlib.Path(td) / "lic_engine.db", enforce_license=True)
+                try:
+                    eng.seed_baseline()
+                    eng.install_library()
+                    eng.save_office_identity({"name_ar": "مكتب الاختبار", "addr_ar": "العنوان", "wilaya": "الجزائر"})
+                    did = eng.create_depot("أحمد", "بدر", "بيع عقار")
+                    eng.start_draft(did, markdown="# البند\n[أ] و[ب].")
+                    eng.set_variable(did, "أ", "أحمد")
+                    eng.set_variable(did, "ب", "بدر")
+                    eng.set_signing_dates(did, [{"signed_at": "2026-12-01", "party_label": "الطرفان"}])
+                    # Working copy remains usable before license activation
+                    eng.download_working_copy(did)
+                    eng.approve(did, signer="موثق")
+                    eng.index_acte(did, pages=1, copies=1)
 
-                for fn in (
-                    lambda: eng.export_document(did, "acte"),
-                    lambda: eng.export_pdf(did, 999),
-                    lambda: eng.deliver(did, "نسخة أصلية", "أحمد"),
-                    lambda: eng.delivery_receipt(did, 999),
-                    lambda: eng.archive_package(did),
-                ):
-                    with self.assertRaises(EngineError):
-                        fn()
+                    for fn in (
+                        lambda: eng.export_document(did, "acte"),
+                        lambda: eng.export_pdf(did, 999),
+                        lambda: eng.deliver(did, "نسخة أصلية", "أحمد"),
+                        lambda: eng.delivery_receipt(did, 999),
+                        lambda: eng.archive_package(did),
+                    ):
+                        with self.assertRaises(EngineError):
+                            fn()
 
-                blocked_logs = [e for e in eng.audit_entries(limit=30) if e["action"] == "license.blocked"]
-                self.assertGreaterEqual(len(blocked_logs), 5)
+                    blocked_logs = [e for e in eng.audit_entries(limit=30) if e["action"] == "license.blocked"]
+                    self.assertGreaterEqual(len(blocked_logs), 5)
 
-                # Once licensed, the commercial gates unlock
-                with mock.patch.object(eng, "license_status", return_value={"licensed": True, "status": "active", "enforced": True}):
-                    res = eng.export_document(did, "acte")
-                    self.assertTrue(res["id"])
-                    eng.deliver(did, "نسخة أصلية", "أحمد")
-                    deliv_id = eng.depot_view(did)["deliveries"][0]["id"]
-                    rc = eng.delivery_receipt(did, deliv_id, as_pdf=False)
-                    self.assertEqual(rc["print_no"], 1)
-                    arch = eng.archive_package(did)
-                    self.assertIn("manifest_sha256", arch)
-            finally:
-                eng.close()
+                    # Once licensed, the commercial gates unlock
+                    with mock.patch.object(eng, "license_status", return_value={"licensed": True, "status": "active", "enforced": True}):
+                        res = eng.export_document(did, "acte")
+                        self.assertTrue(res["id"])
+                        eng.deliver(did, "نسخة أصلية", "أحمد")
+                        deliv_id = eng.depot_view(did)["deliveries"][0]["id"]
+                        rc = eng.delivery_receipt(did, deliv_id, as_pdf=False)
+                        self.assertEqual(rc["print_no"], 1)
+                        arch = eng.archive_package(did)
+                        self.assertIn("manifest_sha256", arch)
+                finally:
+                    eng.close()
 
     def test_p0_frozen_build_pins_vendor_key_disables_env_bypass_and_locks_rbac(self) -> None:
         from ce import licensing
@@ -1092,9 +1093,26 @@ class SystemSecretsAndLicensingTest(unittest.TestCase):
                 "MATN_LICENSE_DIR": str(custom_lic_dir),
                 "MATN_DEVICE_SEED": "spoofed-seed-123",
             }
+            # Verify default temporary trial freeze bypasses enforcement cleanly
+            self.assertTrue(licensing.LICENSING_ENFORCEMENT_PAUSED)
+            with mock.patch.object(licensing, "is_frozen_build", return_value=True):
+                self.assertFalse(licensing.license_enforcement_enabled(explicit=True))
+                paused_eng = Engine(pathlib.Path(td) / "paused_engine.db", enforce_license=True)
+                try:
+                    st = paused_eng.license_status()
+                    self.assertTrue(st["enforcement_paused"])
+                    self.assertFalse(st["enforced"])
+                    gate = paused_eng.require_active_license("export_document")
+                    self.assertTrue(gate["licensed"])
+                    self.assertTrue(gate["enforcement_paused"])
+                    self.assertFalse(gate["enforced"])
+                finally:
+                    paused_eng.close()
+
             with mock.patch.dict(os.environ, env_patch, clear=False), \
+                 mock.patch.object(licensing, "LICENSING_ENFORCEMENT_PAUSED", False), \
                  mock.patch.object(licensing, "is_frozen_build", return_value=True):
-                # License enforcement cannot be disabled via env or explicit=False when frozen
+                # License enforcement cannot be disabled via env or explicit=False when frozen and unpaused
                 self.assertTrue(licensing.license_enforcement_enabled(explicit=False))
                 self.assertTrue(licensing.license_enforcement_enabled())
 

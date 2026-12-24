@@ -322,11 +322,42 @@ class UnifiedLicensingWorkflowTest(unittest.TestCase):
             office_dir = base / "frozen_app" / "OfficeData" / "ce"
             os.environ["MATN_WORKING_DIR"] = str(base / "wc")
 
+            # Default temporary trial freeze lets frozen builds run all features without a license
+            self.assertTrue(licensing.LICENSING_ENFORCEMENT_PAUSED)
+            with mock.patch.dict(os.environ, {"MATN_WORKING_DIR": str(base / "wc-trial")}, clear=False), \
+                 mock.patch.object(licensing, "is_frozen_build", return_value=True):
+                free_eng = Engine(base / "trial_free" / "engine.db", auto_vault=False, enforce_license=True)
+                try:
+                    free_eng.seed_baseline()
+                    free_eng.install_library()
+                    free_eng.save_office_identity({"name_ar": "مكتب تجربة حرة", "addr_ar": "الجزائر", "wilaya": "الجزائر"})
+                    free_did = free_eng.create_depot("أحمد", "بدر", "بيع عقار")
+                    free_eng.start_draft(free_did, markdown="# البند\n[أ] و[ب].")
+                    free_eng.set_variable(free_did, "أ", "أحمد")
+                    free_eng.set_variable(free_did, "ب", "بدر")
+                    free_eng.set_signing_dates(free_did, [{"signed_at": "2026-12-01", "party_label": "الطرفان"}])
+                    free_eng.download_working_copy(free_did)
+                    free_eng.approve(free_did, signer="موثق")
+                    free_eng.index_acte(free_did, pages=1, copies=1)
+
+                    st = free_eng.license_status()
+                    self.assertTrue(st["enforcement_paused"])
+                    self.assertFalse(st["enforced"])
+                    self.assertTrue(free_eng.export_document(free_did, "acte")["id"])
+                    self.assertTrue(free_eng.require_active_license("export_pdf")["licensed"])
+                    free_eng.deliver(free_did, "نسخة أصلية", "أحمد")
+                    deliv_id = free_eng.depot_view(free_did)["deliveries"][0]["id"]
+                    self.assertEqual(free_eng.delivery_receipt(free_did, deliv_id, as_pdf=False)["print_no"], 1)
+                    self.assertIn("manifest_sha256", free_eng.archive_package(free_did))
+                finally:
+                    free_eng.close()
+
             with mock.patch.dict(
                 os.environ,
                 {"MATN_ENFORCE_LICENSE": "0", "MATN_LICENSE_PUBLIC_KEY": other_pub},
                 clear=False,
-            ), mock.patch.object(licensing, "is_frozen_build", return_value=True), \
+            ), mock.patch.object(licensing, "LICENSING_ENFORCEMENT_PAUSED", False), \
+                 mock.patch.object(licensing, "is_frozen_build", return_value=True), \
                  mock.patch.object(licensing, "DEFAULT_PUBLIC_KEY_B64", pub_b64):
                 self.assertTrue(licensing.license_enforcement_enabled(explicit=False))
                 with self.assertRaises(ValueError):
