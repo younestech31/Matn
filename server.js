@@ -9,7 +9,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 
 const ALLOWED_CE_METHODS = new Set(require('./server/ce_methods.json'));
 
@@ -46,8 +46,8 @@ function verifyScryptRecord(passcode, record) {
 
 function createMatnServer(options = {}) {
   const rootDir = options.rootDir || __dirname;
-  const webBuildScript = path.join(rootDir, 'web', 'build_web.py');
   const webDistPath = options.webDistPath || path.join(rootDir, 'web', 'dist', 'index.html');
+  const reactShellPath = options.reactShellPath || path.join(path.dirname(webDistPath), 'react-shell.html');
   const bridgeScript = path.join(rootDir, 'server', 'ce_bridge.py');
   const dataDir = options.dataDir || process.env.CE_DATA_DIR || path.join(rootDir, 'data', 'ce');
   const accessFilePath = path.join(dataDir, '.access.json');
@@ -82,28 +82,12 @@ function createMatnServer(options = {}) {
   const authFailures = new Map(); // ip -> { count, resetAt }
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
-  let webDistBuildChecked = false;
-  let webDistBuildOk = false;
-
-  function ensureWebDist(buildOpts = {}) {
-    const force = Boolean(buildOpts && buildOpts.force);
-    if (webDistBuildChecked && !force) {
-      return webDistBuildOk && fs.existsSync(webDistPath);
+  function ensureWebDist() {
+    if (fs.existsSync(webDistPath)) {
+      return true;
     }
-    webDistBuildChecked = true;
-    webDistBuildOk = false;
-    try {
-      const out = execFileSync('python3', [webBuildScript, webDistPath], {
-        cwd: rootDir,
-        encoding: 'utf8',
-      });
-      if (out && out.trim()) console.log(out.trim());
-      webDistBuildOk = fs.existsSync(webDistPath);
-      return webDistBuildOk;
-    } catch (err) {
-      console.error('Failed to build web/dist/index.html:', err.message);
-      return false;
-    }
+    console.error(`Missing prebuilt web bundle: ${webDistPath}. Run "npm run build" before starting server.js.`);
+    return false;
   }
 
   function getEnvPasscode() {
@@ -573,16 +557,32 @@ function createMatnServer(options = {}) {
     next();
   });
 
-  function serveWebDist(req, res) {
+  function serveWebDist(_req, res) {
     if (!ensureWebDist()) {
-      res.status(500).type('text/plain').send('Failed to build web/dist/index.html via python3 web/build_web.py.');
+      res
+        .status(500)
+        .type('text/plain; charset=utf-8')
+        .send('Missing prebuilt web/dist/index.html. Run "npm run build" (Vite + web/build_web.py) before starting the server.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(webDistPath);
   }
 
+  function serveReactShell(_req, res) {
+    if (!fs.existsSync(reactShellPath)) {
+      res
+        .status(404)
+        .type('text/plain; charset=utf-8')
+        .send('Missing prebuilt web/dist/react-shell.html. Run "npm run build" before opening /react-shell.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(reactShellPath);
+  }
+
   app.get(['/', '/index.html'], serveWebDist);
+  app.get(['/react-shell', '/react-shell.html'], serveReactShell);
 
   app.get('*', serveWebDist);
 
@@ -594,7 +594,7 @@ if (require.main === module) {
   const host = process.env.HOST || '127.0.0.1';
   const srv = createMatnServer();
   if (!srv.ensureWebDist()) {
-    console.error('Matn web UI build failed during startup; HTTP UI routes will return 500 instead of serving stale assets.');
+    console.error('Matn web UI bundle is missing; run "npm run build" first. HTTP UI routes will return 500.');
   }
   srv.startPythonBridge()
     .then(() => {

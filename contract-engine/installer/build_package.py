@@ -109,22 +109,90 @@ def _extract_git_tar(repo_root: pathlib.Path, treeish: str, dest: pathlib.Path,
 
 def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> bool:
     """Build and bundle unified web UI + bridge from HEAD into desktop_runtime/."""
-    tracked = subprocess.run(
-        ["git", "ls-tree", "--name-only", "HEAD"],
-        cwd=repo_root, check=True, capture_output=True, text=True,
-    ).stdout.splitlines()
-    if not {"web", "server"}.issubset(set(tracked)):
+    tracked = set(
+        subprocess.run(
+            ["git", "ls-tree", "--name-only", "HEAD"],
+            cwd=repo_root, check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+    )
+    if not {"web", "server"}.issubset(tracked):
         return False
+
+    tracked_web = set(
+        subprocess.run(
+            ["git", "ls-tree", "--name-only", "HEAD", "web/"],
+            cwd=repo_root, check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+    )
+    has_react_ui = "web/src" in tracked_web
+    react_required = ("package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")
+    react_optional = ("vitest.config.ts",)
+
+    if has_react_ui:
+        missing_configs = [f for f in react_required if f not in tracked]
+        if missing_configs:
+            raise SystemExit(
+                "مرفوض: ملفات بناء واجهة React ناقصة من HEAD: " + ", ".join(missing_configs)
+            )
+
+    extract_paths = ["web", "server"]
+    if has_react_ui:
+        extract_paths.extend(react_required)
+        extract_paths.extend(f for f in react_optional if f in tracked)
 
     with tempfile.TemporaryDirectory() as td:
         work = pathlib.Path(td)
-        _extract_git_tar(repo_root, "HEAD", work, ("web", "server"))
+        _extract_git_tar(repo_root, "HEAD", work, tuple(extract_paths))
         build_script = work / "web" / "build_web.py"
         if not build_script.is_file():
             return False
+
+        build_args = [sys.executable, str(build_script)]
+        if has_react_ui:
+            npm_bin = shutil.which("npm")
+            if not npm_bin:
+                raise SystemExit(
+                    "مرفوض: أداة npm غير متوفرة لبناء واجهة React من HEAD."
+                )
+            offline = os.environ.get("MATN_OFFLINE_BUILD", "").strip().lower() in {
+                "1", "true", "yes"
+            }
+            npm_cmd = [npm_bin, "ci", "--no-audit", "--no-fund"]
+            if offline:
+                npm_cmd.append("--offline")
+            npm_cache = os.environ.get("MATN_NPM_CACHE", "").strip()
+            if npm_cache:
+                npm_cmd.extend(["--cache", npm_cache])
+
+            install_proc = subprocess.run(
+                npm_cmd, cwd=work, capture_output=True, text=True
+            )
+            if install_proc.returncode != 0:
+                mode_label = "npm ci --offline" if offline else "npm ci"
+                raise SystemExit(
+                    f"فشل تثبيت اعتماديات الواجهة عبر {mode_label} "
+                    f"(exit={install_proc.returncode}):\n"
+                    f"--- stdout ---\n{install_proc.stdout}\n"
+                    f"--- stderr ---\n{install_proc.stderr}"
+                )
+
+            vite_proc = subprocess.run(
+                [npm_bin, "run", "build:ui"], cwd=work, capture_output=True, text=True
+            )
+            if vite_proc.returncode != 0:
+                raise SystemExit(
+                    f"فشل بناء حزمة React عبر Vite (exit={vite_proc.returncode}):\n"
+                    f"--- stdout ---\n{vite_proc.stdout}\n"
+                    f"--- stderr ---\n{vite_proc.stderr}"
+                )
+            build_args.append("--with-react-shell")
+        else:
+            built_html = work / "web" / "dist" / "index.html"
+            build_args.append(str(built_html))
+
         built_html = work / "web" / "dist" / "index.html"
         proc = subprocess.run(
-            [sys.executable, str(build_script), str(built_html)],
+            build_args,
             cwd=work, capture_output=True, text=True,
         )
         if proc.returncode != 0:
@@ -141,6 +209,9 @@ def _stage_desktop_runtime(repo_root: pathlib.Path, stage_dir: pathlib.Path) -> 
         runtime_web_dist.mkdir(parents=True, exist_ok=True)
         runtime_server.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built_html, runtime_web_dist / "index.html")
+        built_react_html = work / "web" / "dist" / "react-shell.html"
+        if built_react_html.is_file():
+            shutil.copy2(built_react_html, runtime_web_dist / "react-shell.html")
         for fname in ("ce_bridge.py", "ce_methods.json"):
             src = work / "server" / fname
             if src.is_file():

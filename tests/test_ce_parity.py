@@ -602,7 +602,6 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         with self.assertRaises(Exception):
             self.bridge.engine.restore_backup(src, target)
         self.assertEqual((target / "keep.txt").read_text(encoding="utf-8"), "keep")
-        self.assertFalse(self.bridge.dispatch("set_docs_complete", {"depot_id": 1})["ok"])
 
     def test_depot_creation_does_not_require_vault_setup(self) -> None:
         params = {"party1": "أحمد", "party2": "", "type_label": "بيع عقار"}
@@ -657,6 +656,97 @@ class BridgeDispatcherParityTest(unittest.TestCase):
         self.assertGreaterEqual(res["depot_id"], 1)
         again = self.bridge.dispatch("load_demo_data", {})
         self.assertFalse(again["ok"])
+
+    def test_set_docs_complete_allowlist_rbac_lock_audit_and_validation(self) -> None:
+        from ce import crypto, lifecycle
+        from server import ce_bridge
+
+        # 1. Unified allowlist exposes set_docs_complete for HTTP and QWebChannel
+        ce_methods = json.loads((ROOT / "server" / "ce_methods.json").read_text("utf-8"))
+        self.assertIn("set_docs_complete", ce_methods)
+        self.assertIn("set_docs_complete", ce_bridge.ALLOWED_CE_METHODS)
+        meta = self._call("meta")
+        self.assertEqual(meta["contract"]["methods_count"], len(ce_bridge.ALLOWED_CE_METHODS))
+
+        # 2. Nonexistent depot returns a proper engine error
+        missing = self.bridge.dispatch("set_docs_complete", {"depot_id": 999999, "complete": True})
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["code"], ce_bridge.ERROR_ENGINE_ERROR)
+
+        # Create a depot under mandatory docs policy with missing required docs
+        depot_id = self._call("create_depot", party1="نور", party2="سامي", type_label="بيع عقار")["depot_id"]
+        self._call("save_required_document", type_label="بيع عقار", label="شهادة إلزامية لاختبار الاكتمال", mandatory=True)
+        self._call("set_type_docs_policy", type_label="بيع عقار", enforce_before_index=True)
+
+        before = self._call("depot_detail", depot_id=depot_id)
+        initial_state = before["depot"]["state"]
+        self.assertTrue(before["docs_completeness"]["docs_enforced"])
+        self.assertTrue(before["docs_completeness"]["blocking"])
+        self.assertFalse(before["docs_completeness"]["user_confirmed"])
+
+        # 3. Non-boolean complete values are rejected (not silently coerced)
+        for bad_value in ("false", "true", "yes", "", 1, 0, None, [], {}):
+            with self.subTest(bad_complete=repr(bad_value)):
+                res = self.bridge.dispatch("set_docs_complete", {"depot_id": depot_id, "complete": bad_value})
+                self.assertFalse(res["ok"], f"Expected rejection for complete={bad_value!r}")
+                self.assertEqual(res["code"], ce_bridge.ERROR_INVALID_PARAMS)
+        self.assertFalse(self._call("depot_detail", depot_id=depot_id)["docs_completeness"]["user_confirmed"])
+
+        # 4. Actor WITH deposit.edit (editor) can confirm and unconfirm without changing state or clearing blocking
+        old_actor = self.bridge.engine._actor
+        try:
+            self.bridge.engine._actor = lifecycle.Actor(username="editor-user", role="editor", users_enabled=True)
+            confirmed = self.bridge.dispatch("set_docs_complete", {"depot_id": depot_id, "complete": True})
+            self.assertTrue(confirmed["ok"], confirmed)
+            c_view = confirmed["result"]
+            self.assertTrue(c_view["docs_completeness"]["user_confirmed"])
+            self.assertEqual(c_view["docs_completeness"]["status"], "user_confirmed")
+            self.assertEqual(c_view["depot"]["state"], initial_state)
+            self.assertTrue(c_view["docs_completeness"]["docs_enforced"])
+            self.assertTrue(c_view["docs_completeness"]["blocking"])
+
+            unconfirmed = self.bridge.dispatch("set_docs_complete", {"depot_id": depot_id, "complete": False})
+            self.assertTrue(unconfirmed["ok"], unconfirmed)
+            u_view = unconfirmed["result"]
+            self.assertFalse(u_view["docs_completeness"]["user_confirmed"])
+            self.assertEqual(u_view["depot"]["state"], initial_state)
+            self.assertTrue(u_view["docs_completeness"]["blocking"])
+
+            # 5. Audit log records docs.completeness / REQ-VAL-01 for both confirm and unconfirm
+            depot_audit = [
+                row for row in self.bridge.engine.audit.for_entity("depot", depot_id)
+                if row["action"] == "docs.completeness"
+            ]
+            self.assertEqual(len(depot_audit), 2)
+            self.assertEqual([r["detail"] for r in depot_audit], ["user_confirmed=1", "user_confirmed=0"])
+            self.assertTrue(all(r["req_ref"] == "REQ-VAL-01" for r in depot_audit))
+
+            # 6. Actor WITHOUT deposit.edit (reviewer) is rejected and audited
+            self.bridge.engine._actor = lifecycle.Actor(username="reviewer-user", role="reviewer", users_enabled=True)
+            denied = self.bridge.dispatch("set_docs_complete", {"depot_id": depot_id, "complete": True})
+            self.assertFalse(denied["ok"])
+            self.assertEqual(denied["code"], ce_bridge.ERROR_ENGINE_ERROR)
+            denied_audit = [
+                row for row in self.bridge.engine.audit.entries(50)
+                if row["action"] == "permission.denied" and "deposit.edit" in row["detail"]
+            ]
+            self.assertGreaterEqual(len(denied_audit), 1)
+            self.assertEqual(denied_audit[0]["req_ref"], "REQ-ROLE-01")
+        finally:
+            self.bridge.engine._actor = old_actor
+
+        self.assertFalse(self._call("depot_detail", depot_id=depot_id)["docs_completeness"]["user_confirmed"])
+        ok_chain, chain_msg = self.bridge.engine.audit.verify_chain()
+        self.assertTrue(ok_chain, chain_msg)
+
+        # 7. Locked vault rejects set_docs_complete with ERROR_LOCKED
+        if not crypto.HAVE_AESGCM:
+            self.skipTest("cryptography is not installed")
+        self._call("setup_encryption", passphrase="secure-docs-complete-test-pass")
+        self.bridge.engine.lock_encryption()
+        locked_res = self.bridge.dispatch("set_docs_complete", {"depot_id": depot_id, "complete": True})
+        self.assertFalse(locked_res["ok"])
+        self.assertEqual(locked_res["code"], ce_bridge.ERROR_LOCKED)
 
 
 class AutomaticVaultTest(unittest.TestCase):

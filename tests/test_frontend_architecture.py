@@ -129,3 +129,83 @@ def test_no_download_base64_for_working_copy() -> None:
     assert "backup_external: true" in editor_events, (
         "The preservation action must opt into backup_external at the Python engine boundary"
     )
+
+
+def _ts_files() -> list[pathlib.Path]:
+    web_src = REPO_ROOT / "web" / "src"
+    if not web_src.is_dir():
+        return []
+    return sorted(
+        p
+        for p in web_src.rglob("*")
+        if p.is_file()
+        and p.suffix in {".ts", ".tsx"}
+        and not p.name.endswith((".test.ts", ".test.tsx"))
+    )
+
+
+def _strip_js_comments(code: str) -> str:
+    """Remove // and /* */ comments so explanatory notes do not trigger false positives."""
+    return re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", code)
+
+
+def test_react_src_respects_python_engine_and_security_boundaries() -> None:
+    """Enforce equivalent architectural guarantees on the new web/src React/TS layer."""
+    ts_files = _ts_files()
+    assert ts_files, "Expected TypeScript/TSX files under web/src"
+
+    forbidden_everywhere = (
+        "window.print(",
+        "FileReader",
+        "new Blob",
+        "createObjectURL",
+        "downloadBase64",
+        "fileToBase64",
+        "readAsDataURL",
+        "btoa(",
+        "dangerouslySetInnerHTML",
+        "localStorage",
+        "sessionStorage",
+        "tafqeetKindForFilter",
+        "split('|')",
+        'split("|")',
+        "match(/^#",
+        "matchAll(/",
+    )
+    offenders: list[str] = []
+    for path in ts_files:
+        text = _strip_js_comments(path.read_text(encoding="utf-8"))
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for token in forbidden_everywhere:
+            if token in text:
+                offenders.append(f"{rel}: {token}")
+        if path.name != "bridge.ts":
+            transport_tokens = (".files[", ".files &&", ".text()", "fetch('/api/ce'", 'fetch("/api/ce"')
+            for token in transport_tokens:
+                if token in text:
+                    offenders.append(f"{rel}: {token}")
+            if path.name != "ceTypes.ts" and "webChannelTransport" in text:
+                offenders.append(f"{rel}: webChannelTransport")
+    assert not offenders, "Forbidden boundary violation(s) in web/src: " + "; ".join(offenders)
+
+
+def test_react_api_preserves_working_copy_backup_external_and_method_allowlist() -> None:
+    """Verify web/src API adapter covers all 112 CE methods and preserves backup_external."""
+    import json
+
+    ce_api = (REPO_ROOT / "web" / "src" / "api" / "ceApi.ts").read_text(encoding="utf-8")
+    assert "downloadWorkingCopy" in ce_api
+    assert "backup_external: options?.backupExternal === true" in ce_api
+    assert "backup_external: true" not in ce_api
+    assert "download_working_copy" in ce_api
+
+    methods_json = json.loads((REPO_ROOT / "server" / "ce_methods.json").read_text(encoding="utf-8"))
+    ce_types = (REPO_ROOT / "web" / "src" / "api" / "ceTypes.ts").read_text(encoding="utf-8")
+    block = re.search(r"CE_ALLOWED_METHODS\s*=\s*\[([\s\S]*?)\]\s*as\s*const", ce_types)
+    assert block is not None, "CE_ALLOWED_METHODS missing in web/src/api/ceTypes.ts"
+    declared = re.findall(r"'([a-z0-9_]+)'", block.group(1))
+    assert set(declared) == set(methods_json), (
+        f"CE_ALLOWED_METHODS mismatch: missing={set(methods_json) - set(declared)}, "
+        f"extra={set(declared) - set(methods_json)}"
+    )
+

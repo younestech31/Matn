@@ -32,6 +32,7 @@ async function startTempServer(opts = {}) {
 
 test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode claim, clean DB start, method allowlist, CSP hash, and logout', async () => {
   assert.ok(ALLOWED_CE_METHODS.has('preview_draft_text'));
+  assert.ok(ALLOWED_CE_METHODS.has('set_docs_complete'));
   const savedPassEnv = process.env.MATN_ACCESS_PASSCODE;
   delete process.env.MATN_ACCESS_PASSCODE;
 
@@ -172,6 +173,42 @@ test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode c
     const loadDemoJson = await loadDemo.json();
     assert.equal(loadDemoJson.ok, true);
     assert.ok(loadDemoJson.result.depot_id >= 1);
+
+    // 9b. set_docs_complete is allowed on HTTP bridge, enforces boolean complete, and rejects missing depots
+    const docsOk = await request(`${t.baseUrl}/api/ce`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${goodJson.token}`,
+      },
+      body: JSON.stringify({ method: 'set_docs_complete', params: { depot_id: loadDemoJson.result.depot_id, complete: true } }),
+    });
+    assert.equal(docsOk.status, 200);
+    const docsOkJson = await docsOk.json();
+    assert.equal(docsOkJson.ok, true);
+    assert.equal(docsOkJson.result.docs_completeness.user_confirmed, true);
+
+    const docsBadBool = await (await request(`${t.baseUrl}/api/ce`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${goodJson.token}`,
+      },
+      body: JSON.stringify({ method: 'set_docs_complete', params: { depot_id: loadDemoJson.result.depot_id, complete: 'false' } }),
+    })).json();
+    assert.equal(docsBadBool.ok, false);
+    assert.equal(docsBadBool.code, 'INVALID_PARAMS');
+
+    const docsMissing = await (await request(`${t.baseUrl}/api/ce`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${goodJson.token}`,
+      },
+      body: JSON.stringify({ method: 'set_docs_complete', params: { depot_id: 999999, complete: true } }),
+    })).json();
+    assert.equal(docsMissing.ok, false);
+    assert.equal(docsMissing.code, 'ENGINE_ERROR');
 
     // 10. Built HTML uses SHA-256 CSP hash with zero unsafe-inline in script-src
     const htmlRes = await request(`${t.baseUrl}/`);
@@ -336,36 +373,44 @@ test('configured public origin rejects unsafe or malformed values at startup', (
   }
 });
 
-test('server rebuilds stale web/dist once on startup without rebuilding per HTTP request and checks build success', async () => {
+test('server serves prebuilt web/dist without running build_web.py at runtime and directs missing builds to npm run build', async () => {
   const repoRoot = path.resolve(__dirname, '..');
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-dist-test-'));
   const tempData = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-data-test-'));
   try {
-    // 1. Copy web sources (excluding dist) and pre-seed an existing stale web/dist/index.html
-    fs.cpSync(path.join(repoRoot, 'web'), path.join(tempRoot, 'web'), {
-      recursive: true,
-      filter: (src) => path.basename(src) !== 'dist',
-    });
-    const distPath = path.join(tempRoot, 'web', 'dist', 'index.html');
-    fs.mkdirSync(path.dirname(distPath), { recursive: true });
-    fs.writeFileSync(distPath, '<!doctype html><html><body>STALE_OLD_UI_MARKER</body></html>', 'utf8');
+    // 1. Missing prebuilt dist returns false + HTTP 500 directing to `npm run build`
+    const missingSrv = createMatnServer({ rootDir: tempRoot, dataDir: tempData });
+    assert.equal(missingSrv.ensureWebDist(), false);
+    const missingHttp = http.createServer(missingSrv.app);
+    await new Promise((resolve) => missingHttp.listen(0, '127.0.0.1', resolve));
+    const missingBase = `http://127.0.0.1:${missingHttp.address().port}`;
+    try {
+      const res = await fetch(`${missingBase}/`);
+      assert.equal(res.status, 500);
+      const body = await res.text();
+      assert.match(body, /npm run build/);
 
-    // Simulate a newer edit in web/js/views/settings.js (existing dist has older content)
-    const settingsJsPath = path.join(tempRoot, 'web', 'js', 'views', 'settings.js');
-    const startupMarker = 'FRESH_SETTINGS_MARKER_2026';
-    fs.appendFileSync(settingsJsPath, `\n/* ${startupMarker} */\n`, 'utf8');
+      const missingReact = await fetch(`${missingBase}/react-shell`);
+      assert.equal(missingReact.status, 404);
+      assert.match(await missingReact.text(), /npm run build/);
+    } finally {
+      await new Promise((resolve) => missingHttp.close(resolve));
+    }
+
+    // 2. Prebuilt dist files are served verbatim with no-store cache header (no runtime rebuild)
+    const distDir = path.join(tempRoot, 'web', 'dist');
+    fs.mkdirSync(distDir, { recursive: true });
+    const distPath = path.join(distDir, 'index.html');
+    const marker = 'PREBUILT_INDEX_MARKER_2026';
+    fs.writeFileSync(distPath, `<!doctype html><html><body>${marker}</body></html>`, 'utf8');
+
+    const reactSource = path.join(repoRoot, 'web', 'dist', 'react-shell.html');
+    if (fs.existsSync(reactSource)) {
+      fs.copyFileSync(reactSource, path.join(distDir, 'react-shell.html'));
+    }
 
     const srv = createMatnServer({ rootDir: tempRoot, dataDir: tempData });
     assert.equal(srv.ensureWebDist(), true);
-
-    const rebuiltHtml = fs.readFileSync(distPath, 'utf8');
-    assert.ok(rebuiltHtml.includes(startupMarker), 'startup rebuild must overwrite stale web/dist/index.html');
-    assert.ok(rebuiltHtml.includes('مكتبة القوالب وتخصيصها'), 'rebuilt UI must include settings template library');
-    assert.ok(!rebuiltHtml.includes('STALE_OLD_UI_MARKER'), 'stale web/dist marker must be replaced');
-
-    // Mutate source AFTER startup: subsequent HTTP GET requests must NOT rebuild per request
-    const postStartupMarker = 'POST_STARTUP_MUST_NOT_REBUILD';
-    fs.appendFileSync(settingsJsPath, `\n/* ${postStartupMarker} */\n`, 'utf8');
 
     const httpServer = http.createServer(srv.app);
     await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
@@ -376,47 +421,20 @@ test('server rebuilds stale web/dist once on startup without rebuilding per HTTP
         assert.equal(res.status, 200);
         assert.equal(res.headers.get('cache-control'), 'no-store');
         const body = await res.text();
-        assert.ok(body.includes(startupMarker));
-        assert.ok(!body.includes(postStartupMarker), `HTTP ${route} must not rebuild web/dist per request`);
+        assert.ok(body.includes(marker));
+      }
+      if (fs.existsSync(reactSource)) {
+        const reactRes = await fetch(`${baseUrl}/react-shell`);
+        assert.equal(reactRes.status, 200);
+        assert.equal(reactRes.headers.get('cache-control'), 'no-store');
+        const reactHtml = await reactRes.text();
+        const cspMatch = reactHtml.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
+        assert.ok(cspMatch, 'react-shell CSP meta tag missing');
+        assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
+        assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));
       }
     } finally {
       await new Promise((resolve) => httpServer.close(resolve));
-    }
-
-    // 2. If startup build fails, even an existing stale dist file must NOT be served
-    const failRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-fail-test-'));
-    const failData = fs.mkdtempSync(path.join(os.tmpdir(), 'matn-web-fail-data-'));
-    try {
-      const failDist = path.join(failRoot, 'web', 'dist', 'index.html');
-      fs.mkdirSync(path.dirname(failDist), { recursive: true });
-      fs.writeFileSync(failDist, '<!doctype html><html><body>STALE_SHOULD_NOT_SERVE</body></html>', 'utf8');
-      const countLog = path.join(failRoot, 'invocations.log');
-      fs.writeFileSync(
-        path.join(failRoot, 'web', 'build_web.py'),
-        `import pathlib, sys\np = pathlib.Path(${JSON.stringify(countLog)})\nwith p.open("a", encoding="utf-8") as fh:\n    fh.write("run\\n")\nsys.exit(2)\n`,
-        'utf8',
-      );
-      const failSrv = createMatnServer({ rootDir: failRoot, dataDir: failData });
-      assert.equal(failSrv.ensureWebDist(), false);
-
-      const failHttp = http.createServer(failSrv.app);
-      await new Promise((resolve) => failHttp.listen(0, '127.0.0.1', resolve));
-      const failBase = `http://127.0.0.1:${failHttp.address().port}`;
-      try {
-        for (const route of ['/', '/index.html']) {
-          const res = await fetch(`${failBase}${route}`);
-          assert.equal(res.status, 500, `failed build must block serving stale dist on ${route}`);
-          const text = await res.text();
-          assert.ok(!text.includes('STALE_SHOULD_NOT_SERVE'));
-        }
-      } finally {
-        await new Promise((resolve) => failHttp.close(resolve));
-      }
-      const invocations = fs.readFileSync(countLog, 'utf8').trim().split('\n').filter(Boolean);
-      assert.equal(invocations.length, 1, 'failed startup build must not be re-executed on every HTTP request');
-    } finally {
-      fs.rmSync(failRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      fs.rmSync(failData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

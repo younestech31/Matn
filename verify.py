@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from web.build_web import build_web
+from web.build_web import VITE_CSS, VITE_JS, build_react_shell, build_web
 
 BASE = Path(__file__).resolve().parent
 
@@ -67,15 +67,34 @@ def main() -> None:
         tmp = Path(folder)
 
         web_out = build_web(BASE / "web" / "dist" / "index.html")
-        web_html = web_out.read_text("utf-8")
-        if "script-src 'sha256-" not in web_html or "'unsafe-inline'" in web_html.split("style-src", 1)[0]:
-            raise SystemExit("CSP check failed: script-src must use SHA-256 hash without unsafe-inline")
+        targets = [web_out]
+        if VITE_JS.is_file() and VITE_CSS.is_file():
+            targets.append(build_react_shell(BASE / "web" / "dist" / "react-shell.html"))
+        elif args.strict:
+            raise SystemExit(
+                "STRICT MODE FAILED: prebuilt Vite bundle missing (run `npm run build:ui` first)."
+            )
+        else:
+            print("SKIP: web/build/matn-ui.{js,css} not found (run `npm run build:ui` to package react-shell.html)", flush=True)
+
+        for target in targets:
+            web_html = target.read_text("utf-8")
+            script_src_part = web_html.split("style-src", 1)[0]
+            if (
+                "script-src 'sha256-" not in script_src_part
+                or "'unsafe-inline'" in script_src_part
+                or "'unsafe-eval'" in script_src_part
+            ):
+                raise SystemExit(
+                    f"CSP check failed for {target.name}: script-src must use SHA-256 hash without unsafe-inline or unsafe-eval"
+                )
 
         run(
             "node",
             "--test",
             "tests/test_server_security.js",
             "tests/test_bridge_qwebchannel.js",
+            "tests/test_react_http_bridge.js",
         )
         run(sys.executable, "tests/test_engine.py")
         run(sys.executable, "tests/test_ce_parity.py")
@@ -83,8 +102,11 @@ def main() -> None:
         run(sys.executable, "tests/test_bridge_contract.py")
         run(sys.executable, "tests/test_web_e2e.py")
         run(sys.executable, "tests/test_desktop_web_shell.py")
+        run(sys.executable, "tests/test_react_shell_qwebengine.py")
+        run(sys.executable, "tests/test_build_web_csp.py")
         run(sys.executable, "tests/test_docx_ooxml_and_pagination.py")
         run(sys.executable, "contract-engine/tests/test_build_package_integration.py")
+        run(sys.executable, "contract-engine/tests/test_build_package_react_integration.py")
         run(sys.executable, "service/demo.py", "--out", tmp / "worker.docx")
         if importlib.util.find_spec("ruff") is not None:
             run(sys.executable, "-m", "ruff", "check", ".", cwd=BASE)

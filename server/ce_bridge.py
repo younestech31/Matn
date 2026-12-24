@@ -504,7 +504,9 @@ class BridgeDispatcher:
         return self.op_depot_detail(depot_id=int(depot_id))
 
     def op_set_docs_complete(self, depot_id: int, complete: bool = True) -> dict[str, Any]:
-        self.engine.confirm_docs_complete(int(depot_id), bool(complete))
+        if not isinstance(complete, bool):
+            raise TypeError("معلمة complete يجب أن تكون منطقية (true أو false)")
+        self.engine.confirm_docs_complete(int(depot_id), complete)
         return self.op_depot_detail(depot_id=int(depot_id))
 
     def op_docs_policy_list(self) -> dict[str, Any]:

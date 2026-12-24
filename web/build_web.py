@@ -1,11 +1,15 @@
-"""Build Matn Desktop Web Shell into one offline, network-free HTML file.
+"""Build Matn Desktop Web Shell into offline, network-free single HTML files.
 
-Uses Matn's self-contained visual assets (web/assets/base.css, embedded Arabic
-fonts from web/assets/fonts/, and crisp SVG icons from web/assets/icons.js)
-with zero dependency on legacy src/. All contract rules run in Python.
+Strict separation of responsibilities:
+  - Vite (`npm run build:ui`) compiles React/TypeScript into web/build/matn-ui.js (IIFE)
+    and web/build/matn-ui.css.
+  - This script ONLY packages already-built assets (fonts, CSS, JS) into single HTML
+    bundles with safe inline `</script` escaping and strict SHA-256 CSP headers.
+  - It NEVER runs npm, installs dependencies, or invokes Vite automatically.
 """
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import pathlib
@@ -16,6 +20,29 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 ASSETS = WEB / "assets"
 DIST = WEB / "dist" / "index.html"
+REACT_DIST = WEB / "dist" / "react-shell.html"
+VITE_BUILD_DIR = WEB / "build"
+VITE_JS = VITE_BUILD_DIR / "matn-ui.js"
+VITE_CSS = VITE_BUILD_DIR / "matn-ui.css"
+
+_CLOSING_SCRIPT_RE = re.compile(r"</(script)", re.IGNORECASE)
+_EXTERNAL_TAG_RE = re.compile(
+    r"""<(?:script[^>]+src|link[^>]+href)\s*=\s*["']https?://""",
+    re.IGNORECASE,
+)
+
+
+def escape_inline_script(js: str) -> str:
+    """Escape `</script` (case-insensitive) inside inline JS without changing semantics.
+
+    Replaces `</script` with `<\\/script`, preserving exact casing. In JavaScript
+    strings, template literals, and comments, `<\\/script` evaluates to `</script`
+    while preventing HTML's raw-text `<script>` parser from closing early.
+    """
+    escaped = _CLOSING_SCRIPT_RE.sub(r"<\/\1", js)
+    if _CLOSING_SCRIPT_RE.search(escaped):
+        raise ValueError("Inline script payload still contains unescaped closing script tag")
+    return escaped
 
 
 def inline_fonts() -> str:
@@ -45,8 +72,40 @@ def inline_fonts() -> str:
     return "\n".join(chunks)
 
 
+def _package_html(
+    shell_path: pathlib.Path,
+    styles: str,
+    raw_scripts: str,
+    out_path: pathlib.Path,
+) -> pathlib.Path:
+    shell = shell_path.read_text("utf-8")
+    if _EXTERNAL_TAG_RE.search(shell):
+        raise ValueError(f"Shell template contains forbidden external URL reference: {shell_path}")
+
+    scripts = escape_inline_script(raw_scripts)
+    # Hash the exact final UTF-8 bytes embedded between <script> and </script>.
+    script_bytes = scripts.encode("utf-8")
+    script_sha_b64 = base64.b64encode(hashlib.sha256(script_bytes).digest()).decode("ascii")
+
+    html = shell
+    for marker, payload in [
+        ("SCRIPT_HASH", script_sha_b64),
+        ("FONTS", inline_fonts()),
+        ("STYLES", styles),
+        ("SCRIPTS", scripts),
+    ]:
+        tag = f"/*{marker}*/"
+        if html.count(tag) != 1:
+            raise ValueError(f"Missing marker {tag} in {shell_path}")
+        html = html.replace(tag, payload)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html, "utf-8")
+    return out_path
+
+
 def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
-    shell = (WEB / "shell.html").read_text("utf-8")
+    """Package the existing Vanilla JS production UI into web/dist/index.html."""
     styles = "\n".join([
         (ASSETS / "base.css").read_text("utf-8"),
         (WEB / "css" / "ce.css").read_text("utf-8"),
@@ -72,35 +131,60 @@ def build_web(out_path: pathlib.Path = DIST) -> pathlib.Path:
         (WEB / "js" / "views" / "modals.js").read_text("utf-8"),
         (WEB / "js" / "app.js").read_text("utf-8"),
     ])
-    if "</script" in scripts.lower():
-        raise ValueError("Script payload contains closing script tag")
+    return _package_html(WEB / "shell.html", styles, scripts, out_path)
 
-    script_sha_b64 = base64.b64encode(hashlib.sha256(scripts.encode("utf-8")).digest()).decode("ascii")
 
-    html = shell
-    for marker, payload in [
-        ("SCRIPT_HASH", script_sha_b64),
-        ("FONTS", inline_fonts()),
-        ("STYLES", styles),
-        ("SCRIPTS", scripts),
-    ]:
-        tag = f"/*{marker}*/"
-        if html.count(tag) != 1:
-            raise ValueError(f"Missing marker {tag} in web/shell.html")
-        html = html.replace(tag, payload)
+def build_react_shell(
+    out_path: pathlib.Path = REACT_DIST,
+    js_path: pathlib.Path = VITE_JS,
+    css_path: pathlib.Path = VITE_CSS,
+) -> pathlib.Path:
+    """Package the prebuilt Vite IIFE bundle into a single offline HTML file."""
+    missing = [str(p) for p in (js_path, css_path) if not p.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Missing Vite build output: "
+            + ", ".join(missing)
+            + ". Run `npm run build:ui` before packaging HTML (build_web.py does not invoke Vite)."
+        )
+    raw_js = js_path.read_text("utf-8")
+    styles = css_path.read_text("utf-8")
+    return _package_html(WEB / "react-shell.html", styles, raw_js, out_path)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, "utf-8")
-    return out_path
+
+def _display_path(built: pathlib.Path) -> pathlib.Path:
+    try:
+        return built.resolve().relative_to(ROOT)
+    except ValueError:
+        return built.resolve()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Package Matn UI assets into offline HTML files.")
+    parser.add_argument("out_path", nargs="?", help="Optional output path for index.html (or react-shell.html when --react-shell is set).")
+    parser.add_argument("--react-shell", action="store_true", help="Package only the prebuilt Vite React shell bundle.")
+    parser.add_argument("--with-react-shell", action="store_true", help="Package both index.html and react-shell.html.")
+    args = parser.parse_args(argv)
+
+    if args.react_shell and args.with_react_shell:
+        parser.error("Use either --react-shell or --with-react-shell, not both.")
+
+    if args.react_shell:
+        dest = pathlib.Path(args.out_path) if args.out_path else REACT_DIST
+        built = build_react_shell(dest)
+        print(f"Built {_display_path(built)} ({built.stat().st_size:,} bytes)")
+        return 0
+
+    dest = pathlib.Path(args.out_path) if args.out_path else DIST
+    built = build_web(dest)
+    print(f"Built {_display_path(built)} ({built.stat().st_size:,} bytes)")
+
+    if args.with_react_shell:
+        react_dest = dest.parent / "react-shell.html"
+        built_react = build_react_shell(react_dest)
+        print(f"Built {_display_path(built_react)} ({built_react.stat().st_size:,} bytes)")
+    return 0
 
 
 if __name__ == "__main__":
-    dest = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DIST
-    built = build_web(dest)
-    # resolve() توسيع مسارات ويندوز القصيرة (RUNNER~1) — وإلا فشل relative_to
-    # حين يأتي الهدف من TEMP بالاسم القصير وROOT من __file__ بالاسم الطويل.
-    try:
-        shown = built.resolve().relative_to(ROOT)
-    except ValueError:
-        shown = built.resolve()
-    print(f"Built {shown} ({built.stat().st_size:,} bytes)")
+    sys.exit(main())

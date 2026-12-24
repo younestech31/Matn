@@ -1,0 +1,318 @@
+{
+  "package": "matn-phase0-1-react-foundation",
+  "version": "final-path-a",
+  "scope": "Phase 0 + Phase 1 + Verification Gate + Path A (set_docs_complete). Zero screens migrated.",
+  "path_a_decision": {
+    "method": "set_docs_complete",
+    "allowlisted_in": [
+      "server/ce_methods.json",
+      "web/src/api/ceTypes.ts"
+    ],
+    "python_engine_modified": false,
+    "bridge_bool_validation_added": "server/ce_bridge.py:op_set_docs_complete",
+    "dedicated_tests": [
+      "tests/test_ce_parity.py::BridgeParityTest.test_set_docs_complete_allowlist_rbac_lock_audit_and_validation",
+      "tests/test_server_security.js"
+    ]
+  },
+  "git": {
+    "repo_present_in_environment": false,
+    "branch_created": false,
+    "pushed_to_github": false,
+    "note": "AI Studio workspace has no .git directory; apply this archive onto a dedicated Git branch and run CI."
+  },
+  "archive": {
+    "path": "handoff/matn-phase0-1-react-foundation.tar.gz",
+    "bytes": 140936,
+    "sha256": "12505031ecbb76e258126206597829101ef33469d3b8c3d0c0e0f7974f7dcff3",
+    "file_count": 41
+  },
+  "counts": {
+    "added": 28,
+    "modified": 13,
+    "deleted": 1
+  },
+  "excluded": [
+    "node_modules/",
+    "web/build/",
+    "web/dist/",
+    "data/",
+    ".playwright-cli/",
+    "*.db",
+    "*.sqlite*",
+    ".access.json",
+    "secrets / env files",
+    "handoff/"
+  ],
+  "boundary_checks": {
+    "default_index_html_is_vanilla": true,
+    "react_shell_html_separate": true,
+    "vanilla_js_files_count": 18,
+    "screens_migrated": 0,
+    "python_engine_changed": false,
+    "database_changed": false,
+    "auth_changed": false,
+    "licensing_changed": false,
+    "desktop_pyside6_path_changed": false,
+    "instructions_file": "upgrade-ui-instructions.md",
+    "duplicate_instructions_present": false
+  },
+  "ci_status": {
+    "executed_on_github": false,
+    "reason": "Not pushed to GitHub from AI Studio; workflow configured for Node 20 on Ubuntu & Windows, QWebEngine required, React package integration, offline build with warmed cache, and Vanilla JS tests."
+  },
+  "files": [
+    {
+      "path": "upgrade-ui-instructions.md",
+      "status": "added",
+      "bytes": 39104,
+      "sha256": "73c259c91e3f1100f368f1403e9e1b66bd84a86182ab24afd374d43b6da2395b"
+    },
+    {
+      "path": "contract-engine/docs/react-ui-migration.md",
+      "status": "added",
+      "bytes": 15753,
+      "sha256": "53c80720f4d8e86bbab4ade5738f4f3ea1e5c59f81116ca2d7377bba4c004de7"
+    },
+    {
+      "path": "tsconfig.json",
+      "status": "added",
+      "bytes": 533,
+      "sha256": "951abd358059a5996b4064e075780354e8fa0a89c266d2a6a9224a87c7b687f5"
+    },
+    {
+      "path": "vite.config.ts",
+      "status": "added",
+      "bytes": 1918,
+      "sha256": "892ae25cc0787ad85cf694ac5c86f08a0476a3df3a13a35dc4f4c6fe8e3f4231"
+    },
+    {
+      "path": "vitest.config.ts",
+      "status": "added",
+      "bytes": 314,
+      "sha256": "781ef9a31346ee2d0bf70537e7d589135e17d6df81f38de751c4a5cca50665ba"
+    },
+    {
+      "path": "web/dev.html",
+      "status": "added",
+      "bytes": 423,
+      "sha256": "0596bf8af1e5fd8d21db6b1ffb82a0ce6646bb30bacc41fe48fb8591a8b0b9c6"
+    },
+    {
+      "path": "web/react-shell.html",
+      "status": "added",
+      "bytes": 759,
+      "sha256": "69169eb7568d2cfd85b918149b06020bd819590290aca718107203fae8522463"
+    },
+    {
+      "path": "tests/test_build_web_csp.py",
+      "status": "added",
+      "bytes": 3390,
+      "sha256": "7f7cf6a46536de02e70219f9aec13b95c1c882f14f863f1cdf7b9d01369063f9"
+    },
+    {
+      "path": "tests/test_frontend_architecture.py",
+      "status": "added",
+      "bytes": 8179,
+      "sha256": "affc0a876262a56509c6636f7cc4c06f392f28d37c901d437ed67e27bcd1f017"
+    },
+    {
+      "path": "tests/test_react_shell_qwebengine.py",
+      "status": "added",
+      "bytes": 10021,
+      "sha256": "a7a8a9117642923375ef3d286312d861a0f2602f83fffe750107a09139dd791c"
+    },
+    {
+      "path": "tests/test_react_http_bridge.js",
+      "status": "added",
+      "bytes": 4260,
+      "sha256": "a7c64e7800f674ab7dda71142766362d18022c2822de8e62b148e6a4ed437420"
+    },
+    {
+      "path": "contract-engine/tests/test_build_package_react_integration.py",
+      "status": "added",
+      "bytes": 6780,
+      "sha256": "432ae2f3947180e82868e0e46fed003957f6e15e62e3802dc6899a2d9b221814"
+    },
+    {
+      "path": "web/src/api/bridge.test.ts",
+      "status": "added",
+      "bytes": 6671,
+      "sha256": "7cd0a938bdd680a6fd183b2134022f9cb653f6d6b123836afc1e0694ebb558b6"
+    },
+    {
+      "path": "web/src/api/bridge.ts",
+      "status": "added",
+      "bytes": 15681,
+      "sha256": "8d53253177247a96cd086b571ed2a24d5787ea9342ca67627e86e421ece97693"
+    },
+    {
+      "path": "web/src/api/ceApi.ts",
+      "status": "added",
+      "bytes": 2045,
+      "sha256": "0a8f6055f980f8fd5431f4a0262186625e56278240b63cc2ba60d295d1f3a92f"
+    },
+    {
+      "path": "web/src/api/ceTypes.ts",
+      "status": "added",
+      "bytes": 5248,
+      "sha256": "efef1b1b43f9f67ecfc7dfc30e9d5b21722aad90c55e5821c0fbc2d001aec5e0"
+    },
+    {
+      "path": "web/src/api/errors.ts",
+      "status": "added",
+      "bytes": 1069,
+      "sha256": "b5bb086e019b106c93d983c39e4b152f8175510ab0df0ee6a8dd666aaf0c3a71"
+    },
+    {
+      "path": "web/src/api/queryClient.ts",
+      "status": "added",
+      "bytes": 654,
+      "sha256": "99c6f54dc6d441bdd8208a6033bbb3267c40115c9c284380484cbc6b026ee8c6"
+    },
+    {
+      "path": "web/src/app/App.tsx",
+      "status": "added",
+      "bytes": 311,
+      "sha256": "0c8f4f9b840ee320b3de3b45ae6971aaf5a027dcf1f1a5ef097992a5955dcbfc"
+    },
+    {
+      "path": "web/src/app/AppProviders.tsx",
+      "status": "added",
+      "bytes": 1103,
+      "sha256": "33f90d8ca9e664a7532803c222a238298d62f1ff065cff009965d7e12707cb4c"
+    },
+    {
+      "path": "web/src/app/AppShell.test.tsx",
+      "status": "added",
+      "bytes": 4217,
+      "sha256": "666369c91316ec7a936926c040babe9746136854737fd1e437c982bf85dd0c5e"
+    },
+    {
+      "path": "web/src/app/AppShell.tsx",
+      "status": "added",
+      "bytes": 8424,
+      "sha256": "ca4b5b247483a11d4f8e0b4ccceb63cbd5a7080009fd1950e546eba027354886"
+    },
+    {
+      "path": "web/src/app/navigation.ts",
+      "status": "added",
+      "bytes": 444,
+      "sha256": "58772cb0742035fc3f11307057e12fe1af123ef47288d04981659c348827c804"
+    },
+    {
+      "path": "web/src/main.tsx",
+      "status": "added",
+      "bytes": 577,
+      "sha256": "805456f7f4f20450d66b5a0d79a51a875cf224f87175c4a1719a661276978765"
+    },
+    {
+      "path": "web/src/state/appState.tsx",
+      "status": "added",
+      "bytes": 1376,
+      "sha256": "1742285a241ff3d1e18cb0d9fd6330f3eb8ab8cc5d980f87d08252a66a780086"
+    },
+    {
+      "path": "web/src/state/sessionState.tsx",
+      "status": "added",
+      "bytes": 2836,
+      "sha256": "0ed7b4daec70e7897d2cd481496cba4f1f1cae13186d9e8b89324b106e1bf97c"
+    },
+    {
+      "path": "web/src/styles/app.css",
+      "status": "added",
+      "bytes": 707,
+      "sha256": "dcba89b89b3739d19f00e69f71535cbab310647efb0ba1a8766292b88462c119"
+    },
+    {
+      "path": "web/src/test/setup.ts",
+      "status": "added",
+      "bytes": 122,
+      "sha256": "39729d14bbe6d1c06e8a8f58de9812cf3b3a20680047440b75da49f7cc44992c"
+    },
+    {
+      "path": "package.json",
+      "status": "modified",
+      "bytes": 1117,
+      "sha256": "1434dbc9c4fc6c880c0c05e885459910d896d215d2b0e2ca1fc8798dbad10b79"
+    },
+    {
+      "path": "package-lock.json",
+      "status": "modified",
+      "bytes": 134468,
+      "sha256": "bb83804b160ff76a84356d9a47d8e9e678dd01074f5c940596c4ad2139165f86"
+    },
+    {
+      "path": "server/ce_methods.json",
+      "status": "modified",
+      "bytes": 2389,
+      "sha256": "e34a1717ebc0ed2f14866d00f66d7f06492c1ab06a8fe26148c4e0d60b522a8f"
+    },
+    {
+      "path": "server/ce_bridge.py",
+      "status": "modified",
+      "bytes": 76526,
+      "sha256": "da0018ab5f7c85a85d37cb19e24b50aabb20a5a02b4743c5115814089ccd90be"
+    },
+    {
+      "path": "web/build_web.py",
+      "status": "modified",
+      "bytes": 7726,
+      "sha256": "9e9ac681649f24e2658d0fe62b62c7623b52b4f5b8d9a04bd1a8c0c218f6de2e"
+    },
+    {
+      "path": "server.js",
+      "status": "modified",
+      "bytes": 23308,
+      "sha256": "b200879e387449a6951aca660a093caf79b7b14809abce398eb8e997ef0b9816"
+    },
+    {
+      "path": "verify.py",
+      "status": "modified",
+      "bytes": 5453,
+      "sha256": "e249570635846e7d6fc50fbbafe6f70207b1cf9bbff40aaa2cd55059f6491825"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "status": "modified",
+      "bytes": 20990,
+      "sha256": "6f3478af95be217bb016890102f3b898d18cf25b853748e491938ddb050b2a76"
+    },
+    {
+      "path": "contract-engine/installer/build_package.py",
+      "status": "modified",
+      "bytes": 18017,
+      "sha256": "feb03c712035c474c14c84b5a323c5142ebf47e5372605a25deea92bc0ee02b1"
+    },
+    {
+      "path": "contract-engine/installer/windows/build_windows.ps1",
+      "status": "modified",
+      "bytes": 5248,
+      "sha256": "10c7392702fc65f801011caa5f52f91f73bf50984d7da0397bb94059f03836ba"
+    },
+    {
+      "path": "contract-engine/tests/test_build_package_integration.py",
+      "status": "modified",
+      "bytes": 9712,
+      "sha256": "c9f3db4f9d3c9ce0a1aab9e9aeb51b33d0c39015fa075b48b051971d9e6b9312"
+    },
+    {
+      "path": "tests/test_ce_parity.py",
+      "status": "modified",
+      "bytes": 72839,
+      "sha256": "ee41e91fea214155acd6bf9dcee7918ae0f589533653fa3bd1ee8d99658317d2"
+    },
+    {
+      "path": "tests/test_server_security.js",
+      "status": "modified",
+      "bytes": 20180,
+      "sha256": "48195b1f15c50f34522836c2a80451750b729db43ce396da38fbefe3491135a2"
+    },
+    {
+      "path": "upgrade _ui_istructions.md",
+      "status": "deleted",
+      "bytes": 0,
+      "sha256": null
+    }
+  ]
+}

@@ -105,11 +105,19 @@ class BuildPackageMonorepoIntegrationTest(unittest.TestCase):
                 self.assertTrue(ep.is_file(), f"missing entry point: {rel}")
                 ep.chmod(ep.stat().st_mode | 0o755)
 
-            # Copy self-contained web shell and bridge server (no legacy src/ required).
+            # Copy self-contained legacy web shell and bridge server (React build is tested separately).
             shutil.copytree(
                 MONO_ROOT / "web",
                 repo / "web",
-                ignore=shutil.ignore_patterns("dist", "__pycache__", "*.pyc"),
+                ignore=shutil.ignore_patterns(
+                    "dist",
+                    "build",
+                    "src",
+                    "react-shell.html",
+                    "dev.html",
+                    "__pycache__",
+                    "*.pyc",
+                ),
             )
             shutil.copytree(
                 MONO_ROOT / "server",

@@ -1,0 +1,40 @@
+@import '../../assets/base.css';
+@import '../../css/ce.css';
+
+/* Minimal starter-shell layout helpers (Phase 1 only). */
+.matn-shell-main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+}
+
+.matn-shell-card {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.matn-shell-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.matn-shell-kv {
+  border: 1px solid var(--line, #dde3e0);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface, #ffffff);
+}
+
+.matn-shell-kv .label {
+  font-size: 12px;
+  color: var(--muted, #5c6b66);
+  margin-bottom: 4px;
+}
+
+.matn-shell-kv .value {
+  font-weight: 600;
+  font-size: 14px;
+}

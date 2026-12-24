@@ -1,0 +1,129 @@
+# وثيقة تتبع نقل واجهة مَتْن إلى React + TypeScript + Vite
+
+**تاريخ خط الأساس:** 24 ديسمبر 2026  
+**المرجع التنفيذي:** `upgrade-ui-instructions.md`  
+**الحالة الحالية:** اكتمال **المرحلة 0 (الجرد وخط الأساس)** و**المرحلة 1 (إعداد البنية الأساسية دون استبدال الواجهة القديمة)** — لم يُبدأ ترحيل الشاشات الخمس ولم يُحذف أي ملف من `web/js/`.
+
+---
+
+## 1. بيئة القياس وخط الأساس (Baseline)
+
+| البند | القيمة المقيسة فعليًا |
+| --- | --- |
+| مستودع Git داخل AI Studio | **غير موجود** (لا يوجد مجلد `.git` في جذر بيئة العمل؛ لا يمكن إنشاء فرع `feature/react-ui-migration` أو الدفع تلقائيًا إلى GitHub) |
+| Node.js (بيئة AI Studio) | `v22.24.0` (مع توافق إصدارات الحزم مع **Node 20** المستخدم في GitHub Actions) |
+| npm | `10.9.9` |
+| Python | `3.11.2` |
+| حزم Python غير المتوفرة في الحاوية | `ruff`, `pytest`, `cryptography`, `PySide6`, `PySide6.QtWebEngineWidgets`, `fpdf`, `arabic_reshaper`, `bidi`, `python-docx`, `PIL` |
+| حجم `web/dist/index.html` الأساسي (Vanilla JS) | `1,032,818` بايت (~1,009 KiB) |
+| حجم `<script>` المضمّن الأساسي | `286,884` بايت |
+| عدد سطور `web/js/` (18 ملفًا) | `5,540` سطرًا |
+| عدد الخطوط المحلية المضمّنة | `12` ملف `woff2` (`Amiri` + `IBM Plex Sans Arabic`) مع ملفي ترخيص OFL |
+| عدد العمليات المسموحة في `server/ce_methods.json` | `113` عملية (عقد API `1.0` — بعد اعتماد Path A وإضافة `set_docs_complete`) |
+| عدد استدعاءات `CE.call(...)` النصية في `web/js/` | `125` موقع استدعاء (`99` عملية فريدة مباشرة + `2` عبر `bridge.js` داخليًا: `get_generated_file_location`, `save_generated_file`) |
+| عدد استدعاءات `M.views.editor(` في `editor_events.js` | `34` استدعاءً (منها البحث عبر `#varSearchInput`) |
+| سياسة CSP الأساسية | `default-src 'self'; script-src 'sha256-...' qrc:; style-src 'unsafe-inline'; connect-src 'self'; font-src data:; img-src data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'` |
+
+### نتائج اختبارات خط الأساس قبل أي تعديل
+
+| الأمر / الاختبار | النتيجة | المدة |
+| --- | --- | --- |
+| `node --test tests/test_server_security.js tests/test_bridge_qwebchannel.js` | **10/10 ناجح** | `3.05s` |
+| `python3 tests/test_engine.py` | **25/25 ناجح** | `3.43s` |
+| `python3 tests/test_ce_parity.py` | **24/24 ناجح** | `31.54s` |
+| `python3 tests/test_qa_licensing.py` | **3/3 ناجح** | `1.10s` |
+| `python3 tests/test_bridge_contract.py` | **12/12 ناجح** | `0.54s` |
+| `python3 tests/test_web_e2e.py` | **2/2 ناجح** | `3.76s` |
+| `python3 tests/test_desktop_web_shell.py` | **متخطّى (1)** — `PySide6.QtWebEngineWidgets` غير مثبت في الحاوية | — |
+| `python3 tests/test_docx_ooxml_and_pagination.py` | **21/21 ناجح** | `1.25s` |
+| `python3 contract-engine/tests/test_build_package_integration.py` | **1/1 ناجح** | `2.04s` |
+| `tests/test_frontend_architecture.py` | **6/6 ناجح** | — |
+| `ruff` / `pytest` (ضمن `verify.py`) | **متخطّى** — غير مثبتين في الحاوية | — |
+
+### ملاحظة حرجة مكتشفة أثناء جرد المرحلة 0 (عيب سابق على ترحيل React)
+
+- الملف `web/js/views/editor_events.js` (السطر 714) يستدعي `CE.call('set_docs_complete', ...)` من زر `#btnToggleDocsComplete`.
+- الملف `server/ce_bridge.py` (السطر 506) يعرّف `op_set_docs_complete` ويستدعي `self.engine.confirm_docs_complete(int(depot_id), bool(complete))`.
+- الملف `contract-engine/core/ce/services/depot_service.py` (السطر 297) ينفّذ `confirm_docs_complete` مع فحص الصلاحية `self._require("deposit.edit")` وتحديث المؤشر المعلوماتي فقط (`depots.complete`) دون تجاوز إلزام الوثائق، مع تسجيل حدث تدقيق `docs.completeness` (`REQ-VAL-01`).
+- **القرار المعتمد والمنفَّذ:** **المسار (أ) / Path A** — أُدرجت `set_docs_complete` في `server/ce_methods.json` (وموزامنة في `web/src/api/ceTypes.ts`) دون تغيير منطق `confirm_docs_complete`، مع فرض التحقق الصارم من كون `complete` قيمة منطقية (`bool`) داخل `server/ce_bridge.py`، ونقل الاختبار من سطر 605 غير المرتبط بالنسخ الاحتياطية إلى اختبار مخصّص `test_set_docs_complete_allowlist_rbac_lock_audit_and_validation` في `tests/test_ce_parity.py` واختبار HTTP فعلي في `tests/test_server_security.js`.
+
+---
+
+## 2. جرد ملفات الواجهة القديمة ومسارات الاعتماد
+
+### ملفات `web/js/` (5,540 سطرًا)
+
+| الملف | السطور | الدور |
+| --- | ---: | --- |
+| `web/js/bridge.js` | 360 | جسر QWebChannel/HTTP المزدوج والمصادقة بالذاكرة واختيار الملفات |
+| `web/js/app.js` | 405 | الإقلاع، بوابات المصادقة/التشفير، القفل التلقائي، التنقل بين الشاشات |
+| `web/js/state.js` | 122 | الحالة العامة `MatnUI.state` |
+| `web/js/ui.js` | 101 | أدوات تنسيق/هروب HTML والحوارات والتنبيهات |
+| `web/js/features.js` | 24 | تجميع وحدات الميزات |
+| `web/js/features/drafting.js` | 263 | تحرير البنود، المتغيرات، القواعد، اللقطات |
+| `web/js/features/linguistics.js` | 212 | التفقيط، القواعد اللغوية، التحليل اللغوي |
+| `web/js/features/parties.js` | 190 | الأطراف وربطها بالعقد |
+| `web/js/features/models_backup.js` | 338 | إنشاء/تعديل النماذج، استيراد DOCX، النسخ الاحتياطي، تدقيق السجل |
+| `web/js/views/dashboard.js` | 220 | شاشة لوحة القيادة |
+| `web/js/views/reception.js` | 117 | شاشة الاستقبال والبحث |
+| `web/js/views/editor.js` | 351 | غلاف المحرر والتحميل |
+| `web/js/views/editor_workspace.js` | 159 | مساحة عمل المحرر والبحث في الملفات |
+| `web/js/views/editor_events.js` | 829 | ربط أحداث المحرر (34 استدعاءً لـ `M.views.editor`) |
+| `web/js/views/editor_lifecycle.js` | 252 | لوحة دورة الحياة والاعتماد والفهرسة والتصدير والأرشفة |
+| `web/js/views/modals.js` | 618 | 13 نافذة منبثقة (تتضمن `openSigningDatesModal` مع `renderBody()`) |
+| `web/js/views/models.js` | 141 | شاشة نماذج العقود |
+| `web/js/views/settings.js` | 838 | شاشة الإعدادات الشاملة (الهوية، القوالب، الوثائق، الأمان، التراخيص) |
+
+### مسارات التشغيل والبناء الحالية
+
+- **سطح المكتب (PySide6):** `contract-engine/apps/desktop/web_main.py` -> يحمل `web/dist/index.html` المحلي عبر `QWebEngineView` + `QWebChannel` (`QtCEBridge` + `SerialBridgeWorker`)؛ لا يعتمد على Node أو npm أو HTTP server.
+- **معاينة HTTP (Express):** `server.js` -> يخدم `web/dist/index.html` ويعرّف `/api/auth/*`, `/api/ce`, `/api/files/*`؛ تم فصله الآن في المرحلة 1 حتى لا يعيد بناء React أو يشغل Vite داخل وقت التشغيل.
+- **تغليف الحزم:** `contract-engine/installer/build_package.py` -> يستخرج ملفات HEAD إلى مجلد مؤقت، يبني الواجهة عبر Vite (`npm ci` أو `npm ci --offline`) ثم `web/build_web.py`، وينتج `desktop_runtime/web/dist/index.html`.
+- **تثبيت Windows:** `contract-engine/installer/windows/build_windows.ps1` -> يبني الواجهة ثم PyInstaller ثم Inno Setup 6.
+
+---
+
+## 3. مصفوفة تتبع الوظائف وعمليات المحرك (`CE.call`)
+
+| الشاشة / الوحدة | ملف المصدر الحالي | عمليات Python المستخدمة | المكون React البديل (المخطط) | الاختبار المستهدف | الحالة |
+| --- | --- | --- | --- | --- | --- |
+| الإقلاع والجلسة والأمان | `web/js/app.js` | `meta`, `security_status`, `setup_encryption`, `unlock_encryption`, `lock_encryption`, `auto_recovery_code`, `ack_auto_recovery` | `features/auth/` + `state/sessionState.tsx` | اختبارات auth/session + `test_web_e2e.py` | جاهز في البنية الأساسية (`ceApi`) |
+| لوحة القيادة (Dashboard) | `web/js/views/dashboard.js` | `dashboard`, `load_demo_data` | `features/dashboard/` | React component test + E2E | مرحلة 3 (لم تُرحّل بعد) |
+| الاستقبال (Reception) | `web/js/views/reception.js` | `search_depots` (+ `create_depot` من modal) | `features/reception/` | React component test + E2E | مرحلة 3 (لم تُرحّل بعد) |
+| نماذج العقود (Models) | `web/js/views/models.js`, `features/models_backup.js` | `modeles_list`, `modele_get`, `modele_create`, `modele_update`, `modele_save`, `modele_duplicate`, `modele_delete`, `search_clauses`, `markdown_stats`, `clause_add`, `docx_import_preview`, `docx_import_apply` | `features/models/` | React component test + E2E | مرحلة 3 (لم تُرحّل بعد) |
+| الإعدادات (Settings) | `web/js/views/settings.js`, `features/models_backup.js` | `settings`, `save_office_identity`, `set_followup_settings`, `set_signing_date_rule`, `health_check`, `library`, `install_library`, `template_report`, `import_office_template`, `restore_default_template`, `download_default_template`, `download_office_template`, `set_type_docs_policy`, `save_required_document`, `delete_required_document`, `set_idle_lock`, `rotate_passphrase`, `lock_encryption`, `unlock_encryption`, `license_status`, `export_activation_request`, `activate_license`, `activate_license_file`, `deactivate_license`, `backup_create`, `backup_verify`, `backup_restore_check`, `audit_export` | `features/settings/` + `features/backup/` | React component test + licensing UI test | مرحلة 3 (لم تُرحّل بعد) |
+| المحرر (Editor — paper/markdown/lifecycle) | `views/editor*.js`, `features/drafting.js`, `features/linguistics.js`, `features/parties.js` | `depot_detail`, `search_depots`, `start_draft`, `save_draft`, `preview_draft_text`, `set_variable`, `set_exclusions`, `clause_add`, `clause_update`, `clause_duplicate`, `clause_delete`, `clause_move`, `clause_set_meta`, `clause_set_rule`, `insert_variable`, `append_grammar_phrase`, `var_rename`, `var_remove`, `var_occurrences`, `snapshot_diff`, `restore_snapshot`, `grammar_compute`, `tafqeet`, `linguist_analyze`, `linguist_apply`, `parties_list`, `party_save`, `party_delete`, `party_bind`, `party_unbind`, `attach_document`, `detach_document`, `advance`, `index_acte`, `open_new_revision`, `open_working_copy`, `reveal_working_copy`, `save_working_copy`, `export_document`, `export_pdf`, `delivery_receipt`, `receipt_history`, `archive_package`, `load_demo_data`, `set_docs_complete`* | `features/editor/` (مفكك إلى مكونات مستقلة) + `features/drafting/` + `features/linguistics/` + `features/parties/` + `features/working-copies/` | اختبار قبول البحث (`#varSearchInput`) + اختبار `working-copy` التكافؤي + QWebEngine | مرحلة 4 (لم تُرحّل بعد) |
+| النوافذ المنبثقة (13 نافذة) | `web/js/views/modals.js` | `create_depot`, `log_followup`, `approve`, `set_signing_dates`, `download_working_copy`, `export_document`, `record_registration`, `record_publication`, `deliver`, `restore_snapshot`, `template_report_for_depot`, `depot_detail`, `security_status` | `components/dialogs/` + `SigningDatesDialog` | اختبار قبول `openSigningDatesModal` + بقاء القيم والتركيز | مرحلة 5 (لم تُرحّل بعد) |
+| الجسر وتنزيل الملفات | `web/js/bridge.js` | `get_generated_file_location`, `save_generated_file` (إضافة إلى مسارات `/api/files/*`) | `web/src/api/bridge.ts` + `ceApi.ts` | `tests/test_bridge_qwebchannel.js` + Vitest bridge tests | **تم في المرحلة 1** |
+
+`*` راجع الملاحظة الحرجة أعلاه بشأن `set_docs_complete`.
+
+### عمليات مسموحة في `server/ce_methods.json` غير مستدعاة حرفيًا من `web/js/` (12 عملية)
+
+`approval_queue`, `compliance_status`, `docs_policy_list`, `download_file`, `draft_readiness`, `drafts_ready`, `inventory_legacy_working_files`, `mark_document`, `preview_report`, `signing_dates`, `snapshot_view`, `working_copy_status`. (العمليتان `get_generated_file_location` و`save_generated_file` تُستدعيان داخل `bridge.js`).
+
+---
+
+## 4. خطة قياس الأداء
+
+تُقاس الفروق لاحقًا (المرحلتان 3 و4) باستخدام `performance.mark` / `performance.measure` وReact Profiler دون تسجيل أي نصوص عقود أو بيانات شخصية:
+
+1. زمن فتح الشاشة (`matn:screen:open:<name>`).
+2. زمن استدعاء `depot_detail` وتحميل المحرر (`matn:rpc:depot_detail`).
+3. عدد استدعاءات `depot_detail` عند الكتابة في بحث المتغيرات (الهدف: **0**).
+4. زمن استجابة الفلترة المحلية في `VariableSearch`.
+5. عدد مرات إعادة تصيير صفوف `SigningDatesDialog` عند إضافة/تعديل/حذف صف (الهدف: دون إعادة بناء الصفوف غير المتأثرة).
+6. حجم الحزمة النهائية `web/dist/index.html` و`web/dist/react-shell.html` و`web/build/matn-ui.js`.
+
+---
+
+## 5. مخرجات المرحلة 1 (بنية React + TypeScript + Vite الأولية)
+
+- إضافة اعتماديات React 18 / TypeScript 5 / Vite 5 / TanStack Query 5 / Vitest 2 (متوافقة مع Node 20 وNode 22).
+- إنشاء `vite.config.ts` (Library Mode بصيغة `iife`، حزمة واحدة `web/build/matn-ui.js` و`web/build/matn-ui.css` دون externals أو chunks).
+- إنشاء `tsconfig.json` و`vitest.config.ts`.
+- إنشاء بنية `web/src/` الأولية (نقطة الدخول، `AppShell` التأسيسي، `bridge.ts` ثنائي النقل، `ceApi.ts` مكتوب الأنواع، `queryClient.ts`، `errors.ts`، `appState.tsx`، `sessionState.tsx`، `dev.html`).
+- تحديث `web/build_web.py` لمعالجة `</script` وحساب SHA-256 على البايتات النهائية، وفصل بناء Vite عن تغليف HTML، مع دعم تغليف `web/dist/react-shell.html` بجانب `web/dist/index.html` الحالية دون استبدال شاشات Vanilla JS.
+- تحديث `server.js` لعدم إعادة بناء الواجهة داخل وقت التشغيل، وإظهار خطأ واضح عند غياب `web/dist/index.html` يوجّه إلى `npm run build`.
+- تحديث `contract-engine/installer/build_package.py` لاستخراج ملفات بناء React من `HEAD` وتشغيل `npm ci` (مع دعم `npm ci --offline` عبر `MATN_OFFLINE_BUILD=1` وnpm cache).
+- تحديث `contract-engine/installer/windows/build_windows.ps1` و`.github/workflows/ci.yml` بخطوات `typecheck` و`test:ui` و`build:ui` دون حذف اختبارات Python وQt وWindows.

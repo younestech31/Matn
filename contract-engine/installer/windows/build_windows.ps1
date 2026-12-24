@@ -58,10 +58,12 @@ function Invoke-AuthenticodeSign {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-Write-Host "==> Building self-contained Web UI (web/dist/index.html)"
+Write-Host "==> Building React IIFE UI bundle (npm run build:ui) and packaging offline HTML"
 Push-Location $RepoDir
 try {
-    python (Join-Path $RepoDir "web\build_web.py")
+    npm run build:ui
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    python (Join-Path $RepoDir "web\build_web.py") --with-react-shell
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
