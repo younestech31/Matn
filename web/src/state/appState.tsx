@@ -10,22 +10,28 @@ export type ScreenKey = 'dashboard' | 'reception' | 'editor' | 'models' | 'setti
 
 export interface AppUiState {
   activeScreen: ScreenKey;
+  selectedDepotId: number | null;
   notice: string | null;
 }
 
 export type AppUiAction =
-  | { type: 'navigate'; screen: ScreenKey }
+  | { type: 'navigate'; screen: ScreenKey; depotId?: number | null }
   | { type: 'notify'; message: string | null };
 
 const initialState: AppUiState = {
   activeScreen: 'dashboard',
+  selectedDepotId: null,
   notice: null,
 };
 
 function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
   switch (action.type) {
     case 'navigate':
-      return { ...state, activeScreen: action.screen };
+      return {
+        ...state,
+        activeScreen: action.screen,
+        selectedDepotId: action.depotId !== undefined ? action.depotId : state.selectedDepotId,
+      };
     case 'notify':
       return { ...state, notice: action.message };
   }

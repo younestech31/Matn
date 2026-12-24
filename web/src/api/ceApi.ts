@@ -1,6 +1,10 @@
 import { bridgeAdapter, type MatnBridgeAdapter } from './bridge';
 import type {
+  CeCreateDepotParams,
+  CeCreateDepotResult,
+  CeDashboardResponse,
   CeLicenseInfo,
+  CeLoadDemoResult,
   CeMetaResponse,
   CeMethodName,
   CeParams,
@@ -20,6 +24,23 @@ export function createCeApi(adapter: MatnBridgeAdapter) {
     },
     meta(): Promise<CeMetaResponse> {
       return adapter.call<CeMetaResponse>('meta', {});
+    },
+    dashboard(limit = 15): Promise<CeDashboardResponse> {
+      return adapter.call<CeDashboardResponse>('dashboard', { limit });
+    },
+    loadDemoData(): Promise<CeLoadDemoResult> {
+      return adapter.call<CeLoadDemoResult>('load_demo_data', {});
+    },
+    createDepot(params: CeCreateDepotParams): Promise<CeCreateDepotResult> {
+      return adapter.call<CeCreateDepotResult>('create_depot', {
+        party1: params.party1,
+        party2: params.party2,
+        type_label: params.type_label,
+        declared_value: params.declared_value,
+        phone1: params.phone1,
+        phone2: params.phone2,
+        note: params.note,
+      });
     },
     securityStatus(): Promise<CeSecurityStatus> {
       return adapter.call<CeSecurityStatus>('security_status', {});
@@ -50,7 +71,7 @@ export const ceQueryKeys = {
   meta: () => ['ce', 'meta'] as const,
   securityStatus: () => ['ce', 'security_status'] as const,
   licenseStatus: () => ['ce', 'license_status'] as const,
-  dashboard: () => ['ce', 'dashboard'] as const,
+  dashboard: (limit = 15) => ['ce', 'dashboard', limit] as const,
   depots: (query: string) => ['ce', 'search_depots', query] as const,
   depotDetail: (depotId: number) => ['ce', 'depot_detail', depotId] as const,
   models: () => ['ce', 'modeles_list'] as const,

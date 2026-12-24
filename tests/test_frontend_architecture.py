@@ -209,3 +209,34 @@ def test_react_api_preserves_working_copy_backup_external_and_method_allowlist()
         f"extra={set(declared) - set(methods_json)}"
     )
 
+
+def test_no_business_logic_or_any_leak_in_react_features() -> None:
+    """Block business-logic, direct I/O, Vanilla global calls, and `any` types in React UI features."""
+    feature_files = [
+        p
+        for p in _ts_files()
+        if any(seg in p.relative_to(REPO_ROOT / "web" / "src").parts for seg in ("features", "components", "app"))
+    ]
+    assert feature_files, "Expected React feature/component/app files under web/src"
+
+    forbidden_patterns = (
+        (r":\s*any\b", "explicit `: any` type"),
+        (r"\bas\s+any\b", "`as any` cast"),
+        (r"<any>", "`<any>` generic"),
+        (r"\bglobalThis\.CE\b", "direct globalThis.CE call (use useCeApi)"),
+        (r"\bglobalThis\.MatnUI\b", "direct globalThis.MatnUI access"),
+        (r"\bwindow\.MatnUI\b", "direct window.MatnUI access"),
+        (r"\bfetch\s*\(", "direct fetch() call (use useCeApi)"),
+        (r"from\s+['\"](?:better-sqlite3|sqlite3?|sql\.js|docx|pdfkit|fs|node:fs|path|node:path)['\"]", "direct DB/DOCX/PDF/FS import"),
+        (r"\bverify_chain\b|\bsha256_hex\b|\bmissing_documents\b", "Python engine business logic token"),
+    )
+    offenders: list[str] = []
+    for path in feature_files:
+        text = _strip_js_comments(path.read_text(encoding="utf-8"))
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for pattern, label in forbidden_patterns:
+            if re.search(pattern, text):
+                offenders.append(f"{rel}: {label}")
+    assert not offenders, "Architecture leak(s) found in React UI: " + "; ".join(offenders)
+
+

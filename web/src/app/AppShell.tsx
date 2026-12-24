@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ceQueryKeys } from '../api/ceApi';
 import { getErrorMessage } from '../api/errors';
+import { Dashboard } from '../features/dashboard/Dashboard';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
 import { useCeApi } from './AppProviders';
@@ -66,8 +67,9 @@ function AuthGateCard({
 }
 
 /**
- * Phase 1 foundational React shell.
- * Intentionally does NOT replace Dashboard, Reception, Editor, Models, or Settings yet.
+ * Gradual React migration shell (react-shell.html).
+ * Phase 2.1 migrates Dashboard only; Reception, Editor, Models, and Settings remain
+ * honest temporary placeholders while web/dist/index.html stays on Vanilla JS.
  */
 export function AppShell() {
   const api = useCeApi();
@@ -83,6 +85,7 @@ export function AppShell() {
   const activeNav = MAIN_NAV_ITEMS.find((item) => item.key === state.activeScreen);
   const license = metaQuery.data?.license;
   const isReady = session.phase === 'ready' && metaQuery.isSuccess;
+  const isDashboard = state.activeScreen === 'dashboard';
 
   return (
     <div id="workbench" data-app-ready={isReady ? 'true' : 'false'}>
@@ -98,7 +101,7 @@ export function AppShell() {
           <span>مَتْن</span>
         </div>
         <span className="divider brand-sep" />
-        <nav className="ce-nav" aria-label="الشاشات الرئيسية">
+        <nav className="ce-nav matn-react-nav" aria-label="الشاشات الرئيسية">
           {MAIN_NAV_ITEMS.map((item) => (
             <button
               key={item.key}
@@ -120,7 +123,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className="matn-shell-main">
+      <main className={session.phase === 'ready' && isDashboard && metaQuery.isSuccess ? 'matn-shell-main-flush' : 'matn-shell-main'}>
         {session.phase === 'checking' ? (
           <section className="ce-card matn-shell-card" aria-busy="true">
             <p className="muted">جارٍ التحقق من قناة الاتصال بمحرك Python...</p>
@@ -144,59 +147,77 @@ export function AppShell() {
           <AuthGateCard mode="needs_login" onSubmitPasscode={session.loginPasscode} />
         ) : null}
 
-        {session.phase === 'ready' ? (
-          <section className="ce-card matn-shell-card" aria-label="حالة هيكل React التأسيسي">
+        {session.phase === 'ready' && metaQuery.isPending ? (
+          <section className="ce-card matn-shell-card" aria-busy="true">
+            <p className="muted">جارٍ الاتصال بالمحرك...</p>
+          </section>
+        ) : null}
+
+        {session.phase === 'ready' && metaQuery.isError ? (
+          <section className="ce-card matn-shell-card" role="alert">
             <div className="ce-card-head">
-              <h2>هيكل React التأسيسي — {activeNav?.label ?? state.activeScreen}</h2>
-              <span className={`ce-tag ${metaQuery.isSuccess ? 'ok' : metaQuery.isError ? 'bad' : ''}`}>
-                {metaQuery.isPending
-                  ? 'جارٍ الاتصال بالمحرك'
-                  : metaQuery.isError
-                    ? 'تعذّر الاتصال'
-                    : 'متصل بالمحرك'}
-              </span>
+              <h2>تعذّر الاتصال</h2>
+              <span className="ce-tag bad">خطأ</span>
             </div>
+            <div className="notice warm">
+              {getErrorMessage(metaQuery.error, 'فشل جلب بيانات meta من المحرك')}
+            </div>
+          </section>
+        ) : null}
 
+        {session.phase === 'ready' && metaQuery.isSuccess && isDashboard ? (
+          <Dashboard meta={metaQuery.data} />
+        ) : null}
+
+        {session.phase === 'ready' && metaQuery.isSuccess && !isDashboard ? (
+          <section className="ce-card matn-shell-card" aria-label="شاشة قيد الترحيل">
+            <div className="ce-card-head">
+              <h2>{activeNav?.label ?? state.activeScreen} — لم تُرحّل بعد</h2>
+              <span className="ce-tag warn">مؤقت</span>
+            </div>
             <p className="explain">
-              هذا الهيكل يثبت طبقة React وTypeScript وVite وTanStack Query وقناة الاتصال بمحرك Python.
-              لم تُرحَّل الشاشات الخمس بعد، وتستمر واجهة العمل الحالية عبر <code>web/dist/index.html</code> دون تغيير.
+              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.1 تخص لوحة القيادة فقط).
             </p>
-
-            {metaQuery.isError ? (
-              <div className="notice warm" role="alert" style={{ marginTop: 12 }}>
-                {getErrorMessage(metaQuery.error, 'فشل جلب بيانات meta من المحرك')}
+            {state.activeScreen === 'editor' && state.selectedDepotId != null ? (
+              <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
+                تم استلام طلب فتح الملف رقم <strong className="mono">#{state.selectedDepotId}</strong> من لوحة القيادة.
               </div>
             ) : null}
-
-            {metaQuery.isSuccess ? (
-              <div className="matn-shell-grid">
-                <div className="matn-shell-kv">
-                  <div className="label">قناة النقل</div>
-                  <div className="value">{api.adapter.transportKind()}</div>
-                </div>
-                <div className="matn-shell-kv">
-                  <div className="label">إصدار عقد API</div>
-                  <div className="value">{metaQuery.data.contract.api_version}</div>
-                </div>
-                <div className="matn-shell-kv">
-                  <div className="label">عدد مراحل دورة الحياة</div>
-                  <div className="value">{metaQuery.data.states.length}</div>
-                </div>
-                <div className="matn-shell-kv">
-                  <div className="label">حالة الترخيص</div>
-                  <div className="value">
-                    {license?.enforcement_paused
-                      ? 'مجمّد مؤقتًا (نسخة تجريبية)'
-                      : license?.licensed
-                        ? 'مفعّل'
-                        : 'غير مفعّل'}
-                  </div>
-                </div>
+            {state.notice ? (
+              <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
+                {state.notice}
               </div>
             ) : null}
+            <div style={{ marginTop: 14 }}>
+              <button
+                className="btn outline small"
+                type="button"
+                onClick={() => dispatch({ type: 'navigate', screen: 'dashboard' })}
+              >
+                العودة إلى لوحة القيادة
+              </button>
+            </div>
           </section>
         ) : null}
       </main>
+
+      {session.phase === 'ready' && metaQuery.isSuccess ? (
+        <footer className="matn-shell-foot" aria-label="حالة الاتصال بالمحرك">
+          <span>متصل بالمحرك</span>
+          <span>·</span>
+          <span>{api.adapter.transportKind()}</span>
+          <span>·</span>
+          <span>عقد API {metaQuery.data.contract.api_version}</span>
+          <span>·</span>
+          <span>
+            {license?.enforcement_paused
+              ? 'مجمّد مؤقتًا (نسخة تجريبية)'
+              : license?.licensed
+                ? 'ترخيص مفعّل'
+                : 'غير مفعّل'}
+          </span>
+        </footer>
+      ) : null}
     </div>
   );
 }

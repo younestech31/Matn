@@ -127,3 +127,30 @@
 - تحديث `server.js` لعدم إعادة بناء الواجهة داخل وقت التشغيل، وإظهار خطأ واضح عند غياب `web/dist/index.html` يوجّه إلى `npm run build`.
 - تحديث `contract-engine/installer/build_package.py` لاستخراج ملفات بناء React من `HEAD` وتشغيل `npm ci` (مع دعم `npm ci --offline` عبر `MATN_OFFLINE_BUILD=1` وnpm cache).
 - تحديث `contract-engine/installer/windows/build_windows.ps1` و`.github/workflows/ci.yml` بخطوات `typecheck` و`test:ui` و`build:ui` دون حذف اختبارات Python وQt وWindows.
+
+---
+
+## 6. المرحلة 2.1 — ترحيل لوحة القيادة (`Dashboard.tsx`)
+
+### خريطة التكافؤ الوظيفي (`dashboard.js` ↔ Python `op_dashboard` ↔ `Dashboard.tsx`)
+
+| القسم / الوظيفة | مصدر Python (`op_dashboard` / الجسر) | `web/js/views/dashboard.js` | `web/src/features/dashboard/Dashboard.tsx` | ملاحظة |
+| --- | --- | --- | --- | --- |
+| هوية المكتب والولاية | `identity.name_ar`, `identity.wilaya` | سطر 25 | رأس الصفحة | يعود إلى `مكتب التوثيق` عند غياب الاسم |
+| مهام اليوم (المجموع + نواقص/اعتماد/فهرسة) | `work_queue.total`, `work_queue.counts.{missing,approve,index}` | سطور 34–38 | بطاقة KPI 1 | `limit: 15` مطابق تمامًا |
+| طابور الاعتماد وعدد الجاهز | `approval_queue.count`, `approval_queue.ready` | سطور 39–43 | بطاقة KPI 2 | — |
+| ملفات الاستقبال النشطة والمتأخرة | `reception.{total,with_missing,stale}` | سطور 44–48 | بطاقة KPI 3 | — |
+| عدد نماذج العقود | `modeles_count` (بديل: `meta.modeles.length`) | سطور 49–53 | بطاقة KPI 4 | — |
+| حالة تطابق قوالب Word الرسمية | `parity.{installed,official_files,all_identical}` | سطور 54–58 | بطاقة KPI 5 | — |
+| سلامة سلسلة التدقيق والترقيم | `audit.ok`, `numbering.ok` | سطور 59–63 | بطاقة KPI 6 | — |
+| بداية المكتب النظيفة (قاعدة فارغة) | `depots.length === 0` + `load_demo_data` | سطور 66–81 | قسم مستقل + 3 إجراءات | `settings` / `NewDepotDialog` / `load_demo_data` |
+| قائمة العمل اليومية وفتح الملف | `work_queue.items[]` | سطور 84–107 | جدول متجاوب RTL | زر `فتح` → `editor` مع `selectedDepotId` |
+| مسوّدات بانتظار الاعتماد وأسباب المنع | `approval_queue.rows[]` | سطور 110–130 | قائمة بطاقات صفّية | **تصحيح مطابقة**: يقرأ `row.working_copy?.up_to_date` الفعلي من Python (مع إبقاء `working_copy_up_to_date` كحقل اختياري فقط) |
+| المسوّدات المكتملة والجاهزة | `drafts_ready[]` | سطور 132–150 | قائمة بطاقات صفّية | — |
+| مؤشرات الالتزام بالآجال | `compliance.{window_days,at_risk,items}` | سطور 152–170 | قائمة محدودة بـ `6` سجلات | الحدّ `slice(0, 6)` محفوظ تمامًا |
+| حالة المطابقة والأمان | `audit.ok`, `numbering.ok`, `parity.{observed_rows,installed,all_identical}` | سطور 172–188 | بطاقة المطابقة | — |
+| نافذة تسجيل ملف جديد | `security_status` → `create_depot` | `modals.js:openNewDepotModal` | `components/dialogs/NewDepotDialog.tsx` | بدون استدعاء `globalThis.MatnUI`؛ يتحقق من قفل الخزنة ويعالج الأخطاء داخل Python |
+
+- لم يُحذف `web/js/views/dashboard.js` أو أي ملف من Vanilla JS، وبقيت `web/dist/index.html` على Vanilla JS الافتراضية.
+- الشاشات الأربع الأخرى (`reception`, `editor`, `models`, `settings`) لم تُرحّل بعد وتظهر بحالة واضحة ومؤقتة داخل `react-shell.html`.
+

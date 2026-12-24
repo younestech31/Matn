@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { MatnBridgeAdapter } from '../api/bridge';
 import { createCeApi } from '../api/ceApi';
-import type { CeMetaResponse } from '../api/ceTypes';
+import type { CeDashboardResponse, CeMetaResponse } from '../api/ceTypes';
 import { App } from './App';
 
 function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdapter {
@@ -13,7 +13,22 @@ function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdap
       { key: 'DRAFT', label: 'مسودة' },
       { key: 'APPROVED', label: 'معتمد' },
     ],
+    act_types: ['بيع عقار'],
+    modeles: [{ id: 1 }],
     license: { enforcement_paused: true, licensed: true, enforced: false },
+  };
+  const defaultDashboard: CeDashboardResponse = {
+    identity: { name_ar: 'مكتب التوثيق', wilaya: 'الجزائر' },
+    work_queue: { total: 0, counts: {}, items: [] },
+    approval_queue: { count: 0, ready: 0, rows: [] },
+    drafts_ready: [],
+    reception: { total: 0, with_missing: 0, stale: 0 },
+    modeles_count: 1,
+    parity: { observed_rows: 26, official_files: 17, installed: 17, all_identical: true },
+    audit: { ok: true },
+    numbering: { ok: true },
+    compliance: { window_days: 30, at_risk: [], items: [] },
+    depots: [],
   };
 
   return {
@@ -23,6 +38,7 @@ function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdap
     setOnUnauthorized: () => {},
     call: vi.fn(async (method: string) => {
       if (method === 'meta') return defaultMeta;
+      if (method === 'dashboard') return defaultDashboard;
       throw new Error(`Unexpected method: ${method}`);
     }) as MatnBridgeAdapter['call'],
     authStatus: vi.fn(async () => ({
@@ -43,8 +59,8 @@ function makeMockAdapter(overrides?: Partial<MatnBridgeAdapter>): MatnBridgeAdap
   };
 }
 
-describe('Matn React starter AppShell', () => {
-  it('loads meta over desktop adapter, displays contract info, and switches navigation without refetching meta', async () => {
+describe('Matn React AppShell (Phase 2.1)', () => {
+  it('loads meta + Dashboard over desktop adapter and switches to unmigrated screen placeholders without refetching meta', async () => {
     const adapter = makeMockAdapter();
     const api = createCeApi(adapter);
     const user = userEvent.setup();
@@ -55,12 +71,19 @@ describe('Matn React starter AppShell', () => {
       expect(screen.getByText('متصل بالمحرك')).toBeTruthy();
     });
     expect(document.getElementById('workbench')?.getAttribute('data-app-ready')).toBe('true');
-    expect(screen.getByText('1.0')).toBeTruthy();
+    expect(screen.getByText(/عقد API 1\.0/)).toBeTruthy();
     expect(screen.getByText('مجمّد مؤقتًا (نسخة تجريبية)')).toBeTruthy();
 
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'لوحة القيادة' })).toBeTruthy();
+    });
+
     await user.click(screen.getByRole('button', { name: 'تحرير الملف' }));
-    expect(screen.getByText('هيكل React التأسيسي — تحرير الملف')).toBeTruthy();
-    expect(adapter.call).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('تحرير الملف — لم تُرحّل بعد')).toBeTruthy();
+    const metaCalls = (adapter.call as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (args) => args[0] === 'meta',
+    );
+    expect(metaCalls).toHaveLength(1);
   });
 
   it('shows setup passcode form in HTTP mode and unlocks after setup', async () => {

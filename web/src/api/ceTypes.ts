@@ -153,6 +153,8 @@ export interface CeStateMeta {
 export interface CeMetaResponse {
   contract: CeContractInfo;
   states: CeStateMeta[];
+  act_types?: string[];
+  modeles?: ReadonlyArray<Record<string, unknown>>;
   license?: CeLicenseInfo;
   office_ready?: boolean;
   [key: string]: unknown;
@@ -161,8 +163,180 @@ export interface CeMetaResponse {
 export interface CeSecurityStatus {
   enabled?: boolean;
   unlocked?: boolean;
+  locked?: boolean;
   idle_lock_minutes?: number;
   [key: string]: unknown;
+}
+
+export interface CeIdentityStatus {
+  complete?: boolean;
+  missing?: string[];
+  name_ar?: string;
+  name_fr?: string;
+  wilaya?: string;
+}
+
+export interface CeWorkQueueCounts {
+  approve?: number;
+  index?: number;
+  missing?: number;
+  draft?: number;
+  deliver?: number;
+  archive?: number;
+  [key: string]: number | undefined;
+}
+
+export interface CeWorkQueueItem {
+  depot_id: number;
+  ref_no: string | number;
+  party1?: string;
+  party2?: string;
+  state: string;
+  state_label: string;
+  kind?: string;
+  action: string;
+  reason: string;
+  age_days?: number;
+  stale?: boolean;
+  priority?: number;
+}
+
+export interface CeWorkQueue {
+  items: CeWorkQueueItem[];
+  total: number;
+  counts: CeWorkQueueCounts;
+  labels?: Record<string, string>;
+}
+
+export interface CeWorkingCopyStatus {
+  up_to_date?: boolean;
+  reason?: string;
+  downloaded_fingerprint?: string;
+}
+
+export interface CeApprovalQueueRow {
+  depot_id: number;
+  ref_no: string | number;
+  party1?: string;
+  party2?: string;
+  type_label?: string;
+  received_at?: string;
+  revision?: number;
+  approvable?: boolean;
+  needs_working_copy?: boolean;
+  working_copy?: CeWorkingCopyStatus;
+  /** Legacy alias kept optional if an older bridge payload sends it. */
+  working_copy_up_to_date?: boolean;
+  blocking?: string[];
+  warnings?: number;
+}
+
+export interface CeApprovalQueue {
+  rows: CeApprovalQueueRow[];
+  count: number;
+  ready?: number;
+}
+
+export interface CeDraftReadyItem {
+  depot_id: number;
+  ref_no?: string | number;
+  party1?: string;
+  party2?: string;
+  headline?: string;
+}
+
+export interface CeComplianceItem {
+  acte_id: number;
+  repertoire?: string;
+  act_date?: string;
+  days_elapsed?: number;
+  registered?: boolean;
+  published?: boolean;
+  at_risk?: boolean;
+  window_days?: number;
+  remaining?: number;
+}
+
+export interface CeComplianceStatus {
+  window_days?: number;
+  at_risk?: CeComplianceItem[];
+  items?: CeComplianceItem[];
+}
+
+export interface CeReceptionOverview {
+  total: number;
+  with_missing: number;
+  stale: number;
+  stale_days?: number;
+  by_state?: Record<string, number>;
+}
+
+export interface CeParityReport {
+  observed_rows?: number;
+  official_files?: number;
+  installed?: number;
+  all_identical?: boolean;
+  downloadable_urls?: number;
+  no_file_in_reference?: number;
+}
+
+export interface CeAuditStatus {
+  ok: boolean;
+  message?: string;
+}
+
+export interface CeNumberingStatus {
+  ok: boolean;
+  chained?: number;
+  breaks?: ReadonlyArray<Record<string, unknown>>;
+  gaps?: ReadonlyArray<Record<string, unknown>>;
+}
+
+export interface CeDepotSummary {
+  id: number;
+  ref_no?: string | number;
+  party1?: string;
+  party2?: string;
+  state?: string;
+}
+
+export interface CeDashboardResponse {
+  work_queue?: CeWorkQueue;
+  approval_queue?: CeApprovalQueue;
+  drafts_ready?: CeDraftReadyItem[];
+  compliance?: CeComplianceStatus;
+  reception?: CeReceptionOverview;
+  parity?: CeParityReport;
+  modeles_count?: number;
+  audit?: CeAuditStatus;
+  numbering?: CeNumberingStatus;
+  identity?: CeIdentityStatus;
+  depots?: CeDepotSummary[];
+}
+
+export interface CeLoadDemoResult {
+  depot_id: number;
+  dashboard?: CeDashboardResponse;
+}
+
+export interface CeCreateDepotParams {
+  party1: string;
+  party2: string;
+  type_label: string;
+  declared_value: number;
+  phone1: string;
+  phone2: string;
+  note: string;
+}
+
+export interface CeCreateDepotResult {
+  depot_id: number;
+  view?: {
+    depot?: {
+      id?: number;
+      ref_no?: string | number;
+    };
+  };
 }
 
 export interface AuthStatusResponse {

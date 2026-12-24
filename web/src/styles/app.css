@@ -1,12 +1,22 @@
 @import '../../assets/base.css';
 @import '../../css/ce.css';
 
-/* Minimal starter-shell layout helpers (Phase 1 only). */
+/* Shell & Dashboard layout helpers reusing Matn design tokens (no blur/glassmorphism). */
 .matn-shell-main {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 20px;
+  background: var(--bg, #f0f3f5);
+}
+
+.matn-shell-main-flush {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg, #f0f3f5);
 }
 
 .matn-shell-card {
@@ -14,27 +24,161 @@
   margin: 0 auto;
 }
 
-.matn-shell-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+.matn-shell-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 20px;
+  font-size: 11.5px;
+  color: var(--muted, #63737c);
+  background: #fff;
+  border-top: 1px solid var(--line, #e1e7e7);
+}
+
+/* Dashboard refinements */
+.matn-dash-empty-card {
+  margin-bottom: 14px;
+}
+
+.matn-dash-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 12px;
 }
 
-.matn-shell-kv {
-  border: 1px solid var(--line, #dde3e0);
-  border-radius: 10px;
-  padding: 12px;
-  background: var(--surface, #ffffff);
+.matn-dash-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 
-.matn-shell-kv .label {
-  font-size: 12px;
-  color: var(--muted, #5c6b66);
-  margin-bottom: 4px;
+.matn-dash-side .ce-card + .ce-card {
+  margin-top: 0;
 }
 
-.matn-shell-kv .value {
-  font-weight: 600;
-  font-size: 14px;
+.matn-dash-notice {
+  background: var(--soft, #e8f5ef);
+  border: 1px solid #b8dfd0;
+  color: var(--strong, #095541);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+}
+
+/* Accessible flat modal dialog for NewDepotDialog */
+.matn-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(25, 44, 50, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.matn-modal {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--border, #d6dede);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.matn-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--line, #e1e7e7);
+}
+
+.matn-modal-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text, #192c32);
+}
+
+.matn-modal-body {
+  padding: 16px 18px;
+  overflow: auto;
+}
+
+.matn-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line, #e1e7e7);
+  background: #f9fbfb;
+}
+
+.matn-dash-party2 {
+  display: block;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.matn-dash-actions-col {
+  text-align: center;
+}
+
+.matn-react-nav {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+@media (max-width: 980px) and (min-width: 561px) {
+  .ce-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .matn-react-nav button {
+    padding: 0 9px;
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .matn-react-nav button span {
+    display: inline;
+  }
+}
+
+@media (max-width: 720px) {
+  .ce-screen {
+    padding: 16px 14px 28px;
+  }
+
+  .ce-table th,
+  .ce-table td {
+    padding: 8px 8px;
+    font-size: 13px;
+  }
+
+  .matn-shell-foot {
+    padding: 6px 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .ce-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
