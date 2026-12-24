@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -343,8 +344,27 @@ class UnifiedLicensingWorkflowTest(unittest.TestCase):
                     st = free_eng.license_status()
                     self.assertTrue(st["enforcement_paused"])
                     self.assertFalse(st["enforced"])
-                    self.assertTrue(free_eng.export_document(free_did, "acte")["id"])
-                    self.assertTrue(free_eng.require_active_license("export_pdf")["licensed"])
+                    exported_free = free_eng.export_document(free_did, "acte")
+                    self.assertTrue(exported_free["id"])
+                    if (
+                        shutil.which("soffice")
+                        or shutil.which("libreoffice")
+                        or importlib.util.find_spec("fpdf") is not None
+                    ):
+                        pdf_res = free_eng.export_pdf(free_did, exported_free["id"])
+                    else:
+                        seen_docx: list[bytes] = []
+
+                        def _spy_pdf(docx_bytes: bytes) -> tuple[bytes, str]:
+                            seen_docx.append(docx_bytes)
+                            return b"%PDF-1.4\n%paused-trial-smoke\n", "fallback-text-rtl"
+
+                        with mock.patch("ce.services.export_service.to_pdf", side_effect=_spy_pdf):
+                            pdf_res = free_eng.export_pdf(free_did, exported_free["id"])
+                        self.assertEqual(len(seen_docx), 1)
+                        self.assertTrue(seen_docx[0].startswith(b"PK"))
+                    self.assertTrue(pdf_res["id"])
+                    self.assertTrue(free_eng.vault.read(pdf_res["rel_path"]).startswith(b"%PDF"))
                     free_eng.deliver(free_did, "نسخة أصلية", "أحمد")
                     deliv_id = free_eng.depot_view(free_did)["deliveries"][0]["id"]
                     self.assertEqual(free_eng.delivery_receipt(free_did, deliv_id, as_pdf=False)["print_no"], 1)

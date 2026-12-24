@@ -460,11 +460,17 @@ class InstallerAndPackagingPolicyTest(unittest.TestCase):
         self.assertIn("AllowUnsignedDevBuild", ci_yml)
         self.assertIn("unins000.exe", ci_yml)
         self.assertIn("SHA256SUMS.txt", ci_yml)
+        self.assertIn("tags:\n      - 'v*'", ci_yml)
+        self.assertIn("LICENSING_ENFORCEMENT_PAUSED", ci_yml)
+        self.assertIn("startsWith(github.ref, 'refs/tags/')", ci_yml)
         self.assertNotIn("MATN_QA_" + "LICENSE_PUBLIC_KEY_B64", ci_yml)
         self.assertNotIn("Build" + "Channel", ci_yml)
         self.assertNotIn("Matn-(QA-)?" + "Setup-", ci_yml)
 
         self.assertTrue((ROOT / "contract-engine" / "tools" / "matn_license_issuer.py").is_file())
+        public_dir = ROOT / "public"
+        if public_dir.exists():
+            self.assertEqual(list(public_dir.rglob("matn-activation-request-*.json")), [])
 
     def test_web_build_and_package_builder_are_decoupled_from_legacy_src(self) -> None:
         build_web_src = (ROOT / "web" / "build_web.py").read_text("utf-8")

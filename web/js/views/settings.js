@@ -99,10 +99,12 @@
               <div class="inline" style="gap:6px;">
                 ${
                   lic.enforcement_paused
-                    ? `<span class="ce-tag ok" id="licPausedTag">مجمّد مؤقتًا (نسخة تجريبية)</span>`
-                    : `<span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'حماية الترخيص مفروضة' : 'بوابة التطوير'}</span>`
+                    ? `<span class="ce-tag ok" id="licPausedTag">مجمّد مؤقتًا (نسخة تجريبية)</span>${
+                        lic.licensed ? `<span class="ce-tag ok" id="licStatusTag">نشط</span>` : ''
+                      }`
+                    : `<span class="ce-tag ${lic.enforced ? (lic.licensed ? 'ok' : 'warn') : ''}">${lic.enforced ? 'حماية الترخيص مفروضة' : 'بوابة التطوير'}</span>
+                       <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>`
                 }
-                <span class="ce-tag ${licBadge.cls}" id="licStatusTag">${esc(licBadge.label)}</span>
               </div>
             </div>
             <p class="explain">يُربط الترخيص ببصمة هذا الجهاز فقط باستخدام توقيع Ed25519 دون اتصال بالإنترنت، ويُحفظ خارج مجلد قاعدة البيانات.</p>
