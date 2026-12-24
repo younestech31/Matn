@@ -127,14 +127,78 @@
   background: #f9fbfb;
 }
 
+.matn-modal-wide {
+  width: min(720px, 100%);
+}
+
+.matn-followup-notice {
+  margin-bottom: 12px;
+}
+
+.matn-followup-note {
+  margin-top: 10px;
+}
+
+.matn-followup-error {
+  margin-top: 10px;
+}
+
+.matn-followup-submit {
+  margin-top: 12px;
+}
+
+.matn-modal-sep {
+  border: 0;
+  border-top: 1px solid var(--line, #e1e7e7);
+  margin: 16px 0 12px;
+}
+
+.matn-followup-list {
+  margin-top: 6px;
+}
+
+.matn-reception-sub {
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+.matn-reception-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.matn-reception-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.matn-reception-table td.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.matn-reception-table td strong {
+  white-space: nowrap;
+}
+
+.ce-table th.matn-dash-actions-col {
+  text-align: center;
+}
+
 .matn-dash-party2 {
   display: block;
   font-size: 12.5px;
   white-space: nowrap;
 }
 
-.matn-dash-actions-col {
-  text-align: center;
+.matn-modal select {
+  padding-inline: 10px 26px;
 }
 
 .matn-react-nav {
@@ -158,6 +222,23 @@
 
   .matn-react-nav button span {
     display: inline;
+  }
+
+  .ce-table .matn-reception-sticky-col {
+    position: sticky;
+    inset-inline-end: 0;
+    background: #fff;
+    box-shadow: 6px 0 8px -6px rgba(25, 44, 50, 0.14);
+  }
+
+  .ce-table tbody tr:hover .matn-reception-sticky-col {
+    background: var(--hover, #f5f8f8);
+  }
+
+  .matn-reception-table th,
+  .matn-reception-table td {
+    padding: 8px 7px;
+    font-size: 12.8px;
   }
 }
 

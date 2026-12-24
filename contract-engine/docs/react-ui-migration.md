@@ -152,5 +152,30 @@
 | نافذة تسجيل ملف جديد | `security_status` → `create_depot` | `modals.js:openNewDepotModal` | `components/dialogs/NewDepotDialog.tsx` | بدون استدعاء `globalThis.MatnUI`؛ يتحقق من قفل الخزنة ويعالج الأخطاء داخل Python |
 
 - لم يُحذف `web/js/views/dashboard.js` أو أي ملف من Vanilla JS، وبقيت `web/dist/index.html` على Vanilla JS الافتراضية.
-- الشاشات الأربع الأخرى (`reception`, `editor`, `models`, `settings`) لم تُرحّل بعد وتظهر بحالة واضحة ومؤقتة داخل `react-shell.html`.
+- الشاشات الأخرى (`editor`, `models`, `settings`) لم تُرحّل بعد وتظهر بحالة واضحة ومؤقتة داخل `react-shell.html`.
 
+---
+
+## 7. المرحلة 2.2 — ترحيل شاشة الاستقبال (`Reception.tsx`) وحصر التركيز داخل النوافذ
+
+### إغلاق ملاحظة Focus Trap في `NewDepotDialog`
+- أُضيف الخطاف المشترك `web/src/components/dialogs/useDialogFocusTrap.ts` وطُبِّق على `NewDepotDialog.tsx` و`FollowupDialog.tsx`.
+- يضمن:
+  - التفاف `Tab` من آخر عنصر قابل للتركيز إلى أول عنصر داخل النافذة.
+  - التفاف `Shift+Tab` من أول عنصر إلى آخر عنصر داخل النافذة.
+  - إغلاق النافذة عبر `Escape` عند عدم وجود عملية حفظ جارية.
+  - إعادة التركيز إلى الزر الذي فتح النافذة بعد الإغلاق.
+- غُطِّي باختبارات Vitest مباشرة في `web/src/features/reception/Reception.test.tsx`.
+
+### خريطة التكافؤ الوظيفي (`reception.js` + `openFollowupModal` ↔ `Reception.tsx` + `FollowupDialog.tsx`)
+
+| القسم / الوظيفة | مصدر Python / الجسر | `web/js/` القديم | بديل React |
+| --- | --- | --- | --- |
+| البحث والتصفية (`query`, `state`, `only_missing`, `limit: 200`) | `op_search_depots` | `reception.js` سطور 10–46، 97–108 | `Reception.tsx` + `ceQueryKeys.depots(...)` |
+| عرض قائمة الملفات (8 أعمدة، رقم الفهرس، `fmtMoney`، `shortDate`) | `search_depots.rows[]` | `reception.js` سطور 49–89 | `Reception.tsx` + `lib/format.ts` |
+| مؤشر حالة الوثائق الاختياري (`user_confirmed` / `has_attachments` / افتراضي) | `docs_completeness` | `reception.js` سطور 65–78 | `Reception.tsx` (`docsTagClass`) |
+| نافذة المتابعة وإضافة سجل غير قابل للتعديل | `depot_detail`, `log_followup` | `modals.js:openFollowupModal` | `components/dialogs/FollowupDialog.tsx` |
+| زر «إيداع جديد» | `security_status` → `create_depot` | `modals.js:openNewDepotModal` | `components/dialogs/NewDepotDialog.tsx` (مع Focus Trap وإبطال `search_depots`) |
+| زر «فتح» | توجيه محلي إلى `editor` مع `selectedDepotId` | `reception.js` سطر 111 | `dispatch({ type: 'navigate', screen: 'editor', depotId })` |
+
+- تبقى شاشات `Editor` و`Models` و`Settings` خارج نطاق هذه المرحلة، ولم يُحذف أي ملف من `web/js/` أو يُغيَّر `web/dist/index.html`.

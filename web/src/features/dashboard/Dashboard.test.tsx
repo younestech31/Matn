@@ -301,6 +301,7 @@ describe('Dashboard React screen (Phase 2.1)', () => {
     const adapter = makeAdapter(async (method) => {
       if (method === 'meta') return createMockMeta();
       if (method === 'dashboard') return createEmptyDashboard();
+      if (method === 'search_depots') return { rows: [], overview: { total: 0, with_missing: 0, stale: 0 } };
       throw new Error(`Unexpected call: ${method}`);
     });
     const user = userEvent.setup();
@@ -315,7 +316,9 @@ describe('Dashboard React screen (Phase 2.1)', () => {
 
     await user.click(screen.getByRole('button', { name: 'العودة إلى لوحة القيادة' }));
     await user.click(screen.getByRole('button', { name: 'كل الملفات' }));
-    expect(screen.getByText('الاستقبال — لم تُرحّل بعد')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'الاستقبال والمتابعة' })).toBeTruthy();
+    });
   });
 
   it('opens a depot from work queue and handles optional/empty fields safely', async () => {

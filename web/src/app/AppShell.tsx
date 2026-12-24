@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { ceQueryKeys } from '../api/ceApi';
 import { getErrorMessage } from '../api/errors';
 import { Dashboard } from '../features/dashboard/Dashboard';
+import { Reception } from '../features/reception/Reception';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
 import { useCeApi } from './AppProviders';
@@ -68,7 +69,7 @@ function AuthGateCard({
 
 /**
  * Gradual React migration shell (react-shell.html).
- * Phase 2.1 migrates Dashboard only; Reception, Editor, Models, and Settings remain
+ * Phase 2.2 has Dashboard and Reception migrated; Editor, Models, and Settings remain
  * honest temporary placeholders while web/dist/index.html stays on Vanilla JS.
  */
 export function AppShell() {
@@ -86,6 +87,8 @@ export function AppShell() {
   const license = metaQuery.data?.license;
   const isReady = session.phase === 'ready' && metaQuery.isSuccess;
   const isDashboard = state.activeScreen === 'dashboard';
+  const isReception = state.activeScreen === 'reception';
+  const isMigratedScreen = isDashboard || isReception;
 
   return (
     <div id="workbench" data-app-ready={isReady ? 'true' : 'false'}>
@@ -123,7 +126,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className={session.phase === 'ready' && isDashboard && metaQuery.isSuccess ? 'matn-shell-main-flush' : 'matn-shell-main'}>
+      <main className={session.phase === 'ready' && isMigratedScreen && metaQuery.isSuccess ? 'matn-shell-main-flush' : 'matn-shell-main'}>
         {session.phase === 'checking' ? (
           <section className="ce-card matn-shell-card" aria-busy="true">
             <p className="muted">جارٍ التحقق من قناة الاتصال بمحرك Python...</p>
@@ -169,18 +172,22 @@ export function AppShell() {
           <Dashboard meta={metaQuery.data} />
         ) : null}
 
-        {session.phase === 'ready' && metaQuery.isSuccess && !isDashboard ? (
+        {session.phase === 'ready' && metaQuery.isSuccess && isReception ? (
+          <Reception meta={metaQuery.data} />
+        ) : null}
+
+        {session.phase === 'ready' && metaQuery.isSuccess && !isMigratedScreen ? (
           <section className="ce-card matn-shell-card" aria-label="شاشة قيد الترحيل">
             <div className="ce-card-head">
               <h2>{activeNav?.label ?? state.activeScreen} — لم تُرحّل بعد</h2>
               <span className="ce-tag warn">مؤقت</span>
             </div>
             <p className="explain">
-              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.1 تخص لوحة القيادة فقط).
+              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.2 تخص لوحة القيادة والاستقبال فقط).
             </p>
             {state.activeScreen === 'editor' && state.selectedDepotId != null ? (
               <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
-                تم استلام طلب فتح الملف رقم <strong className="mono">#{state.selectedDepotId}</strong> من لوحة القيادة.
+                تم استلام طلب فتح الملف رقم <strong className="mono">#{state.selectedDepotId}</strong>.
               </div>
             ) : null}
             {state.notice ? (

@@ -3,11 +3,16 @@ import type {
   CeCreateDepotParams,
   CeCreateDepotResult,
   CeDashboardResponse,
+  CeDepotDetailResponse,
   CeLicenseInfo,
   CeLoadDemoResult,
+  CeLogFollowupParams,
+  CeLogFollowupResult,
   CeMetaResponse,
   CeMethodName,
   CeParams,
+  CeSearchDepotsParams,
+  CeSearchDepotsResponse,
   CeSecurityStatus,
   TafqeetResult,
 } from './ceTypes';
@@ -30,6 +35,28 @@ export function createCeApi(adapter: MatnBridgeAdapter) {
     },
     loadDemoData(): Promise<CeLoadDemoResult> {
       return adapter.call<CeLoadDemoResult>('load_demo_data', {});
+    },
+    searchDepots(params: CeSearchDepotsParams = {}): Promise<CeSearchDepotsResponse> {
+      return adapter.call<CeSearchDepotsResponse>('search_depots', {
+        query: params.query ?? '',
+        state: params.state ?? '',
+        only_missing: params.only_missing === true,
+        limit: params.limit ?? 200,
+      });
+    },
+    depotDetail(depotId: number): Promise<CeDepotDetailResponse> {
+      return adapter.call<CeDepotDetailResponse>('depot_detail', { depot_id: depotId });
+    },
+    logFollowup(params: CeLogFollowupParams): Promise<CeLogFollowupResult> {
+      return adapter.call<CeLogFollowupResult>('log_followup', {
+        depot_id: params.depot_id,
+        kind: params.kind,
+        contact: params.contact,
+        note: params.note,
+        next_action_at: params.next_action_at,
+        channel: params.channel,
+        ...(params.outcome ? { outcome: params.outcome } : {}),
+      });
     },
     createDepot(params: CeCreateDepotParams): Promise<CeCreateDepotResult> {
       return adapter.call<CeCreateDepotResult>('create_depot', {
@@ -72,7 +99,9 @@ export const ceQueryKeys = {
   securityStatus: () => ['ce', 'security_status'] as const,
   licenseStatus: () => ['ce', 'license_status'] as const,
   dashboard: (limit = 15) => ['ce', 'dashboard', limit] as const,
-  depots: (query: string) => ['ce', 'search_depots', query] as const,
+  depotsAll: () => ['ce', 'search_depots'] as const,
+  depots: (query: string, state = '', onlyMissing = false, limit = 200) =>
+    ['ce', 'search_depots', query, state, onlyMissing, limit] as const,
   depotDetail: (depotId: number) => ['ce', 'depot_detail', depotId] as const,
   models: () => ['ce', 'modeles_list'] as const,
   settings: () => ['ce', 'settings'] as const,

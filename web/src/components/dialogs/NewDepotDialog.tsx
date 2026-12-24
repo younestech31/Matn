@@ -5,6 +5,7 @@ import type { CeCreateDepotResult } from '../../api/ceTypes';
 import { getErrorMessage } from '../../api/errors';
 import { useCeApi } from '../../app/AppProviders';
 import { CloseIcon, PlusIcon, ScalesIcon } from '../Icons';
+import { useDialogFocusTrap } from './useDialogFocusTrap';
 
 interface NewDepotDialogProps {
   open: boolean;
@@ -23,8 +24,8 @@ export function NewDepotDialog({
 }: NewDepotDialogProps) {
   const api = useCeApi();
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const firstInputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const typeOptions = actTypes.length > 0 ? actTypes : ['بيع عقار'];
 
@@ -56,7 +57,10 @@ export function NewDepotDialog({
         note,
       }),
     onSuccess: async (result) => {
-      await queryClient.invalidateQueries({ queryKey: ceQueryKeys.dashboard() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ceQueryKeys.dashboard() }),
+        queryClient.invalidateQueries({ queryKey: ceQueryKeys.depotsAll() }),
+      ]);
       onCreated(result);
       onClose();
     },
@@ -65,16 +69,15 @@ export function NewDepotDialog({
     },
   });
 
+  useDialogFocusTrap({
+    open,
+    dialogRef,
+    busy: createMutation.isPending,
+    onClose,
+  });
+
   useEffect(() => {
-    if (!open) {
-      if (previousFocusRef.current) {
-        previousFocusRef.current.focus();
-        previousFocusRef.current = null;
-      }
-      return;
-    }
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!open) return;
     setParty1('');
     setParty2('');
     setTypeLabel(typeOptions[0]);
@@ -90,17 +93,6 @@ export function NewDepotDialog({
       firstInputRef.current?.focus();
     }
   }, [open, securityQuery.isSuccess, securityQuery.data?.locked]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !createMutation.isPending) {
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, createMutation.isPending, onClose]);
 
   if (!open) return null;
 
@@ -124,10 +116,12 @@ export function NewDepotDialog({
       }}
     >
       <div
+        ref={dialogRef}
         className="matn-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="matn-new-depot-title"
+        tabIndex={-1}
       >
         <div className="matn-modal-head">
           <h2 id="matn-new-depot-title">

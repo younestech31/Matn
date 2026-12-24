@@ -339,6 +339,103 @@ export interface CeCreateDepotResult {
   };
 }
 
+export interface CeActeSummary {
+  id: number;
+  repertoire?: string;
+  num?: number;
+  year?: number;
+  act_date?: string;
+}
+
+export interface CeDocsCompleteness {
+  status?: 'user_confirmed' | 'has_attachments' | 'none' | string;
+  label?: string;
+  user_confirmed?: boolean;
+  attached_count?: number;
+  total_expected?: number;
+  docs_enforced?: boolean;
+  missing_documents?: string[];
+  blocking?: boolean;
+}
+
+export interface CeDepotListRow {
+  id: number;
+  ref_no: string | number;
+  year?: number;
+  party1?: string;
+  party2?: string;
+  type_acte_id?: number;
+  type_label?: string;
+  declared_value?: number | string | null;
+  received_at?: string;
+  state: string;
+  state_label: string;
+  missing?: string[];
+  missing_count?: number;
+  docs_completeness?: CeDocsCompleteness;
+  acte?: CeActeSummary | null;
+}
+
+export interface CeSearchDepotsParams {
+  query?: string;
+  state?: string;
+  only_missing?: boolean;
+  limit?: number;
+}
+
+export interface CeSearchDepotsResponse {
+  rows: CeDepotListRow[];
+  overview?: CeReceptionOverview;
+  reminders?: ReadonlyArray<Record<string, unknown>>;
+}
+
+export type CeFollowupKind = 'call' | 'visit' | 'sms' | 'note';
+
+export interface CeFollowupItem {
+  id?: number;
+  depot_id?: number;
+  kind: string;
+  channel?: string;
+  contact?: string;
+  outcome?: string;
+  note?: string;
+  next_action_at?: string;
+  created_at?: string;
+}
+
+export interface CeDepotDetailRecord {
+  id: number;
+  ref_no: string | number;
+  year?: number;
+  party1?: string;
+  party2?: string;
+  state: string;
+  type_acte_id?: number;
+}
+
+export interface CeDepotDetailResponse {
+  depot: CeDepotDetailRecord;
+  state_label?: string;
+  docs_completeness?: CeDocsCompleteness;
+  followups?: CeFollowupItem[];
+  [key: string]: unknown;
+}
+
+export interface CeLogFollowupParams {
+  depot_id: number;
+  kind: CeFollowupKind;
+  contact: string;
+  note: string;
+  next_action_at: string;
+  channel: string;
+  outcome?: string;
+}
+
+export interface CeLogFollowupResult {
+  followup_id: number;
+  view?: CeDepotDetailResponse;
+}
+
 export interface AuthStatusResponse {
   ok: boolean;
   required: boolean;
