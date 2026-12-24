@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const { createMatnServer } = require('../server');
 
-test('HTTP Bridge flow for /react-shell: CSP, setup passcode, Bearer meta call, and logout invalidation', async () => {
+test('HTTP Bridge defaults to React and keeps authenticated HTTP bridge flow working', async () => {
   const reactShellDist = path.resolve(__dirname, '..', 'web', 'dist', 'react-shell.html');
   assert.ok(fs.existsSync(reactShellDist), 'Run `npm run build` first to produce web/dist/react-shell.html');
 
@@ -27,14 +27,17 @@ test('HTTP Bridge flow for /react-shell: CSP, setup passcode, Bearer meta call, 
     });
 
   try {
-    // 1. Serve /react-shell with strict CSP and React mount point
-    const pageRes = await req('/react-shell');
+    // 1. The default browser route and explicit React alias both serve the production React shell.
+    const pageRes = await req('/');
     assert.equal(pageRes.status, 200);
     assert.equal(pageRes.headers.get('cache-control'), 'no-store');
     const html = await pageRes.text();
     assert.ok(html.includes('id="matn-react-root"'));
-    const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
-    assert.ok(cspMatch, 'CSP meta tag missing on /react-shell');
+    const reactAlias = await req('/react-shell');
+    assert.equal(reactAlias.status, 200);
+    assert.ok((await reactAlias.text()).includes('id="matn-react-root"'));
+    const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\\s\\S]*?content="([^"]+)"/);
+    assert.ok(cspMatch, 'CSP meta tag missing on the default React route');
     assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
     assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));
 

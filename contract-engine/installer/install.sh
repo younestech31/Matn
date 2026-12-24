@@ -34,13 +34,48 @@ if ! "$VENV/bin/python" "$SRC_DIR/tools/cli.py" --data-dir "$DATA_DIR" library; 
   exit 1
 fi
 
-echo "==> بناء أو التحقق من حزمة الواجهة الموحّدة (web/dist/index.html)"
-if [ -f "$ROOT_DIR/web/build_web.py" ]; then
-  "$VENV/bin/python" "$ROOT_DIR/web/build_web.py" >/dev/null
-elif [ -f "$SRC_DIR/desktop_runtime/web/dist/index.html" ]; then
-  echo "   استخدام الحزمة المضمّنة: $SRC_DIR/desktop_runtime/web/dist/index.html"
+echo "==> بناء واجهة React الافتراضية وحزمة Vanilla الاحتياطية"
+if [ -f "$ROOT_DIR/web/build_web.py" ] && [ -f "$ROOT_DIR/package.json" ] && [ -f "$ROOT_DIR/package-lock.json" ]; then
+  if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+    NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
+    if [ "$NODE_MAJOR" -lt 20 ]; then
+      echo "خطأ: بناء React يتطلب Node.js 20 أو أحدث (المتوفر: $(node --version))" >&2
+      exit 1
+    fi
+    UI_BUILD_DIR="$(mktemp -d)"
+    trap 'rm -rf "$UI_BUILD_DIR"' EXIT
+    cp -a "$ROOT_DIR/web" "$UI_BUILD_DIR/web"
+    cp "$ROOT_DIR/package.json" "$ROOT_DIR/package-lock.json" "$ROOT_DIR/vite.config.ts" "$ROOT_DIR/tsconfig.json" "$UI_BUILD_DIR/"
+    (
+      cd "$UI_BUILD_DIR"
+      npm ci --no-audit --no-fund
+      npm run build:ui
+    )
+    "$VENV/bin/python" "$UI_BUILD_DIR/web/build_web.py" --with-react-shell >/dev/null
+    mkdir -p "$ROOT_DIR/web/dist"
+    cp -f "$UI_BUILD_DIR/web/dist/index.html" "$ROOT_DIR/web/dist/index.html"
+    cp -f "$UI_BUILD_DIR/web/dist/react-shell.html" "$ROOT_DIR/web/dist/react-shell.html"
+    rm -rf "$UI_BUILD_DIR"
+    trap - EXIT
+  elif [ -s "$ROOT_DIR/web/dist/react-shell.html" ] && [ -s "$ROOT_DIR/web/dist/index.html" ]; then
+    echo "   Node.js غير متاح؛ استخدام حزمتي React وVanilla المبنيتين مسبقًا"
+  elif [ -s "$SRC_DIR/desktop_runtime/web/dist/react-shell.html" ] && [ -s "$SRC_DIR/desktop_runtime/web/dist/index.html" ]; then
+    echo "   Node.js غير متاح؛ استخدام حزمتي React وVanilla المضمّنتين"
+  else
+    echo "خطأ: يتطلب بناء React تثبيت Node.js 20+ وnpm، أو توفير حزمتي React وVanilla مبنيتين مسبقًا" >&2
+    exit 1
+  fi
+elif [ -s "$ROOT_DIR/web/dist/react-shell.html" ] && [ -s "$ROOT_DIR/web/dist/index.html" ]; then
+  echo "   استخدام حزمتي React وVanilla المبنيتين مسبقًا من مصدر الواجهة"
+elif [ -s "$SRC_DIR/desktop_runtime/web/dist/react-shell.html" ] && [ -s "$SRC_DIR/desktop_runtime/web/dist/index.html" ]; then
+  echo "   استخدام حزمتي React وVanilla المضمّنتين: $SRC_DIR/desktop_runtime/web/dist"
 else
-  echo "خطأ: حزمة الواجهة الموحّدة غير موجودة (web/build_web.py أو desktop_runtime/web/dist/index.html)" >&2
+  echo "خطأ: حزمة React الافتراضية وحزمة Vanilla الاحتياطية غير موجودتين أو غير مكتملتين" >&2
+  exit 1
+fi
+
+if [ ! -s "$ROOT_DIR/web/dist/react-shell.html" ] && [ ! -s "$SRC_DIR/desktop_runtime/web/dist/react-shell.html" ]; then
+  echo "خطأ: حزمة React غير متاحة للمشغّل المكتبي — أُوقف التثبيت" >&2
   exit 1
 fi
 

@@ -397,17 +397,17 @@ test('server serves prebuilt web/dist without running build_web.py at runtime an
       await new Promise((resolve) => missingHttp.close(resolve));
     }
 
-    // 2. Prebuilt dist files are served verbatim with no-store cache header (no runtime rebuild)
+    // 2. React is the default route; Vanilla stays available as an explicit rollback.
     const distDir = path.join(tempRoot, 'web', 'dist');
     fs.mkdirSync(distDir, { recursive: true });
     const distPath = path.join(distDir, 'index.html');
-    const marker = 'PREBUILT_INDEX_MARKER_2026';
-    fs.writeFileSync(distPath, `<!doctype html><html><body>${marker}</body></html>`, 'utf8');
+    const vanillaMarker = 'PREBUILT_VANILLA_MARKER_2026';
+    fs.writeFileSync(distPath, `<!doctype html><html><body>${vanillaMarker}</body></html>`, 'utf8');
 
-    const reactSource = path.join(repoRoot, 'web', 'dist', 'react-shell.html');
-    if (fs.existsSync(reactSource)) {
-      fs.copyFileSync(reactSource, path.join(distDir, 'react-shell.html'));
-    }
+    const reactPath = path.join(distDir, 'react-shell.html');
+    const reactMarker = 'PREBUILT_REACT_MARKER_2026';
+    const reactHtmlFixture = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-AbCdEf1234567890+/=='; object-src 'none'"></head><body><div id="matn-react-root">${reactMarker}</div></body></html>`;
+    fs.writeFileSync(reactPath, reactHtmlFixture, 'utf8');
 
     const srv = createMatnServer({ rootDir: tempRoot, dataDir: tempData });
     assert.equal(srv.ensureWebDist(), true);
@@ -416,23 +416,22 @@ test('server serves prebuilt web/dist without running build_web.py at runtime an
     await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
     const baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
     try {
-      for (const route of ['/', '/index.html', '/settings']) {
+      for (const route of ['/', '/index.html', '/settings', '/react-shell']) {
         const res = await fetch(`${baseUrl}${route}`);
         assert.equal(res.status, 200);
         assert.equal(res.headers.get('cache-control'), 'no-store');
         const body = await res.text();
-        assert.ok(body.includes(marker));
+        assert.ok(body.includes(reactMarker), `${route} should serve the React default shell`);
       }
-      if (fs.existsSync(reactSource)) {
-        const reactRes = await fetch(`${baseUrl}/react-shell`);
-        assert.equal(reactRes.status, 200);
-        assert.equal(reactRes.headers.get('cache-control'), 'no-store');
-        const reactHtml = await reactRes.text();
-        const cspMatch = reactHtml.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
-        assert.ok(cspMatch, 'react-shell CSP meta tag missing');
-        assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
-        assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));
-      }
+      const vanillaRes = await fetch(`${baseUrl}/vanilla-shell`);
+      assert.equal(vanillaRes.status, 200);
+      assert.equal(vanillaRes.headers.get('cache-control'), 'no-store');
+      assert.ok((await vanillaRes.text()).includes(vanillaMarker));
+
+      const cspMatch = reactHtmlFixture.match(/http-equiv="Content-Security-Policy"[\\s\\S]*?content="([^"]+)"/);
+      assert.ok(cspMatch, 'react-shell CSP meta tag missing');
+      assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
+      assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));
     } finally {
       await new Promise((resolve) => httpServer.close(resolve));
     }

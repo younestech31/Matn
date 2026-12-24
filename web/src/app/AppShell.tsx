@@ -72,9 +72,9 @@ function AuthGateCard({
 }
 
 /**
- * Complete React migration shell (react-shell.html).
- * Phase 4 migrates Editor alongside Dashboard, Reception, Models, and Settings,
- * while web/dist/index.html stays on Vanilla JS untouched.
+ * Production React application shell.
+ * This is the default desktop UI and the default Express preview UI.
+ * The historical Vanilla JS bundle remains available only as an explicit rollback.
  */
 export function AppShell() {
   const api = useCeApi();
