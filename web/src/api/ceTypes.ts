@@ -139,6 +139,9 @@ export interface CeLicenseInfo {
   edition?: string;
   device_code?: string;
   device_id?: string;
+  license_id?: string;
+  office_name?: string;
+  max_devices?: number;
   expires_at?: string | null;
   error?: string | null;
   [key: string]: unknown;
@@ -150,10 +153,16 @@ export interface CeStateMeta {
   [key: string]: unknown;
 }
 
+export interface CeSigningRuleMeta {
+  key: string;
+  label: string;
+}
+
 export interface CeMetaResponse {
   contract: CeContractInfo;
   states: CeStateMeta[];
   act_types?: string[];
+  signing_rules?: CeSigningRuleMeta[];
   modeles?: ReadonlyArray<Record<string, unknown>>;
   license?: CeLicenseInfo;
   office_ready?: boolean;
@@ -165,6 +174,13 @@ export interface CeSecurityStatus {
   unlocked?: boolean;
   locked?: boolean;
   idle_lock_minutes?: number;
+  encryption?: CeEncryptionStatus;
+  automatic?: string;
+  auto_managed?: boolean;
+  recovery_pending?: boolean;
+  allow_plaintext?: boolean;
+  can_setup_encryption?: boolean;
+  strong_crypto?: boolean;
   [key: string]: unknown;
 }
 
@@ -278,6 +294,7 @@ export interface CeParityReport {
   all_identical?: boolean;
   downloadable_urls?: number;
   no_file_in_reference?: number;
+  reconciliation?: string;
 }
 
 export interface CeAuditStatus {
@@ -499,6 +516,183 @@ export interface CeMarkdownStatsResult {
   clause_count: number;
   variable_count: number;
   variables?: string[];
+}
+
+export interface CeOfficeIdentity {
+  name_ar: string;
+  name_fr: string;
+  addr_ar: string;
+  addr_fr: string;
+  wilaya: string;
+  baladia: string;
+  tasjil_office: string;
+  tel: string;
+  fax: string;
+  mail: string;
+  num_pattern?: string;
+  num_pad?: string | number;
+}
+
+export interface CeFollowupSettings {
+  stale_days: number;
+  reminder_days: number;
+  channel: string;
+}
+
+export interface CeEncryptionStatus {
+  configured?: boolean;
+  unlocked?: boolean;
+  [key: string]: unknown;
+}
+
+export interface CeHealthCheckItem {
+  label: string;
+  detail?: string;
+  status: 'ok' | string;
+}
+
+export interface CeHealthStatus {
+  checks?: CeHealthCheckItem[];
+  [key: string]: unknown;
+}
+
+export interface CePiiInventory {
+  plaintext_values?: number;
+  [key: string]: unknown;
+}
+
+export interface CeSystemInfo {
+  db_bytes?: number;
+  [key: string]: unknown;
+}
+
+export interface CeAuditEntry {
+  id: number;
+  at?: string;
+  actor?: string;
+  action?: string;
+  detail?: string;
+  req_ref?: string;
+}
+
+export interface CeRequiredDoc {
+  id: number;
+  label: string;
+  mandatory: boolean;
+}
+
+export interface CeDocsPolicy {
+  type_label: string;
+  enforce_before_index: boolean;
+  required_docs: CeRequiredDoc[];
+}
+
+export interface CeSettingsResponse {
+  office: CeOfficeIdentity;
+  identity: CeIdentityStatus;
+  followup_settings: CeFollowupSettings;
+  signing_date_rule?: string;
+  system: CeSystemInfo;
+  encryption: CeEncryptionStatus;
+  auto_vault?: string;
+  auto_managed?: boolean;
+  idle_lock_minutes?: number;
+  health?: CeHealthStatus;
+  pii_inventory?: CePiiInventory;
+  audit?: CeAuditStatus;
+  audit_entries?: CeAuditEntry[];
+  numbering?: CeNumberingStatus;
+  limits?: Record<string, unknown>;
+  modeles?: CeModeleSummary[];
+  license: CeLicenseInfo;
+  docs_policies: CeDocsPolicy[];
+}
+
+export interface CeStagedFileResult {
+  saved?: boolean;
+  filename?: string;
+  bytes?: number;
+  sha256?: string;
+  staged_rel?: string;
+  abs_path?: string;
+  key?: string;
+}
+
+export interface CeExportActivationRequestResult {
+  request?: Record<string, unknown>;
+  request_file?: CeStagedFileResult;
+}
+
+export interface CeDeactivateLicenseResult {
+  receipt_file?: CeStagedFileResult;
+  [key: string]: unknown;
+}
+
+export interface CeDocsPolicyMutationResult {
+  rows: CeDocsPolicy[];
+}
+
+export interface CeSecurityMutationResult {
+  unlocked?: boolean;
+  idle_lock_minutes?: number;
+  result?: unknown;
+  security?: CeSecurityStatus;
+}
+
+export interface CeLibraryRow {
+  key: string;
+  label: string;
+  group: string;
+  doc_type?: string;
+  reference_path?: string;
+  note?: string;
+  status: string;
+  sha256?: string;
+  bytes?: number;
+  default_available?: boolean;
+  office_state?: 'active' | 'damaged' | string;
+  office_imported_at?: string | null;
+}
+
+export interface CeLibraryResponse {
+  parity?: CeParityReport;
+  rows: CeLibraryRow[];
+}
+
+export interface CeTemplateImportResult {
+  warnings?: string[];
+  label?: string;
+  [key: string]: unknown;
+}
+
+export interface CeBackupCreateResult {
+  filename?: string;
+  mime?: string;
+  bytes: number;
+  sha256?: string;
+  staged_rel?: string;
+  abs_path?: string;
+  saved?: boolean;
+  info?: {
+    encrypted?: boolean;
+    warning?: string;
+  };
+}
+
+export interface CeBackupVerifyResult {
+  ok: boolean;
+  bytes: number;
+  sha256: string;
+  entries: number;
+  report?: Record<string, unknown>;
+}
+
+export interface CeBackupRestoreCheckResult {
+  ok: boolean;
+  report?: {
+    files?: number;
+    [key: string]: unknown;
+  };
 }
 
 export interface AuthStatusResponse {

@@ -7,6 +7,14 @@ export function fmtMoney(value?: number | string | null): string {
   return num.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
+export function fmtBytes(bytes?: number | string | null): string {
+  const n = Number(bytes ?? 0);
+  if (!Number.isFinite(n) || n < 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function shortDate(value?: string | null): string {
   return value ? String(value).slice(0, 10) : '—';
 }

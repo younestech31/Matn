@@ -322,3 +322,198 @@
   width: min(460px, 100%);
 }
 
+/* Settings screen & Security/Backup/Report modals */
+.matn-settings-section {
+  margin-top: 14px;
+}
+
+.matn-settings-grid {
+  margin-top: 14px;
+  align-items: stretch;
+}
+
+.matn-settings-feedback {
+  margin-bottom: 14px;
+}
+
+.matn-settings-notice {
+  margin-bottom: 10px;
+}
+
+.matn-settings-notice-top {
+  margin-top: 12px;
+}
+
+.matn-settings-error {
+  margin-top: 10px;
+}
+
+.matn-office-submit {
+  margin-top: 16px;
+}
+
+.matn-lic-actions {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.matn-lic-id-wrap {
+  max-width: 100%;
+}
+
+.matn-code-chip {
+  user-select: all;
+  padding: 4px 8px;
+  background: #f5f7f8;
+  border: 1px solid var(--line, #e1e7e7);
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.matn-code-id {
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.matn-lic-form {
+  margin-top: 12px;
+}
+
+.matn-lic-file-row {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  align-items: center;
+}
+
+.matn-lic-file-hint {
+  font-size: 12px;
+}
+
+.matn-policy-controls {
+  margin-top: 10px;
+  align-items: end;
+}
+
+.matn-policy-controls .formlabel {
+  margin-bottom: 0;
+}
+
+.matn-policy-enforce-chk {
+  align-self: end;
+  min-height: 38px;
+  padding-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.matn-policy-docs-list {
+  margin-top: 12px;
+}
+
+.matn-policy-empty {
+  padding: 8px 0;
+}
+
+.matn-policy-add-form {
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin-top: 12px;
+}
+
+.matn-policy-add-input {
+  margin: 0;
+  flex: 1;
+  min-width: 220px;
+}
+
+.matn-policy-mandatory-chk {
+  min-height: 38px;
+  padding-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.matn-security-caption {
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+
+.matn-idle-form {
+  gap: 8px;
+  margin-bottom: 12px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.matn-idle-input {
+  margin: 0;
+  flex: 1;
+  min-width: 200px;
+}
+
+.matn-idle-save {
+  align-self: flex-end;
+}
+
+.matn-backup-launch {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.matn-backup-result {
+  margin-top: 12px;
+}
+
+.matn-ceb-prompt {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border, #d6dede);
+  border-radius: 8px;
+  background: #f9fbfb;
+}
+
+.matn-library-reconcile {
+  margin-bottom: 10px;
+}
+
+.matn-library-explain {
+  margin-bottom: 14px;
+}
+
+.matn-library-kpis {
+  margin-bottom: 14px;
+}
+
+.matn-library-note {
+  font-size: 12px;
+}
+
+.matn-library-row-actions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.matn-report-pre {
+  direction: ltr;
+  text-align: left;
+  background: #f5f7f8;
+  border: 1px solid var(--line, #e1e7e7);
+  padding: 14px;
+  border-radius: 8px;
+  overflow: auto;
+  font-size: 12.5px;
+  max-height: 55vh;
+  margin: 0;
+}
+
+.matn-modal-form-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+

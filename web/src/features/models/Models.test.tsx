@@ -184,6 +184,20 @@ function makeAdapter(options?: {
         };
         return res;
       }
+      if (method === 'settings') {
+        return {
+          office: {},
+          identity: { complete: false },
+          followup_settings: { stale_days: 7, reminder_days: 3, channel: 'هاتف' },
+          system: { db_bytes: 0 },
+          encryption: {},
+          license: { status: 'unlicensed' },
+          docs_policies: [],
+        };
+      }
+      if (method === 'library') {
+        return { parity: {}, rows: [] };
+      }
       throw new Error(`Unexpected method: ${method}`);
     };
 
@@ -252,9 +266,9 @@ describe('Matn Models Screen & Dialogs (Phase 2.3)', () => {
 
     await user.click(screen.getByRole('button', { name: 'القوالب المرجعية في الإعدادات' }));
     await waitFor(() => {
-      expect(screen.getByText('الإعدادات — لم تُرحّل بعد')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'الإعدادات والتدقيق' })).toBeTruthy();
     });
-    expect(screen.getByText(/تم استلام طلب الانتقال إلى قسم/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'مكتبة القوالب وتخصيصها' })).toBeTruthy();
   });
 
   it('filters via Python modeles_list and persists modelsFilter across navigation', async () => {

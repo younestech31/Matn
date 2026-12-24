@@ -129,3 +129,51 @@ export function UsersIcon({ size }: IconProps) {
     </SvgIcon>
   );
 }
+
+export function FolderIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M3 7V5a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v2 M3 7v11a2 2 0 0 0 2 2h13a2 2 0 0 0 2-1.6l2-8a1 1 0 0 0-1-1.3H7a2 2 0 0 0-2 1.6L3.3 18" />
+    </SvgIcon>
+  );
+}
+
+export function SaveIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M4 3h12l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2ZM7 3v6h9V3M7 21v-8h10v8" />
+    </SvgIcon>
+  );
+}
+
+export function DownloadIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </SvgIcon>
+  );
+}
+
+export function UploadIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </SvgIcon>
+  );
+}
+
+export function UndoIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M9 5 4 10l5 5m-5-5h10c4.5 0 6 2.5 6 5.3S18 20 14 20h-3" />
+    </SvgIcon>
+  );
+}
+
+export function ListIcon({ size }: IconProps) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M4 6h12M4 12h12M4 18h12M20 6h.1M20 12h.1M20 18h.1" />
+    </SvgIcon>
+  );
+}

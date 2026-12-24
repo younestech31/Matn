@@ -302,6 +302,18 @@ describe('Dashboard React screen (Phase 2.1)', () => {
       if (method === 'meta') return createMockMeta();
       if (method === 'dashboard') return createEmptyDashboard();
       if (method === 'search_depots') return { rows: [], overview: { total: 0, with_missing: 0, stale: 0 } };
+      if (method === 'settings') {
+        return {
+          office: {},
+          identity: { complete: false },
+          followup_settings: { stale_days: 7, reminder_days: 3, channel: 'هاتف' },
+          system: { db_bytes: 0 },
+          encryption: {},
+          license: { status: 'unlicensed' },
+          docs_policies: [],
+        };
+      }
+      if (method === 'library') return { parity: {}, rows: [] };
       throw new Error(`Unexpected call: ${method}`);
     });
     const user = userEvent.setup();
@@ -312,9 +324,15 @@ describe('Dashboard React screen (Phase 2.1)', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'إعداد هوية المكتب' }));
-    expect(screen.getByText('الإعدادات — لم تُرحّل بعد')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'الإعدادات والتدقيق' })).toBeTruthy();
+    });
+    await screen.findByRole('heading', { name: 'هوية المكتب' });
 
-    await user.click(screen.getByRole('button', { name: 'العودة إلى لوحة القيادة' }));
+    await user.click(screen.getByRole('button', { name: 'لوحة القيادة' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'كل الملفات' })).toBeTruthy();
+    });
     await user.click(screen.getByRole('button', { name: 'كل الملفات' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'الاستقبال والمتابعة' })).toBeTruthy();
@@ -364,6 +382,18 @@ describe('Dashboard React screen (Phase 2.1)', () => {
       if (method === 'meta') return createMockMeta();
       if (method === 'dashboard') return createEmptyDashboard();
       if (method === 'security_status') return { locked };
+      if (method === 'settings') {
+        return {
+          office: {},
+          identity: { complete: false },
+          followup_settings: { stale_days: 7, reminder_days: 3, channel: 'هاتف' },
+          system: { db_bytes: 0 },
+          encryption: { configured: true, unlocked: false },
+          license: { status: 'unlicensed' },
+          docs_policies: [],
+        };
+      }
+      if (method === 'library') return { parity: {}, rows: [] };
       if (method === 'create_depot') {
         expect(params?.party1).toBe('يوسف منصور');
         return { depot_id: 99, view: { depot: { id: 99, ref_no: '2026-099' } } };
@@ -382,11 +412,14 @@ describe('Dashboard React screen (Phase 2.1)', () => {
       expect(screen.getByText('فتح البيانات المشفّرة سابقًا')).toBeTruthy();
     });
     await user.click(screen.getByRole('button', { name: 'إعدادات الأمان' }));
-    expect(screen.getByText('الإعدادات — لم تُرحّل بعد')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'الإعدادات والتدقيق' })).toBeTruthy();
+    });
+    await screen.findByRole('heading', { name: 'قفل الخمول والوصول المشفّر' });
 
     locked = false;
-    await user.click(screen.getByRole('button', { name: 'العودة إلى لوحة القيادة' }));
-    await user.click(screen.getByRole('button', { name: 'تسجيل أول ملف' }));
+    await user.click(screen.getByRole('button', { name: 'لوحة القيادة' }));
+    await user.click(await screen.findByRole('button', { name: 'تسجيل أول ملف' }));
     await waitFor(() => {
       expect(screen.getByText('تسجيل ملف إيداع جديد')).toBeTruthy();
     });

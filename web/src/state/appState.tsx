@@ -19,10 +19,13 @@ export interface ModelsFilterState {
   typeLabel: string;
 }
 
+export type SettingsAnchor = 'library' | 'docsPolicy' | null;
+
 export interface AppUiState {
   activeScreen: ScreenKey;
   selectedDepotId: number | null;
-  settingsAnchor: 'library' | null;
+  settingsAnchor: SettingsAnchor;
+  selectedPolicyType: string;
   notice: string | null;
   receptionFilter: ReceptionFilterState;
   modelsFilter: ModelsFilterState;
@@ -33,16 +36,19 @@ export type AppUiAction =
       type: 'navigate';
       screen: ScreenKey;
       depotId?: number | null;
-      settingsAnchor?: 'library' | null;
+      settingsAnchor?: SettingsAnchor;
     }
   | { type: 'notify'; message: string | null }
   | { type: 'setReceptionFilter'; filter: ReceptionFilterState }
-  | { type: 'setModelsFilter'; filter: ModelsFilterState };
+  | { type: 'setModelsFilter'; filter: ModelsFilterState }
+  | { type: 'setSelectedPolicyType'; typeLabel: string }
+  | { type: 'clearSettingsAnchor' };
 
 const initialState: AppUiState = {
   activeScreen: 'dashboard',
   selectedDepotId: null,
   settingsAnchor: null,
+  selectedPolicyType: '',
   notice: null,
   receptionFilter: {
     query: '',
@@ -71,6 +77,10 @@ function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
       return { ...state, receptionFilter: action.filter };
     case 'setModelsFilter':
       return { ...state, modelsFilter: action.filter };
+    case 'setSelectedPolicyType':
+      return { ...state, selectedPolicyType: action.typeLabel };
+    case 'clearSettingsAnchor':
+      return { ...state, settingsAnchor: null };
   }
 }
 

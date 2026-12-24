@@ -5,6 +5,7 @@ import { getErrorMessage } from '../api/errors';
 import { Dashboard } from '../features/dashboard/Dashboard';
 import { Models } from '../features/models/Models';
 import { Reception } from '../features/reception/Reception';
+import { Settings } from '../features/settings/Settings';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
 import { useCeApi } from './AppProviders';
@@ -70,8 +71,8 @@ function AuthGateCard({
 
 /**
  * Gradual React migration shell (react-shell.html).
- * Phase 2.3 has Dashboard, Reception, and Models migrated; Editor and Settings remain
- * honest temporary placeholders while web/dist/index.html stays on Vanilla JS.
+ * Phase 3 has Dashboard, Reception, Models, and Settings migrated; Editor remains
+ * an honest temporary placeholder while web/dist/index.html stays on Vanilla JS.
  */
 export function AppShell() {
   const api = useCeApi();
@@ -90,7 +91,8 @@ export function AppShell() {
   const isDashboard = state.activeScreen === 'dashboard';
   const isReception = state.activeScreen === 'reception';
   const isModels = state.activeScreen === 'models';
-  const isMigratedScreen = isDashboard || isReception || isModels;
+  const isSettings = state.activeScreen === 'settings';
+  const isMigratedScreen = isDashboard || isReception || isModels || isSettings;
 
   return (
     <div id="workbench" data-app-ready={isReady ? 'true' : 'false'}>
@@ -182,6 +184,10 @@ export function AppShell() {
           <Models meta={metaQuery.data} />
         ) : null}
 
+        {session.phase === 'ready' && metaQuery.isSuccess && isSettings ? (
+          <Settings meta={metaQuery.data} />
+        ) : null}
+
         {session.phase === 'ready' && metaQuery.isSuccess && !isMigratedScreen ? (
           <section className="ce-card matn-shell-card" aria-label="شاشة قيد الترحيل">
             <div className="ce-card-head">
@@ -189,16 +195,11 @@ export function AppShell() {
               <span className="ce-tag warn">مؤقت</span>
             </div>
             <p className="explain">
-              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.3 تخص لوحة القيادة والاستقبال ونماذج العقود فقط، مع إبقاء المحرر والإعدادات دون ترحيل).
+              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 3 تخص لوحة القيادة والاستقبال ونماذج العقود والإعدادات فقط، مع إبقاء المحرر دون ترحيل).
             </p>
             {state.activeScreen === 'editor' && state.selectedDepotId != null ? (
               <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
                 تم استلام طلب فتح الملف رقم <strong className="mono">#{state.selectedDepotId}</strong>.
-              </div>
-            ) : null}
-            {state.activeScreen === 'settings' && state.settingsAnchor === 'library' ? (
-              <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
-                تم استلام طلب الانتقال إلى قسم <strong>القوالب المرجعية في الإعدادات</strong>.
               </div>
             ) : null}
             {state.notice ? (

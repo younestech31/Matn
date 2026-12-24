@@ -7,6 +7,8 @@ interface ConfirmDeleteDialogProps {
   title: string;
   message: string;
   confirmLabel?: string;
+  busyLabel?: string;
+  tone?: 'danger' | 'primary';
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -20,6 +22,8 @@ export function ConfirmDeleteDialog({
   title,
   message,
   confirmLabel = 'حذف',
+  busyLabel = 'جارٍ الحذف...',
+  tone = 'danger',
   busy = false,
   onCancel,
   onConfirm,
@@ -77,12 +81,12 @@ export function ConfirmDeleteDialog({
 
         <div className="matn-modal-foot">
           <button
-            className="btn outline redText"
+            className={tone === 'danger' ? 'btn outline redText' : 'btn primary'}
             type="button"
             onClick={onConfirm}
             disabled={busy}
           >
-            {busy ? 'جارٍ الحذف...' : confirmLabel}
+            {busy ? busyLabel : confirmLabel}
           </button>
           <button
             ref={cancelBtnRef}

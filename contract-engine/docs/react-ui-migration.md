@@ -199,3 +199,23 @@
 
 - تبقى شاشتا `Editor` و`Settings` غير مرحّلتين خارج نطاق هذه المرحلة، ولم يُحذف أي ملف من `web/js/` أو يُغيَّر `web/dist/index.html` أو يُعدَّل محرك Python أو قاعدة بيانات SQLite.
 
+## 9. المرحلة 3: ترحيل شاشة الإعدادات (`Settings.tsx`)
+
+تم ترحيل شاشة الإعدادات والتدقيق بالكامل إلى React + TypeScript مع الحفاظ على محرك Python مصدرًا وحيدًا للتحقق والتشفير والترخيص وإدارة الملفات والنسخ الاحتياطي:
+
+- **الشاشة الرئيسية والمقاطع المعزولة**:
+  - `web/src/features/settings/Settings.tsx`:
+    - **هوية المكتب**: نموذج `#officeForm` يقرأ من `settings` ويرسل التغييرات إلى `save_office_identity` مع تحديث حالة الاكتمال (`identity.complete`).
+    - **متابعة النواقص وتواريخ الإمضاء**: نموذجا `set_followup_settings` و`set_signing_date_rule` باستخدام خيارات `meta.signing_rules`.
+    - **فحص صحة النظام وجرد البيانات الشخصية**: عرض نتائج `health.checks` و`pii_inventory.plaintext_values` وحجم قاعدة البيانات (`fmtBytes`) وسلسلة التدقيق/الترقيم وزر `health_check`.
+    - **النسخ الاحتياطي وفحص الاستعادة**: يفتح نافذة `BackupDialog`.
+    - **سجل التدقيق الأخير**: عرض أحدث 25 قيدًا من `audit_entries`.
+  - `web/src/features/settings/LicenseSection.tsx`: عرض حالة الترخيص والتجربة (`enforcement_paused`, `enforced`, `status`, `edition`, `expires_at`, `license_id`, `office_name`, `max_devices`)، نسخ `device_code` و`device_id` مع fallback، تصدير طلب التفعيل (`export_activation_request` + `pickSaveFile` + `triggerStagedDownload`)، التفعيل من ملف أو نص (`activate_license_file` / `activate_license`)، وإلغاء التفعيل الآمن (`ConfirmDeleteDialog` ثم `pickSaveFile` أولًا ثم `deactivate_license` فقط عند تأكيد مسار الحفظ).
+  - `web/src/features/settings/DocsPolicySection.tsx`: إدارة سياسة الوثائق الإلزامية (`docs_policies`) مع حفظ `selectedPolicyType` في `appState` عبر التنقل، وتبديل الإلزامية (`set_type_docs_policy`)، وإضافة/حذف الوثائق (`save_required_document`, `delete_required_document`).
+  - `web/src/features/settings/SecuritySection.tsx`: إعداد مهلة القفل التلقائي (`set_idle_lock`)، وحالات الخزنة اليدوية والتلقائية وغير المشفّرة، مع `lock_encryption` ونوافذ `UnlockVaultDialog` (`unlock_encryption`) و`RotatePassphraseDialog` (`rotate_passphrase`).
+  - `web/src/features/settings/LibrarySection.tsx`: إحصاءات ومصفوفة القوالب الرسمية ومكتبة المكتب (`library`, `install_library`, `download_default_template`, `download_office_template`, `import_office_template` مع التحذيرات، `restore_default_template` عبر نافذة تأكيد مدمجة، و`template_report` عبر `TemplateReportDialog`)، بالإضافة إلى التمرير التلقائي عند العودة من شاشة نماذج العقود (`settingsAnchor: 'library'`).
+- **نوافذ بديلة آمنة بدون `window.confirm` أو `window.prompt`**:
+  - `BackupDialog.tsx`: `backup_create`, `backup_verify` (`.zip`), و`backup_restore_check` لملفات `.ceb` عبر حقل عبارة مرور مدمج داخل النافذة، و`audit_export`.
+  - `UnlockVaultDialog.tsx`، و`RotatePassphraseDialog.tsx`، و`TemplateReportDialog.tsx`، وإعادة استخدام `ConfirmDeleteDialog.tsx` مع `useDialogFocusTrap`.
+- تبقى شاشة `Editor` فقط خارج نطاق الترحيل مؤقتًا، مع بقاء `web/js/*` و`web/dist/index.html` وPython/SQLite دون تغيير.
+
