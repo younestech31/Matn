@@ -385,4 +385,90 @@ describe('Reception screen (Phase 2.2) & Dialog Focus Trap', () => {
     });
     expect(document.activeElement).toBe(newDepotTrigger);
   });
+
+  it('prevents calling create_depot when party1 is empty due to required field validation', async () => {
+    const adapter = makeAdapter(async (method) => {
+      if (method === 'meta') return makeMeta();
+      if (method === 'dashboard') return makeDashboard();
+      if (method === 'search_depots') return makeSearchResponse();
+      if (method === 'security_status') return { locked: false };
+      throw new Error(`Unexpected call: ${method}`);
+    });
+    const user = userEvent.setup();
+
+    render(<App api={createCeApi(adapter)} />);
+    await openReceptionScreen(user);
+
+    await user.click(screen.getByRole('button', { name: 'إيداع جديد' }));
+    const dialog = await screen.findByRole('dialog');
+    const party1Input = within(dialog).getByLabelText('الطرف الأول *') as HTMLInputElement;
+    expect(party1Input.required).toBe(true);
+
+    await user.click(within(dialog).getByRole('button', { name: 'إنشاء الملف' }));
+
+    expect(adapter.call).not.toHaveBeenCalledWith('create_depot', expect.anything());
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('persists applied Reception filters (query, state, onlyMissing) when navigating to Dashboard and returning', async () => {
+    const searchCalls: Array<Record<string, unknown>> = [];
+    const adapter = makeAdapter(async (method, params) => {
+      if (method === 'meta') return makeMeta();
+      if (method === 'dashboard') return makeDashboard();
+      if (method === 'search_depots') {
+        searchCalls.push(params ?? {});
+        return makeSearchResponse();
+      }
+      throw new Error(`Unexpected call: ${method}`);
+    });
+    const user = userEvent.setup();
+
+    render(<App api={createCeApi(adapter)} />);
+    await openReceptionScreen(user);
+    await waitFor(() => expect(screen.getByText('#10/2026')).toBeTruthy());
+
+    await user.type(screen.getByLabelText('بحث في الملفات'), 'أحمد');
+    await user.selectOptions(screen.getByLabelText('تصفية حسب المرحلة'), 'APPROVED');
+    await user.click(screen.getByRole('checkbox', { name: /بنواقص فقط/ }));
+    await user.click(screen.getByRole('button', { name: 'بحث' }));
+
+    const expectedFilter = {
+      query: 'أحمد',
+      state: 'APPROVED',
+      only_missing: true,
+      limit: 200,
+    };
+    await waitFor(() => {
+      expect(searchCalls[searchCalls.length - 1]).toEqual(expectedFilter);
+    });
+
+    await user.click(screen.getByRole('button', { name: 'لوحة القيادة' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'لوحة القيادة' })).toBeTruthy();
+    });
+
+    const countBeforeReturn = searchCalls.length;
+    await user.click(screen.getByRole('button', { name: 'الاستقبال' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'الاستقبال والمتابعة' })).toBeTruthy();
+    });
+
+    expect((screen.getByLabelText('بحث في الملفات') as HTMLInputElement).value).toBe('أحمد');
+    expect((screen.getByLabelText('تصفية حسب المرحلة') as HTMLSelectElement).value).toBe('APPROVED');
+    expect((screen.getByRole('checkbox', { name: /بنواقص فقط/ }) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(
+      searchCalls
+        .slice(countBeforeReturn)
+        .every((c) => c.query === 'أحمد' && c.state === 'APPROVED' && c.only_missing === true),
+    ).toBe(true);
+
+    const callsAtReturn = searchCalls.length;
+    await user.click(screen.getByRole('button', { name: 'تحديث' }));
+    await waitFor(() => {
+      expect(searchCalls.length).toBeGreaterThan(callsAtReturn);
+    });
+    expect(searchCalls[searchCalls.length - 1]).toEqual(expectedFilter);
+  });
 });

@@ -8,19 +8,13 @@ import { FollowupDialog } from '../../components/dialogs/FollowupDialog';
 import { NewDepotDialog } from '../../components/dialogs/NewDepotDialog';
 import { ClockIcon, PlusIcon, SearchIcon } from '../../components/Icons';
 import { fmtMoney, shortDate } from '../../lib/format';
-import { useAppState } from '../../state/appState';
+import { useAppState, type ReceptionFilterState } from '../../state/appState';
 import { stateTagClass } from '../dashboard/stateTag';
 
 const RECEPTION_LIMIT = 200;
 
 interface ReceptionProps {
   meta?: CeMetaResponse;
-}
-
-interface AppliedFilter {
-  query: string;
-  state: string;
-  onlyMissing: boolean;
 }
 
 function docsTagClass(status?: string): '' | 'ok' | 'gold' {
@@ -31,18 +25,15 @@ function docsTagClass(status?: string): '' | 'ok' | 'gold' {
 
 /**
  * Reception screen migrated from web/js/views/reception.js.
- * Search, filtering, docs completeness labels, and follow-up persistence stay in Python.
+ * Filter values persist in appState across navigation; search, filtering,
+ * docs completeness labels, and follow-up persistence stay strictly in Python.
  */
 export function Reception({ meta }: ReceptionProps) {
   const api = useCeApi();
-  const { dispatch } = useAppState();
+  const { state, dispatch } = useAppState();
+  const applied = state.receptionFilter;
 
-  const [queryInput, setQueryInput] = useState('');
-  const [applied, setApplied] = useState<AppliedFilter>({
-    query: '',
-    state: '',
-    onlyMissing: false,
-  });
+  const [queryInput, setQueryInput] = useState(applied.query);
   const [newDepotOpen, setNewDepotOpen] = useState(false);
   const [followupDepotId, setFollowupDepotId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
@@ -58,13 +49,16 @@ export function Reception({ meta }: ReceptionProps) {
       }),
   });
 
-  function applyFilters(next?: Partial<AppliedFilter>) {
+  function applyFilters(next?: Partial<ReceptionFilterState>) {
     setFeedback(null);
-    setApplied((prev) => ({
-      query: next?.query !== undefined ? next.query : queryInput.trim(),
-      state: next?.state !== undefined ? next.state : prev.state,
-      onlyMissing: next?.onlyMissing !== undefined ? next.onlyMissing : prev.onlyMissing,
-    }));
+    dispatch({
+      type: 'setReceptionFilter',
+      filter: {
+        query: next?.query !== undefined ? next.query : queryInput.trim(),
+        state: next?.state !== undefined ? next.state : applied.state,
+        onlyMissing: next?.onlyMissing !== undefined ? next.onlyMissing : applied.onlyMissing,
+      },
+    });
   }
 
   function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {

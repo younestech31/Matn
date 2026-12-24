@@ -8,20 +8,33 @@ import {
 
 export type ScreenKey = 'dashboard' | 'reception' | 'editor' | 'models' | 'settings';
 
+export interface ReceptionFilterState {
+  query: string;
+  state: string;
+  onlyMissing: boolean;
+}
+
 export interface AppUiState {
   activeScreen: ScreenKey;
   selectedDepotId: number | null;
   notice: string | null;
+  receptionFilter: ReceptionFilterState;
 }
 
 export type AppUiAction =
   | { type: 'navigate'; screen: ScreenKey; depotId?: number | null }
-  | { type: 'notify'; message: string | null };
+  | { type: 'notify'; message: string | null }
+  | { type: 'setReceptionFilter'; filter: ReceptionFilterState };
 
 const initialState: AppUiState = {
   activeScreen: 'dashboard',
   selectedDepotId: null,
   notice: null,
+  receptionFilter: {
+    query: '',
+    state: '',
+    onlyMissing: false,
+  },
 };
 
 function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
@@ -34,6 +47,8 @@ function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
       };
     case 'notify':
       return { ...state, notice: action.message };
+    case 'setReceptionFilter':
+      return { ...state, receptionFilter: action.filter };
   }
 }
 

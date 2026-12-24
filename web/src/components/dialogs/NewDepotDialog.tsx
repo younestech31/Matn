@@ -171,6 +171,7 @@ export function NewDepotDialog({
                   <input
                     ref={firstInputRef}
                     name="party1"
+                    required
                     value={party1}
                     onChange={(e) => setParty1(e.target.value)}
                     placeholder="الاسم الكامل"

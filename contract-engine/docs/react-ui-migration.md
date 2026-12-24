@@ -171,11 +171,11 @@
 
 | القسم / الوظيفة | مصدر Python / الجسر | `web/js/` القديم | بديل React |
 | --- | --- | --- | --- |
-| البحث والتصفية (`query`, `state`, `only_missing`, `limit: 200`) | `op_search_depots` | `reception.js` سطور 10–46، 97–108 | `Reception.tsx` + `ceQueryKeys.depots(...)` |
+| البحث والتصفية (`query`, `state`, `only_missing`, `limit: 200`) وحفظها عند التنقل | `op_search_depots` | `reception.js` سطور 10–46، 97–108 (`M.state.receptionFilter`) | `Reception.tsx` + `appState.receptionFilter` + `ceQueryKeys.depots(...)` (التنفيذ والبحث في Python فقط) |
 | عرض قائمة الملفات (8 أعمدة، رقم الفهرس، `fmtMoney`، `shortDate`) | `search_depots.rows[]` | `reception.js` سطور 49–89 | `Reception.tsx` + `lib/format.ts` |
 | مؤشر حالة الوثائق الاختياري (`user_confirmed` / `has_attachments` / افتراضي) | `docs_completeness` | `reception.js` سطور 65–78 | `Reception.tsx` (`docsTagClass`) |
 | نافذة المتابعة وإضافة سجل غير قابل للتعديل | `depot_detail`, `log_followup` | `modals.js:openFollowupModal` | `components/dialogs/FollowupDialog.tsx` |
-| زر «إيداع جديد» | `security_status` → `create_depot` | `modals.js:openNewDepotModal` | `components/dialogs/NewDepotDialog.tsx` (مع Focus Trap وإبطال `search_depots`) |
+| زر «إيداع جديد» | `security_status` → `create_depot` | `modals.js:openNewDepotModal` (حقل الطرف الأول `required`) | `components/dialogs/NewDepotDialog.tsx` (حقل الطرف الأول `required` + تحقق Python + Focus Trap + إبطال `search_depots`) |
 | زر «فتح» | توجيه محلي إلى `editor` مع `selectedDepotId` | `reception.js` سطر 111 | `dispatch({ type: 'navigate', screen: 'editor', depotId })` |
 
 - تبقى شاشات `Editor` و`Models` و`Settings` خارج نطاق هذه المرحلة، ولم يُحذف أي ملف من `web/js/` أو يُغيَّر `web/dist/index.html`.
