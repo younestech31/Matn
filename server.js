@@ -46,8 +46,8 @@ function verifyScryptRecord(passcode, record) {
 
 function createMatnServer(options = {}) {
   const rootDir = options.rootDir || __dirname;
-  const webDistPath = options.webDistPath || path.join(rootDir, 'web', 'dist', 'index.html');
-  const reactShellPath = options.reactShellPath || path.join(path.dirname(webDistPath), 'react-shell.html');
+  const vanillaShellPath = options.webDistPath || path.join(rootDir, 'web', 'dist', 'index.html');
+  const reactShellPath = options.reactShellPath || path.join(path.dirname(vanillaShellPath), 'react-shell.html');
   const bridgeScript = path.join(rootDir, 'server', 'ce_bridge.py');
   const dataDir = options.dataDir || process.env.CE_DATA_DIR || path.join(rootDir, 'data', 'ce');
   const accessFilePath = path.join(dataDir, '.access.json');
@@ -82,11 +82,18 @@ function createMatnServer(options = {}) {
   const authFailures = new Map(); // ip -> { count, resetAt }
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+  function defaultWebShellPath() {
+    return fs.existsSync(reactShellPath) ? reactShellPath : vanillaShellPath;
+  }
+
   function ensureWebDist() {
-    if (fs.existsSync(webDistPath)) {
+    const selectedShell = defaultWebShellPath();
+    if (fs.existsSync(selectedShell)) {
       return true;
     }
-    console.error(`Missing prebuilt web bundle: ${webDistPath}. Run "npm run build" before starting server.js.`);
+    console.error(
+      `Missing prebuilt web bundle: ${selectedShell}. Run "npm ci && npm run build" before starting server.js.`,
+    );
     return false;
   }
 
@@ -562,11 +569,11 @@ function createMatnServer(options = {}) {
       res
         .status(500)
         .type('text/plain; charset=utf-8')
-        .send('Missing prebuilt web/dist/index.html. Run "npm run build" (Vite + web/build_web.py) before starting the server.');
+        .send('Missing prebuilt React and Vanilla web bundles. Run "npm ci && npm run build" before starting the server.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(webDistPath);
+    res.sendFile(defaultWebShellPath());
   }
 
   function serveReactShell(_req, res) {
@@ -574,15 +581,29 @@ function createMatnServer(options = {}) {
       res
         .status(404)
         .type('text/plain; charset=utf-8')
-        .send('Missing prebuilt web/dist/react-shell.html. Run "npm run build" before opening /react-shell.');
+        .send('Missing prebuilt web/dist/react-shell.html. Run "npm ci && npm run build" before opening /react-shell.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(reactShellPath);
   }
 
+  function serveVanillaShell(_req, res) {
+    if (!fs.existsSync(vanillaShellPath)) {
+      res
+        .status(404)
+        .type('text/plain; charset=utf-8')
+        .send('Missing prebuilt Vanilla fallback web/dist/index.html.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(vanillaShellPath);
+  }
+
+  // React is the default browser/preview shell; Vanilla remains an explicit rollback route.
   app.get(['/', '/index.html'], serveWebDist);
   app.get(['/react-shell', '/react-shell.html'], serveReactShell);
+  app.get(['/vanilla-shell', '/vanilla-shell.html'], serveVanillaShell);
 
   app.get('*', serveWebDist);
 
