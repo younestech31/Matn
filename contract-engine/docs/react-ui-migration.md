@@ -179,3 +179,23 @@
 | زر «فتح» | توجيه محلي إلى `editor` مع `selectedDepotId` | `reception.js` سطر 111 | `dispatch({ type: 'navigate', screen: 'editor', depotId })` |
 
 - تبقى شاشات `Editor` و`Models` و`Settings` خارج نطاق هذه المرحلة، ولم يُحذف أي ملف من `web/js/` أو يُغيَّر `web/dist/index.html`.
+
+---
+
+## 8. المرحلة 2.3 — ترحيل شاشة نماذج العقود (`Models.tsx`)
+
+### خريطة التكافؤ الوظيفي (`models.js` + `openModelEditorModal` ↔ Python API ↔ `Models.tsx`)
+
+| الوظيفة / العنصر | مصدر Python (`ce_bridge.py` / `modele_manager.py`) | المصدر في Vanilla JS | البديل في React + TypeScript | ملاحظات التنفيذ |
+| --- | --- | --- | --- | --- |
+| بانر الفصل بين «النموذج» و«القالب المرجعي» | عرض تعريفي صرف | `web/js/views/models.js` سطور 30–34 | `web/src/features/models/Models.tsx` | يحافظ على النص ذاته وبنية التنبيه القياسية |
+| البحث والتصفية (`query`, `type_label`) وحفظهما عند التنقل | `modeles_list` | `web/js/views/models.js` سطور 10–14، 37–44، 92–99 (`M.state.modelsFilter`) | `Models.tsx` + `appState.modelsFilter` + `ceQueryKeys.models(...)` | البحث والفلترة في Python فقط؛ تبقى الفلاتر محفوظة عند الانتقال لـ `Dashboard` والعودة |
+| جدول النماذج (7 أعمدة + معاينة المتغيرات + وسم المصدر + عدد المسوّدات) | `modeles_list.rows[]` | `web/js/views/models.js` سطور 48–85 | `Models.tsx` | معاينة أول 4 متغيرات (`slice(0, 4)`)، وسم `محلي`/`افتراضي`، وعدد المسوّدات المرتبطة دون تعديل |
+| الانتقال إلى القوالب المرجعية | توجيه محلي إلى قسم المكتبة في الإعدادات | `web/js/views/models.js` سطر 100 (`M.navigate('library')`) | `dispatch({ type: 'navigate', screen: 'settings', settingsAnchor: 'library' })` | يفتح واجهة الإعدادات المؤقتة مع رسالة واضحة لطلب المكتبة |
+| إنشاء نموذج جديد / تحرير نموذج | `modele_get`, `modele_create`, `modele_update` | `web/js/views/models.js` سطور 101–112 + `features/models_backup.js:openModelEditorModal` | `components/dialogs/ModelEditorDialog.tsx` | تحقق إلزامية `label` و`markdown`، إبطال `modelsAll` و`meta` و`dashboard`، وحصر التركيز بلوحة المفاتيح |
+| إدراج `+ بند` و`+ [متغير]` وعداد البنود/المتغيرات الحي | `markdown_stats` | `features/models_backup.js` سطور 132–180 | `ModelEditorDialog.tsx` (`api.markdownStats` مؤجل 250ms مع حارس تسلسل) | لا يُحلّل `# بند` أو `[متغير]` في TypeScript نهائيًا؛ Python هو المصدر الوحيد للإحصاء |
+| نسخ نموذج العقد | `modele_duplicate` | `web/js/views/models.js` سطور 114–125 | `Models.tsx` (`duplicateMutation`) | يحدّث قائمة النماذج وبيانات `meta` ولوحة القيادة |
+| حذف نموذج العقد ومعالجة ارتباطه بالمسوّدات | `modele_delete` | `web/js/views/models.js` سطور 127–139 (`window.confirm`) | `components/dialogs/ConfirmDeleteDialog.tsx` → `Models.tsx` (`deleteMutation`) | استبدال `window.confirm` بحوار تأكيد React قابل للوصول مع Focus Trap، وعرض رفض Python عند وجود مسوّدات مرتبطة |
+
+- تبقى شاشتا `Editor` و`Settings` غير مرحّلتين خارج نطاق هذه المرحلة، ولم يُحذف أي ملف من `web/js/` أو يُغيَّر `web/dist/index.html` أو يُعدَّل محرك Python أو قاعدة بيانات SQLite.
+

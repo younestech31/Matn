@@ -8,8 +8,16 @@ import type {
   CeLoadDemoResult,
   CeLogFollowupParams,
   CeLogFollowupResult,
+  CeMarkdownStatsResult,
   CeMetaResponse,
   CeMethodName,
+  CeModeleCreateParams,
+  CeModeleDeleteResult,
+  CeModeleDetail,
+  CeModeleMutationResult,
+  CeModelesListParams,
+  CeModelesListResponse,
+  CeModeleUpdateParams,
   CeParams,
   CeSearchDepotsParams,
   CeSearchDepotsResponse,
@@ -58,6 +66,43 @@ export function createCeApi(adapter: MatnBridgeAdapter) {
         ...(params.outcome ? { outcome: params.outcome } : {}),
       });
     },
+    modelsList(params: CeModelesListParams = {}): Promise<CeModelesListResponse> {
+      return adapter.call<CeModelesListResponse>('modeles_list', {
+        query: params.query ?? '',
+        type_label: params.type_label ?? '',
+      });
+    },
+    modeleGet(modeleId: number): Promise<CeModeleDetail> {
+      return adapter.call<CeModeleDetail>('modele_get', { modele_id: modeleId });
+    },
+    modeleCreate(params: CeModeleCreateParams): Promise<CeModeleMutationResult> {
+      return adapter.call<CeModeleMutationResult>('modele_create', {
+        type_label: params.type_label,
+        label: params.label,
+        markdown: params.markdown,
+        ...(params.direction ? { direction: params.direction } : {}),
+      });
+    },
+    modeleUpdate(params: CeModeleUpdateParams): Promise<CeModeleMutationResult> {
+      return adapter.call<CeModeleMutationResult>('modele_update', {
+        modele_id: params.modele_id,
+        ...(params.label !== undefined ? { label: params.label } : {}),
+        ...(params.type_label !== undefined ? { type_label: params.type_label } : {}),
+        ...(params.markdown !== undefined ? { markdown: params.markdown } : {}),
+      });
+    },
+    modeleDuplicate(modeleId: number, newLabel = ''): Promise<CeModeleMutationResult> {
+      return adapter.call<CeModeleMutationResult>('modele_duplicate', {
+        modele_id: modeleId,
+        ...(newLabel ? { new_label: newLabel } : {}),
+      });
+    },
+    modeleDelete(modeleId: number): Promise<CeModeleDeleteResult> {
+      return adapter.call<CeModeleDeleteResult>('modele_delete', { modele_id: modeleId });
+    },
+    markdownStats(markdown: string): Promise<CeMarkdownStatsResult> {
+      return adapter.call<CeMarkdownStatsResult>('markdown_stats', { markdown });
+    },
     createDepot(params: CeCreateDepotParams): Promise<CeCreateDepotResult> {
       return adapter.call<CeCreateDepotResult>('create_depot', {
         party1: params.party1,
@@ -103,6 +148,7 @@ export const ceQueryKeys = {
   depots: (query: string, state = '', onlyMissing = false, limit = 200) =>
     ['ce', 'search_depots', query, state, onlyMissing, limit] as const,
   depotDetail: (depotId: number) => ['ce', 'depot_detail', depotId] as const,
-  models: () => ['ce', 'modeles_list'] as const,
+  modelsAll: () => ['ce', 'modeles_list'] as const,
+  models: (query = '', typeLabel = '') => ['ce', 'modeles_list', query, typeLabel] as const,
   settings: () => ['ce', 'settings'] as const,
 };

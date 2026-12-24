@@ -436,6 +436,71 @@ export interface CeLogFollowupResult {
   view?: CeDepotDetailResponse;
 }
 
+export interface CeModeleSummary {
+  id: number;
+  label: string;
+  type_acte_id?: number | null;
+  type_label: string;
+  direction?: string;
+  source?: 'local' | 'default' | string;
+  created_at?: string;
+  clause_count?: number;
+  variable_count?: number;
+  variables?: string[];
+  drafts_count?: number;
+  markdown?: string;
+}
+
+export interface CeModeleClause {
+  position?: number;
+  title?: string;
+  body?: string;
+  [key: string]: unknown;
+}
+
+export interface CeModeleDetail extends CeModeleSummary {
+  markdown: string;
+  clauses?: CeModeleClause[];
+}
+
+export interface CeModelesListParams {
+  query?: string;
+  type_label?: string;
+}
+
+export interface CeModelesListResponse {
+  rows: CeModeleSummary[];
+}
+
+export interface CeModeleCreateParams {
+  type_label: string;
+  label: string;
+  markdown: string;
+  direction?: string;
+}
+
+export interface CeModeleUpdateParams {
+  modele_id: number;
+  label?: string;
+  type_label?: string;
+  markdown?: string;
+}
+
+export interface CeModeleMutationResult {
+  modele: CeModeleDetail;
+  modeles: CeModeleSummary[];
+}
+
+export interface CeModeleDeleteResult {
+  modeles: CeModeleSummary[];
+}
+
+export interface CeMarkdownStatsResult {
+  clause_count: number;
+  variable_count: number;
+  variables?: string[];
+}
+
 export interface AuthStatusResponse {
   ok: boolean;
   required: boolean;

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { ceQueryKeys } from '../api/ceApi';
 import { getErrorMessage } from '../api/errors';
 import { Dashboard } from '../features/dashboard/Dashboard';
+import { Models } from '../features/models/Models';
 import { Reception } from '../features/reception/Reception';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
@@ -69,7 +70,7 @@ function AuthGateCard({
 
 /**
  * Gradual React migration shell (react-shell.html).
- * Phase 2.2 has Dashboard and Reception migrated; Editor, Models, and Settings remain
+ * Phase 2.3 has Dashboard, Reception, and Models migrated; Editor and Settings remain
  * honest temporary placeholders while web/dist/index.html stays on Vanilla JS.
  */
 export function AppShell() {
@@ -88,7 +89,8 @@ export function AppShell() {
   const isReady = session.phase === 'ready' && metaQuery.isSuccess;
   const isDashboard = state.activeScreen === 'dashboard';
   const isReception = state.activeScreen === 'reception';
-  const isMigratedScreen = isDashboard || isReception;
+  const isModels = state.activeScreen === 'models';
+  const isMigratedScreen = isDashboard || isReception || isModels;
 
   return (
     <div id="workbench" data-app-ready={isReady ? 'true' : 'false'}>
@@ -176,6 +178,10 @@ export function AppShell() {
           <Reception meta={metaQuery.data} />
         ) : null}
 
+        {session.phase === 'ready' && metaQuery.isSuccess && isModels ? (
+          <Models meta={metaQuery.data} />
+        ) : null}
+
         {session.phase === 'ready' && metaQuery.isSuccess && !isMigratedScreen ? (
           <section className="ce-card matn-shell-card" aria-label="شاشة قيد الترحيل">
             <div className="ce-card-head">
@@ -183,11 +189,16 @@ export function AppShell() {
               <span className="ce-tag warn">مؤقت</span>
             </div>
             <p className="explain">
-              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.2 تخص لوحة القيادة والاستقبال فقط).
+              هذه الشاشة لا تزال تعمل عبر واجهة Vanilla JS الحالية في <code>web/dist/index.html</code> ولم يبدأ ترحيلها إلى React في هذه المرحلة (المرحلة 2.3 تخص لوحة القيادة والاستقبال ونماذج العقود فقط، مع إبقاء المحرر والإعدادات دون ترحيل).
             </p>
             {state.activeScreen === 'editor' && state.selectedDepotId != null ? (
               <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
                 تم استلام طلب فتح الملف رقم <strong className="mono">#{state.selectedDepotId}</strong>.
+              </div>
+            ) : null}
+            {state.activeScreen === 'settings' && state.settingsAnchor === 'library' ? (
+              <div className="notice matn-dash-notice" style={{ marginTop: 12 }}>
+                تم استلام طلب الانتقال إلى قسم <strong>القوالب المرجعية في الإعدادات</strong>.
               </div>
             ) : null}
             {state.notice ? (

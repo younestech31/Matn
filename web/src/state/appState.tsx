@@ -14,26 +14,44 @@ export interface ReceptionFilterState {
   onlyMissing: boolean;
 }
 
+export interface ModelsFilterState {
+  query: string;
+  typeLabel: string;
+}
+
 export interface AppUiState {
   activeScreen: ScreenKey;
   selectedDepotId: number | null;
+  settingsAnchor: 'library' | null;
   notice: string | null;
   receptionFilter: ReceptionFilterState;
+  modelsFilter: ModelsFilterState;
 }
 
 export type AppUiAction =
-  | { type: 'navigate'; screen: ScreenKey; depotId?: number | null }
+  | {
+      type: 'navigate';
+      screen: ScreenKey;
+      depotId?: number | null;
+      settingsAnchor?: 'library' | null;
+    }
   | { type: 'notify'; message: string | null }
-  | { type: 'setReceptionFilter'; filter: ReceptionFilterState };
+  | { type: 'setReceptionFilter'; filter: ReceptionFilterState }
+  | { type: 'setModelsFilter'; filter: ModelsFilterState };
 
 const initialState: AppUiState = {
   activeScreen: 'dashboard',
   selectedDepotId: null,
+  settingsAnchor: null,
   notice: null,
   receptionFilter: {
     query: '',
     state: '',
     onlyMissing: false,
+  },
+  modelsFilter: {
+    query: '',
+    typeLabel: '',
   },
 };
 
@@ -44,11 +62,15 @@ function appUiReducer(state: AppUiState, action: AppUiAction): AppUiState {
         ...state,
         activeScreen: action.screen,
         selectedDepotId: action.depotId !== undefined ? action.depotId : state.selectedDepotId,
+        settingsAnchor:
+          action.screen === 'settings' ? (action.settingsAnchor ?? null) : null,
       };
     case 'notify':
       return { ...state, notice: action.message };
     case 'setReceptionFilter':
       return { ...state, receptionFilter: action.filter };
+    case 'setModelsFilter':
+      return { ...state, modelsFilter: action.filter };
   }
 }
 

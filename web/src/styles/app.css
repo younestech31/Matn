@@ -263,3 +263,62 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Models screen & ModelEditorDialog */
+.matn-models-sep-notice {
+  margin-bottom: 14px;
+}
+
+.matn-models-vars-preview {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.matn-models-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.matn-models-table td.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.matn-model-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.matn-model-form .formlabel {
+  margin-bottom: 0;
+}
+
+.matn-model-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.matn-model-toolbar .inline {
+  gap: 6px;
+}
+
+.matn-model-stats {
+  font-size: 12.5px;
+}
+
+.matn-model-md-area {
+  min-height: 280px;
+}
+
+.matn-modal-confirm {
+  width: min(460px, 100%);
+}
+
