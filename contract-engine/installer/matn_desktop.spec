@@ -5,7 +5,7 @@
 Bundles:
   - Python contract-engine core & migrations
   - The official DOCX template library (assets/templates/matn/ + manifest_matn.json)
-  - Self-contained web/dist/index.html & bridge dispatcher runtime
+  - Self-contained React default web/dist/react-shell.html + Vanilla fallback web/dist/index.html and bridge dispatcher runtime
   - PySide6 QtCore / QtWebChannel / QtWebEngineWidgets runtime
 Does NOT bundle study/ or matn-comparison/.
 

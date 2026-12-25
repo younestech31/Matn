@@ -26,4 +26,4 @@
 ## الأدلة
 `apps/desktop/web_main.py`، `apps/desktop/web_bridge.py`، `Makefile` (هدفا `run` و`demo`)؛ أما `apps/desktop/main.py` و`apps/desktop/widgets.py` فتبقيان كواجهة مرجعية قديمة.
 
-> **تحديث (2026-12-19 — انظر [ADR-017](ADR-017-unified-web-shell-and-server-security.md)):** أصبحت نافذة **PySide6 `QWebEngineView` + `QWebChannel`** (`apps/desktop/web_main.py`) التي تعرض الحزمة المحلية `web/dist/index.html` دون خادم HTTP هي نقطة الدخول الرسمية الوحيدة لسطح المكتب.
+> **تحديث (2026-12-25 — انظر [ADR-019](ADR-019-react-typescript-vite-ui.md)):** ما زالت نافذة **PySide6 `QWebEngineView` + `QWebChannel`** (`apps/desktop/web_main.py`) نقطة الدخول الرسمية لسطح المكتب؛ لكنها تختار `web/dist/react-shell.html` كواجهة React افتراضية وتحتفظ بـ`web/dist/index.html` كمسار Vanilla احتياطي.

@@ -2,7 +2,7 @@
 
 **تاريخ خط الأساس:** 24 ديسمبر 2026  
 **المرجع التنفيذي:** `upgrade-ui-instructions.md`  
-**الحالة الحالية:** اكتمال **المرحلة 0 (الجرد وخط الأساس)** و**المرحلة 1 (إعداد البنية الأساسية دون استبدال الواجهة القديمة)** — لم يُبدأ ترحيل الشاشات الخمس ولم يُحذف أي ملف من `web/js/`.
+**الحالة الحالية:** اكتملت المراحل 0–4 ورُحّلت الشاشات الخمس إلى React + TypeScript. أصبحت React واجهة التشغيل الافتراضية لسطح المكتب والمعاينة HTTP، مع بقاء Vanilla كمسار رجوع. الأقسام 1–10 أدناه تحفظ خط الأساس وخطة التنفيذ وسجل المراحل التاريخي؛ لا تُستخدم عبارات الحالة القديمة بوصفها الوضع الحالي. راجع القسم 12 وADR-019 للحالة التنفيذية.
 
 ---
 
@@ -76,10 +76,11 @@
 
 ### مسارات التشغيل والبناء الحالية
 
-- **سطح المكتب (PySide6):** `contract-engine/apps/desktop/web_main.py` -> يحمل `web/dist/index.html` المحلي عبر `QWebEngineView` + `QWebChannel` (`QtCEBridge` + `SerialBridgeWorker`)؛ لا يعتمد على Node أو npm أو HTTP server.
-- **معاينة HTTP (Express):** `server.js` -> يخدم `web/dist/index.html` ويعرّف `/api/auth/*`, `/api/ce`, `/api/files/*`؛ تم فصله الآن في المرحلة 1 حتى لا يعيد بناء React أو يشغل Vite داخل وقت التشغيل.
-- **تغليف الحزم:** `contract-engine/installer/build_package.py` -> يستخرج ملفات HEAD إلى مجلد مؤقت، يبني الواجهة عبر Vite (`npm ci` أو `npm ci --offline`) ثم `web/build_web.py`، وينتج `desktop_runtime/web/dist/index.html`.
-- **تثبيت Windows:** `contract-engine/installer/windows/build_windows.ps1` -> يبني الواجهة ثم PyInstaller ثم Inno Setup 6.
+- **سطح المكتب (PySide6):** `web_main.py` يختار `web/dist/react-shell.html` أولًا عبر `QWebEngineView` + `QWebChannel`؛ `index.html` هو Vanilla fallback. لا يحتاج التشغيل المثبّت إلى Node أو npm.
+- **معاينة HTTP (Express):** `server.js` يقدم React من `/` و`/index.html` و`/react-shell`؛ Vanilla fallback عبر `/vanilla-shell`، مع مسارات API محمية.
+- **تغليف الحزم:** `build_package.py` و`matn_desktop.spec` يضمان `react-shell.html` و`index.html` في `desktop_runtime/web/dist`.
+- **تثبيت Linux من المصدر:** `installer/install.sh` يبني React وVanilla بواسطة Node.js 20+ وnpm في مجلد مؤقت، أو يستخدم الحزمتين المضمّنتين.
+- **تثبيت Windows:** `build_windows.ps1` يبني Vite وHTML ثم PyInstaller وInno Setup 6.
 
 ---
 
@@ -251,3 +252,19 @@
 - أصبح اختبار QWebChannel الشامل يفتح المسار الذي يختاره المشغّل افتراضيًا، ويظل اختبار React المنفصل يتحقق من CSP وعدم وجود أخطاء JavaScript أو طلبات أصول خارجية.
 
 هذا التغيير يبدّل واجهة العرض الافتراضية فقط. محرك Python وقاعدة SQLite وجسر QWebChannel وعمليات الأعمال لم تتغير.
+
+
+## 12. الحالة التنفيذية المعتمدة بعد الترحيل
+
+اعتبارًا من 25 ديسمبر 2026:
+
+- اكتمل ترحيل `Dashboard` و`Reception` و`Models` و`Settings` و`Editor` إلى React + TypeScript.
+- `web_main.py` يختار `react-shell.html` أولًا، وحزمة Windows تضمّن React وVanilla معًا.
+- `server.js` يقدم React افتراضيًا من `/` و`/index.html`؛ المسار `/vanilla-shell` للرجوع الصريح.
+- مثبّت Linux من المصدر يبني React بواسطة `npm ci` و`npm run build:ui` داخل مجلد مؤقت، ثم يغلف React وVanilla بواسطة `build_web.py --with-react-shell`.
+- `web/js/` و`web/dist/index.html` لم يُحذفا؛ لا يُسمح بالحذف قبل مصفوفة تكافؤ كاملة واختبارات للوظائف ومسارات الفشل.
+- Python يظل مصدر الحقيقة الوحيد، ولا تتصل React بقاعدة SQLite أو بنظام الملفات مباشرة.
+
+**بوابة CI التي أثبتت تشغيل React داخل نسخة Windows المجمّعة:** الالتزام `f4c01294f913237b0d2f905fe33efd8704f9758d`، تشغيل GitHub Actions رقم 107. أما التوحيد اللاحق لمسار Express ومثبّت Linux فيُعتمد فقط بعد نجاح CI المرتبط بآخر `head_sha`.
+
+**لا توجد حتى الآن أرقام أداء معتمدة لواجهة React نفسها**؛ قياسات `performance.md` الحالية تخص محرك Python ولا يجوز تعميمها على الواجهة.
