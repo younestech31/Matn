@@ -4,6 +4,7 @@ import { ceApi, type CeApiClient } from '../api/ceApi';
 import { createMatnQueryClient } from '../api/queryClient';
 import { AppStateProvider } from '../state/appState';
 import { SessionProvider } from '../state/sessionState';
+import { ToastProvider } from '../components/ToastProvider';
 
 const CeApiContext = createContext<CeApiClient>(ceApi);
 
@@ -20,12 +21,14 @@ export interface AppProvidersProps {
 export function AppProviders({ api = ceApi, queryClient, children }: AppProvidersProps) {
   const client = useMemo(() => queryClient ?? createMatnQueryClient(), [queryClient]);
   return (
-    <CeApiContext.Provider value={api}>
-      <QueryClientProvider client={client}>
-        <AppStateProvider>
-          <SessionProvider adapter={api.adapter}>{children}</SessionProvider>
-        </AppStateProvider>
-      </QueryClientProvider>
-    </CeApiContext.Provider>
+    <ToastProvider>
+      <CeApiContext.Provider value={api}>
+        <QueryClientProvider client={client}>
+          <AppStateProvider>
+            <SessionProvider adapter={api.adapter}>{children}</SessionProvider>
+          </AppStateProvider>
+        </QueryClientProvider>
+      </CeApiContext.Provider>
+    </ToastProvider>
   );
 }

@@ -6,6 +6,7 @@ import { getErrorMessage } from '../../api/errors';
 import { useCeApi } from '../../app/AppProviders';
 import { FollowupDialog } from '../../components/dialogs/FollowupDialog';
 import { NewDepotDialog } from '../../components/dialogs/NewDepotDialog';
+import { useToast } from '../../components/ToastProvider';
 import { ClockIcon, PlusIcon, SearchIcon } from '../../components/Icons';
 import { fmtMoney, shortDate } from '../../lib/format';
 import { useAppState, type ReceptionFilterState } from '../../state/appState';
@@ -31,12 +32,12 @@ function docsTagClass(status?: string): '' | 'ok' | 'gold' {
 export function Reception({ meta }: ReceptionProps) {
   const api = useCeApi();
   const { state, dispatch } = useAppState();
+  const showToast = useToast();
   const applied = state.receptionFilter;
 
   const [queryInput, setQueryInput] = useState(applied.query);
   const [newDepotOpen, setNewDepotOpen] = useState(false);
   const [followupDepotId, setFollowupDepotId] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
 
   const searchQuery = useQuery({
     queryKey: ceQueryKeys.depots(applied.query, applied.state, applied.onlyMissing, RECEPTION_LIMIT),
@@ -50,7 +51,7 @@ export function Reception({ meta }: ReceptionProps) {
   });
 
   function applyFilters(next?: Partial<ReceptionFilterState>) {
-    setFeedback(null);
+
     dispatch({
       type: 'setReceptionFilter',
       filter: {
@@ -78,8 +79,7 @@ export function Reception({ meta }: ReceptionProps) {
   }
 
   function handleFollowupSaved() {
-    setFeedback({ kind: 'ok', message: 'تم تسجيل المتابعة' });
-    dispatch({ type: 'notify', message: 'تم تسجيل المتابعة' });
+    showToast('تم تسجيل المتابعة', 'ok');
   }
 
   const rows = searchQuery.data?.rows ?? [];
@@ -99,7 +99,7 @@ export function Reception({ meta }: ReceptionProps) {
               className="btn outline"
               type="button"
               onClick={() => {
-                setFeedback(null);
+
                 void searchQuery.refetch();
               }}
               disabled={searchQuery.isFetching}
@@ -118,15 +118,6 @@ export function Reception({ meta }: ReceptionProps) {
           </div>
         </div>
 
-        {feedback ? (
-          <div
-            className={feedback.kind === 'error' ? 'notice warm' : 'notice matn-dash-notice'}
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-            style={{ marginBottom: 14 }}
-          >
-            {feedback.message}
-          </div>
-        ) : null}
 
         <section className="ce-card" aria-label="قائمة ملفات الاستقبال">
           <div className="ce-filters">

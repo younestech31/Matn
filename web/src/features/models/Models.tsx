@@ -6,6 +6,7 @@ import { getErrorMessage } from '../../api/errors';
 import { useCeApi } from '../../app/AppProviders';
 import { ConfirmDeleteDialog } from '../../components/dialogs/ConfirmDeleteDialog';
 import { ModelEditorDialog } from '../../components/dialogs/ModelEditorDialog';
+import { useToast } from '../../components/ToastProvider';
 import { ClockIcon, DocIcon, PlusIcon, SearchIcon } from '../../components/Icons';
 import { useAppState, type ModelsFilterState } from '../../state/appState';
 
@@ -22,13 +23,13 @@ export function Models({ meta }: ModelsProps) {
   const api = useCeApi();
   const queryClient = useQueryClient();
   const { state, dispatch } = useAppState();
+  const showToast = useToast();
   const applied = state.modelsFilter;
 
   const [queryInput, setQueryInput] = useState(applied.query);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<CeModeleDetail | null>(null);
   const [deletingModel, setDeletingModel] = useState<CeModeleSummary | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     setQueryInput(applied.query);
@@ -46,15 +47,12 @@ export function Models({ meta }: ModelsProps) {
   const editFetchMutation = useMutation({
     mutationFn: (modeleId: number) => api.modeleGet(modeleId),
     onSuccess: (detail) => {
-      setFeedback(null);
+
       setEditingModel(detail);
       setEditorOpen(true);
     },
     onError: (err) => {
-      setFeedback({
-        kind: 'error',
-        message: getErrorMessage(err, 'تعذّر تحميل تفاصيل نموذج العقد'),
-      });
+      showToast(getErrorMessage(err, 'تعذّر تحميل تفاصيل نموذج العقد'), 'error');
     },
   });
 
@@ -66,13 +64,10 @@ export function Models({ meta }: ModelsProps) {
         queryClient.invalidateQueries({ queryKey: ceQueryKeys.meta() }),
         queryClient.invalidateQueries({ queryKey: ceQueryKeys.dashboard() }),
       ]);
-      setFeedback({ kind: 'ok', message: 'تم نسخ نموذج العقد' });
+      showToast('تم نسخ نموذج العقد', 'ok');
     },
     onError: (err) => {
-      setFeedback({
-        kind: 'error',
-        message: getErrorMessage(err, 'تعذّر نسخ نموذج العقد'),
-      });
+      showToast(getErrorMessage(err, 'تعذّر نسخ نموذج العقد'), 'error');
     },
   });
 
@@ -85,19 +80,16 @@ export function Models({ meta }: ModelsProps) {
         queryClient.invalidateQueries({ queryKey: ceQueryKeys.meta() }),
         queryClient.invalidateQueries({ queryKey: ceQueryKeys.dashboard() }),
       ]);
-      setFeedback({ kind: 'ok', message: 'تم حذف نموذج العقد' });
+      showToast('تم حذف نموذج العقد', 'ok');
     },
     onError: (err) => {
       setDeletingModel(null);
-      setFeedback({
-        kind: 'error',
-        message: getErrorMessage(err, 'تعذّر حذف نموذج العقد'),
-      });
+      showToast(getErrorMessage(err, 'تعذّر حذف نموذج العقد'), 'error');
     },
   });
 
   function applyFilters(next?: Partial<ModelsFilterState>) {
-    setFeedback(null);
+
     dispatch({
       type: 'setModelsFilter',
       filter: {
@@ -114,16 +106,13 @@ export function Models({ meta }: ModelsProps) {
   }
 
   function handleOpenCreate() {
-    setFeedback(null);
+
     setEditingModel(null);
     setEditorOpen(true);
   }
 
   function handleSavedModel(_modele: CeModeleDetail, isEdit: boolean) {
-    setFeedback({
-      kind: 'ok',
-      message: isEdit ? 'تم تحديث نموذج العقد' : 'تم إنشاء نموذج العقد وحفظه',
-    });
+    showToast(isEdit ? 'تم تحديث نموذج العقد' : 'تم إنشاء نموذج العقد وحفظه', 'ok');
   }
 
   const rows = modelsQuery.data?.rows ?? [];
@@ -144,7 +133,7 @@ export function Models({ meta }: ModelsProps) {
               className="btn outline"
               type="button"
               onClick={() => {
-                setFeedback(null);
+
                 void modelsQuery.refetch();
               }}
               disabled={modelsQuery.isFetching}
@@ -180,15 +169,6 @@ export function Models({ meta }: ModelsProps) {
           <strong>القالب المرجعي</strong>» فهو إطار Word الرسمي الموحّد في محرك Python (الترويسة والخاتمة والخطوط) ولا يتغيّر إلا برمجيًا أو خارج البرنامج.
         </div>
 
-        {feedback ? (
-          <div
-            className={feedback.kind === 'error' ? 'notice warm' : 'notice matn-dash-notice'}
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-            style={{ marginBottom: 14 }}
-          >
-            {feedback.message}
-          </div>
-        ) : null}
 
         <section className="ce-card" aria-label="قائمة نماذج العقود">
           <div className="ce-filters">
@@ -294,7 +274,7 @@ export function Models({ meta }: ModelsProps) {
                               aria-label={`تحرير ${modele.label}`}
                               disabled={actionBusy}
                               onClick={() => {
-                                setFeedback(null);
+
                                 editFetchMutation.mutate(modele.id);
                               }}
                             >
@@ -306,7 +286,7 @@ export function Models({ meta }: ModelsProps) {
                               aria-label={`نسخ ${modele.label}`}
                               disabled={actionBusy}
                               onClick={() => {
-                                setFeedback(null);
+
                                 duplicateMutation.mutate(modele.id);
                               }}
                             >
@@ -319,7 +299,7 @@ export function Models({ meta }: ModelsProps) {
                               title={draftsCount > 0 ? 'مرتبط بمسوّدات قائمة — لا يمكن حذفه' : undefined}
                               disabled={actionBusy}
                               onClick={() => {
-                                setFeedback(null);
+
                                 setDeletingModel(modele);
                               }}
                             >

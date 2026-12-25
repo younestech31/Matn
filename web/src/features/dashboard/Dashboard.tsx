@@ -5,6 +5,7 @@ import type { CeCreateDepotResult, CeMetaResponse } from '../../api/ceTypes';
 import { getErrorMessage } from '../../api/errors';
 import { useCeApi } from '../../app/AppProviders';
 import { NewDepotDialog } from '../../components/dialogs/NewDepotDialog';
+import { useToast } from '../../components/ToastProvider';
 import {
   CheckCircleIcon,
   ClockIcon,
@@ -30,8 +31,8 @@ export function Dashboard({ meta }: DashboardProps) {
   const api = useCeApi();
   const queryClient = useQueryClient();
   const { dispatch } = useAppState();
+  const showToast = useToast();
   const [newDepotOpen, setNewDepotOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
 
   const dashboardQuery = useQuery({
     queryKey: ceQueryKeys.dashboard(DASHBOARD_WORK_QUEUE_LIMIT),
@@ -41,16 +42,10 @@ export function Dashboard({ meta }: DashboardProps) {
   const loadDemoMutation = useMutation({
     mutationFn: () => api.loadDemoData(),
     onSuccess: async () => {
-      setFeedback({ kind: 'ok', message: 'تم تحميل ملف تجريبي للمعاينة' });
-      dispatch({ type: 'notify', message: 'تم تحميل ملف تجريبي للمعاينة' });
+      showToast('تم تحميل ملف تجريبي للمعاينة', 'ok');
       await queryClient.invalidateQueries({ queryKey: ceQueryKeys.dashboard() });
     },
-    onError: (err) => {
-      setFeedback({
-        kind: 'error',
-        message: getErrorMessage(err, 'تعذّر تحميل البيانات التجريبية'),
-      });
-    },
+    onError: (err) => showToast(getErrorMessage(err, 'تعذّر تحميل البيانات التجريبية'), 'error'),
   });
 
   function handleOpenDepot(depotId: number) {
@@ -135,7 +130,6 @@ export function Dashboard({ meta }: DashboardProps) {
               className="btn outline"
               type="button"
               onClick={() => {
-                setFeedback(null);
                 void dashboardQuery.refetch();
               }}
               disabled={isRefreshing}
@@ -154,15 +148,6 @@ export function Dashboard({ meta }: DashboardProps) {
           </div>
         </div>
 
-        {feedback ? (
-          <div
-            className={feedback.kind === 'error' ? 'notice warm' : 'notice matn-dash-notice'}
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-            style={{ marginBottom: 14 }}
-          >
-            {feedback.message}
-          </div>
-        ) : null}
 
         <div className="ce-kpis" aria-label="مؤشرات لوحة القيادة">
           <div className={`ce-kpi ${workQueue.total ? 'warn' : 'ok'}`}>
@@ -243,8 +228,7 @@ export function Dashboard({ meta }: DashboardProps) {
                 type="button"
                 disabled={loadDemoMutation.isPending}
                 onClick={() => {
-                  setFeedback(null);
-                  loadDemoMutation.mutate();
+                    loadDemoMutation.mutate();
                 }}
               >
                 <DocIcon size={15} />

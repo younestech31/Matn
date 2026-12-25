@@ -12,6 +12,7 @@ import { BackupDialog } from '../../components/dialogs/BackupDialog';
 import { RotatePassphraseDialog } from '../../components/dialogs/RotatePassphraseDialog';
 import { TemplateReportDialog } from '../../components/dialogs/TemplateReportDialog';
 import { UnlockVaultDialog } from '../../components/dialogs/UnlockVaultDialog';
+import { useToast } from '../../components/ToastProvider';
 import {
   CheckCircleIcon,
   ClockIcon,
@@ -60,9 +61,9 @@ export function Settings({ meta }: SettingsProps) {
   const api = useCeApi();
   const queryClient = useQueryClient();
   const { state, dispatch } = useAppState();
+  const showToast = useToast();
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
   const [officeForm, setOfficeForm] = useState<CeOfficeIdentity>(emptyOfficeForm);
   const [staleDays, setStaleDays] = useState('7');
   const [reminderDays, setReminderDays] = useState('3');
@@ -126,7 +127,7 @@ export function Settings({ meta }: SettingsProps) {
   }, [data, dispatch, state.settingsAnchor]);
 
   function notify(kind: 'ok' | 'error', message: string) {
-    setFeedback({ kind, message });
+    showToast(message, kind);
   }
 
   const saveOfficeMutation = useMutation({
@@ -217,18 +218,6 @@ export function Settings({ meta }: SettingsProps) {
           </div>
         </div>
 
-        {feedback ? (
-          <div
-            className={
-              feedback.kind === 'error'
-                ? 'notice warm matn-settings-feedback'
-                : 'notice matn-dash-notice matn-settings-feedback'
-            }
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-          >
-            {feedback.message}
-          </div>
-        ) : null}
 
         {settingsQuery.isPending ? (
           <section className="ce-card" aria-busy="true">

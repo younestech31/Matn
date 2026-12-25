@@ -29,6 +29,7 @@ import {
 import { BackupDialog } from '../../components/dialogs/BackupDialog';
 import { FollowupDialog } from '../../components/dialogs/FollowupDialog';
 import { NewDepotDialog } from '../../components/dialogs/NewDepotDialog';
+import { useToast } from '../../components/ToastProvider';
 import { stateTagClass } from '../../lib/format';
 import { useAppState } from '../../state/appState';
 import { EditorFieldsRail } from './EditorFieldsRail';
@@ -106,6 +107,7 @@ export function Editor({ meta }: { meta: CeMetaResponse }) {
   const api = useCeApi();
   const queryClient = useQueryClient();
   const { state, dispatch } = useAppState();
+  const showToast = useToast();
 
   const [editorMode, setEditorMode] = useState<'paper' | 'markdown' | 'lifecycle'>('paper');
   const [leftTab, setLeftTab] = useState<'vars' | 'audit'>('vars');
@@ -117,7 +119,7 @@ export function Editor({ meta }: { meta: CeMetaResponse }) {
   const [liveVarValues, setLiveVarValues] = useState<Record<string, string>>({});
   const [tafqeetCache, setTafqeetCache] = useState<Record<string, TafqeetCacheEntry>>({});
   const [mobileDrawer, setMobileDrawer] = useState<'outline' | 'fields' | null>(null);
-  const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null);
+
   const [activeModal, setActiveModal] = useState<ActiveModalState>({ kind: 'none' });
 
   const mdEditorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -126,17 +128,10 @@ export function Editor({ meta }: { meta: CeMetaResponse }) {
   const varInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const tafqeetInflightRef = useRef<Set<string>>(new Set());
 
-  const showNotice = useCallback((text: string, kind: 'ok' | 'error' = 'ok') => {
-    setNotice({ text, kind });
-  }, []);
-
-  // Consume navigation-level notices once if passed from Reception/Dashboard
-  useEffect(() => {
-    if (state.notice) {
-      setNotice({ text: state.notice, kind: 'ok' });
-      dispatch({ type: 'notify', message: null });
-    }
-  }, [state.notice, dispatch]);
+  const showNotice = useCallback(
+    (text: string, kind: 'ok' | 'error' = 'ok') => showToast(text, kind),
+    [showToast],
+  );
 
   // Keep global editorDirty synchronized for screen & depot navigation guard
   useEffect(() => {
@@ -571,22 +566,6 @@ export function Editor({ meta }: { meta: CeMetaResponse }) {
     return (
       <div className="ce-screen">
         <div className="ce-screen-inner">
-          {notice ? (
-            <div
-              className={`matn-editor-banner${notice.kind === 'error' ? ' warm' : ''}`}
-              role="status"
-              style={{ marginBottom: 14, borderRadius: 10 }}
-            >
-              <span className={`matn-editor-banner-msg ${notice.kind}`}>{notice.text}</span>
-              <button
-                className="btn ghost small"
-                type="button"
-                onClick={() => setNotice(null)}
-              >
-                إغلاق
-              </button>
-            </div>
-          ) : null}
 
           <div className="ce-card ce-empty">
             <h2>لا توجد ملفات عقود بعد</h2>
@@ -921,17 +900,6 @@ export function Editor({ meta }: { meta: CeMetaResponse }) {
         </div>
       </div>
 
-      {notice ? (
-        <div
-          className="matn-editor-banner"
-          role={notice.kind === 'error' ? 'alert' : 'status'}
-        >
-          <span className={`matn-editor-banner-msg ${notice.kind}`}>{notice.text}</span>
-          <button className="btn ghost small" type="button" onClick={() => setNotice(null)}>
-            إغلاق
-          </button>
-        </div>
-      ) : null}
 
       <div className="phoneBar">
         <button

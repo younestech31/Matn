@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ceQueryKeys } from '../api/ceApi';
 import { getErrorMessage } from '../api/errors';
 import { Dashboard } from '../features/dashboard/Dashboard';
@@ -8,6 +8,7 @@ import { Models } from '../features/models/Models';
 import { Reception } from '../features/reception/Reception';
 import { Settings } from '../features/settings/Settings';
 import { ConfirmDeleteDialog } from '../components/dialogs/ConfirmDeleteDialog';
+import { useToast } from '../components/ToastProvider';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
 import { useCeApi } from './AppProviders';
@@ -80,6 +81,13 @@ export function AppShell() {
   const api = useCeApi();
   const { state, dispatch } = useAppState();
   const session = useSession();
+  const showToast = useToast();
+
+  useEffect(() => {
+    if (!state.notice) return;
+    showToast(state.notice, 'ok');
+    dispatch({ type: 'notify', message: null });
+  }, [state.notice, dispatch, showToast]);
 
   const metaQuery = useQuery({
     queryKey: ceQueryKeys.meta(),
