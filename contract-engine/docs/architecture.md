@@ -13,6 +13,19 @@ tests/                  ─┘                                │
 
 قاعدة صارمة: **الواجهة لا تلمس SQL ولا XML**. كل شيء عبر `Engine`.
 
+## 1.1 واجهة الإنتاج ومسار الاتصال
+
+```text
+React + TypeScript (AppShell / Features)
+  → useCeApi() / ceApi
+  → bridgeAdapter
+      ├─ Desktop: QWebChannel → QtCEBridge → SerialBridgeWorker
+      └─ Browser preview: authenticated HTTP → Express → ce_bridge.py
+  → Python Engine → Repositories → SQLite / Vault / DOCX / PDF
+```
+
+React هي واجهة الإنتاج الافتراضية لسطح المكتب والمعاينة HTTP. تبقى Vanilla JS في `index.html` و`/vanilla-shell` كمسار رجوع منفصل. لا تنفّذ React قواعد الأعمال ولا تتصل بقاعدة SQLite مباشرةً.
+
 ## 2. مجلد البيانات
 
 ```
