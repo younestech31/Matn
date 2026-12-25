@@ -33,10 +33,10 @@ describe('global popup notifications', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'نجاح' }));
-    expect(screen.getByRole('status')).toHaveTextContent('تم الحفظ بنجاح');
+    expect(screen.getByRole('status').textContent).toContain('تم الحفظ بنجاح');
 
     fireEvent.click(screen.getByRole('button', { name: 'خطأ' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('تعذّر الحفظ');
+    expect(screen.getByRole('alert').textContent).toContain('تعذّر الحفظ');
 
     act(() => {
       vi.advanceTimersByTime(2500);
