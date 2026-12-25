@@ -811,4 +811,142 @@ describe('Matn React Editor Screen (Phase 4)', () => {
     expect(mdArea.value).toContain('سطر غير محفوظ');
     expect(screen.getByText('حفظ التعديلات *')).toBeTruthy();
   });
+
+  it('records registration and land registry references with the correct engine payloads', async () => {
+    const { api, callSpy, detailState } = makeHarness(async (method) => {
+      if (method === 'record_registration' || method === 'record_publication') return detailState;
+      return undefined;
+    });
+    detailState.depot.is_approved = true;
+    detailState.depot.is_indexed = true;
+    detailState.depot.state = 'INDEXED';
+    detailState.acte = { id: 1, repertoire: '22/2026', act_date: '2026-12-20' };
+
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+    await user.click(screen.getByRole('tab', { name: 'المراحل والوثائق' }));
+
+    await user.click(document.getElementById('lcRegBtn') as HTMLElement);
+    const registrationDialog = await screen.findByRole('dialog');
+    await user.type(within(registrationDialog).getByLabelText('رقم المرجع *'), 'REG-2026-10');
+    await user.type(within(registrationDialog).getByLabelText('مكتب التسجيل *'), 'مفتشية التسجيل بوهران');
+    await user.clear(within(registrationDialog).getByLabelText('الرسوم (دج)'));
+    await user.type(within(registrationDialog).getByLabelText('الرسوم (دج)'), '12500');
+    await user.type(within(registrationDialog).getByLabelText('ملاحظة'), 'وصل التسجيل');
+    await user.click(within(registrationDialog).getByRole('button', { name: 'حفظ المرجع' }));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('record_registration', {
+        depot_id: 10,
+        ref_no: 'REG-2026-10',
+        ref_date: expect.any(String),
+        office_name: 'مفتشية التسجيل بوهران',
+        tax: 12500,
+        note: 'وصل التسجيل',
+      });
+    });
+
+    await user.click(document.getElementById('lcPubBtn') as HTMLElement);
+    const publicationDialog = await screen.findByRole('dialog');
+    await user.type(within(publicationDialog).getByLabelText('رقم المرجع *'), 'PUB-2026-10');
+    await user.type(within(publicationDialog).getByLabelText('المحافظة العقارية *'), 'المحافظة العقارية وهران');
+    await user.clear(within(publicationDialog).getByLabelText('الرسوم (دج)'));
+    await user.type(within(publicationDialog).getByLabelText('الرسوم (دج)'), '8500');
+    await user.click(within(publicationDialog).getByRole('button', { name: 'حفظ المرجع' }));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('record_publication', {
+        depot_id: 10,
+        ref_no: 'PUB-2026-10',
+        ref_date: expect.any(String),
+        conservancy: 'المحافظة العقارية وهران',
+        tax: 8500,
+        note: '',
+      });
+    });
+  });
+
+  it('records delivery, issues and lists receipt prints, and creates an archive package', async () => {
+    const { api, callSpy, detailState, adapter } = makeHarness(async (method) => {
+      if (method === 'deliver') return detailState;
+      if (method === 'delivery_receipt') {
+        return {
+          file_id: 88,
+          filename: 'وصل-التسليم-33.docx',
+          receipt: { reprint: false, print_no: 1 },
+          view: detailState,
+        };
+      }
+      if (method === 'receipt_history') {
+        return {
+          rows: [
+            {
+              print_no: 2,
+              reprint: true,
+              at: '2026-12-24T10:30:00',
+              bytes: 2048,
+              sha256: 'abcdef1234567890',
+            },
+          ],
+        };
+      }
+      if (method === 'archive_package') return { archive: { id: 7 }, view: detailState };
+      return undefined;
+    });
+    detailState.depot.is_approved = true;
+    detailState.depot.is_indexed = true;
+    detailState.depot.state = 'INDEXED';
+    detailState.acte = { id: 1, repertoire: '22/2026', act_date: '2026-12-20' };
+    detailState.deliveries = [
+      { id: 33, doc_kind: 'نسخة العقد', recipient: 'علي بن عمر', delivered_at: '2026-12-21' },
+    ];
+
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+    await user.click(screen.getByRole('tab', { name: 'المراحل والوثائق' }));
+
+    await user.click(document.getElementById('lcDelivBtn') as HTMLElement);
+    const deliveryDialog = await screen.findByRole('dialog');
+    await user.type(within(deliveryDialog).getByLabelText('اسم المستلم *'), 'محمد أمين');
+    await user.type(within(deliveryDialog).getByLabelText('رقم الوصل/المرجع'), 'DEL-2026-10');
+    await user.type(within(deliveryDialog).getByLabelText('ملاحظة'), 'تسليم نسخة أصلية');
+    await user.click(within(deliveryDialog).getByRole('button', { name: 'تسجيل التسليم' }));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('deliver', {
+        depot_id: 10,
+        doc_kind: 'نسخة العقد',
+        recipient: 'محمد أمين',
+        ref_no: 'DEL-2026-10',
+        note: 'تسليم نسخة أصلية',
+      });
+    });
+
+    await user.click(document.querySelector('[data-receipt-docx="33"]') as HTMLElement);
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('delivery_receipt', {
+        depot_id: 10,
+        delivery_id: 33,
+        as_pdf: false,
+      });
+      expect(adapter.saveGeneratedFile).toHaveBeenCalledWith(88);
+    });
+
+    await user.click(document.querySelector('[data-receipt-hist="33"]') as HTMLElement);
+    const historyDialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(historyDialog).getByText('طبعة #2 (معادة)')).toBeTruthy();
+      expect(callSpy).toHaveBeenCalledWith('receipt_history', {
+        depot_id: 10,
+        delivery_id: 33,
+      });
+    });
+    await user.click(within(historyDialog).getByRole('button', { name: 'إغلاق' }));
+
+    await user.click(document.getElementById('lcArchBtn') as HTMLElement);
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('archive_package', { depot_id: 10 });
+    });
+  });
+
 });
