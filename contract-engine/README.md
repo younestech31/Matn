@@ -185,7 +185,7 @@ python3 tools/check_env.py --strict                # هل يمكن جمع الم
 make test                                          # = الفحص أعلاه + CE_STRICT_ENV=1 + المجموعة
 # verify.py صارم افتراضيًا (بلا تشفير احتياطي). للتطوير فقط، وبصراحة:
 #   python3 verify.py --dev-fallback              # يسمح بـ CE_ALLOW_FALLBACK_CRYPTO=1 — ليس إعداد إصدار
-python3 -m pytest -q                    # 589 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا، واختبارا تغليف React)
+python3 -m pytest -q                    # 590 اختبارًا (منها 24 اختبار قبول و7 لفحص المصفوفة و18 هجوميًا، واختبارا تغليف React)
 python3 tools/verify_library.py         # 17/17 مطابقة حرفية
 python3 tools/cli.py --data-dir /tmp/ce check   # فحص تشغيلي (يفشل بلا تشفير)
 CE_PASSPHRASE=… python3 tools/cli.py --data-dir /tmp/ce check
