@@ -949,4 +949,64 @@ describe('Matn React Editor Screen (Phase 4)', () => {
     });
   });
 
+
+  it('exports an official PDF and generates a PDF delivery receipt through the Python engine', async () => {
+    const { api, callSpy, detailState, adapter } = makeHarness(async (method) => {
+      if (method === 'export_pdf') {
+        return {
+          file: { id: 77, faithful: true, note: 'مطابق للأصل' },
+          view: detailState,
+        };
+      }
+      if (method === 'delivery_receipt') {
+        return {
+          file_id: 89,
+          filename: 'وصل-التسليم-33.pdf',
+          receipt: { reprint: false, print_no: 1 },
+          view: detailState,
+        };
+      }
+      return undefined;
+    });
+    detailState.depot.is_approved = true;
+    detailState.depot.is_indexed = true;
+    detailState.depot.state = 'INDEXED';
+    detailState.acte = { id: 1, repertoire: '22/2026', act_date: '2026-12-20' };
+    detailState.files = [
+      {
+        id: 55,
+        doc_type: 'acte',
+        mode: 'official',
+        original_name: 'العقد-22-2026.docx',
+        sha256: 'fedcba9876543210',
+        bytes: 4096,
+      },
+    ];
+    detailState.deliveries = [
+      { id: 33, doc_kind: 'نسخة العقد', recipient: 'محمد أمين', delivered_at: '2026-12-24' },
+    ];
+
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+    await user.click(screen.getByRole('tab', { name: 'المراحل والوثائق' }));
+
+    await user.click(document.querySelector('[data-export-pdf="55"]') as HTMLElement);
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('export_pdf', {
+        depot_id: 10,
+        generated_id: 55,
+      });
+    });
+
+    await user.click(document.querySelector('[data-receipt-pdf="33"]') as HTMLElement);
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('delivery_receipt', {
+        depot_id: 10,
+        delivery_id: 33,
+        as_pdf: true,
+      });
+      expect(adapter.saveGeneratedFile).toHaveBeenCalledWith(89);
+    });
+  });
+
 });
