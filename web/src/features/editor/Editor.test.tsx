@@ -730,7 +730,7 @@ describe('Matn React Editor Screen (Phase 4)', () => {
     await user.click(within(diff).getByRole('button', { name: 'إغلاق النافذة' }));
 
     await user.click(document.getElementById('toolSnapshots') as HTMLElement);
-    const restoreDialog = await screen.findByRole('dialog');
+    await screen.findByRole('dialog');
     await user.click(document.querySelector('[data-restore-snap="1"]') as HTMLElement);
 
     await waitFor(() => {
