@@ -6,6 +6,13 @@
   const CE = globalThis.CE;
   const M = globalThis.MatnUI;
 
+  function localDateInputValue(date = new Date()) {
+    const year = String(date.getFullYear()).padStart(4, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
   async function refreshEditor() {
     if (typeof M.views.editor === 'function') {
       await M.views.editor(document.getElementById('screenRoot'));
@@ -238,7 +245,7 @@
 
           host.querySelector('#addSdRowBtn').onclick = () => {
             syncFromInputs();
-            items.push({ signed_at: new Date().toISOString().slice(0, 10), party_label: '', note: '', is_designated: items.length === 0 });
+            items.push({ signed_at: localDateInputValue(), party_label: '', note: '', is_designated: items.length === 0 });
             renderBody();
           };
           host.querySelectorAll('[data-sd-up]').forEach((b) => {
@@ -340,7 +347,7 @@
         <form id="intForm">
           <div class="ce-form-grid">
             <label class="formlabel">رقم المرجع *<input name="ref_no" required /></label>
-            <label class="formlabel">التاريخ *<input type="date" name="ref_date" required value="${new Date().toISOString().slice(0, 10)}" /></label>
+            <label class="formlabel">التاريخ *<input type="date" name="ref_date" required value="${localDateInputValue()}" /></label>
             <label class="formlabel">${isReg ? 'مكتب التسجيل *' : 'المحافظة العقارية *'}<input name="office_name" required /></label>
             <label class="formlabel">الرسوم (دج)<input type="number" step="0.01" name="tax" value="0" /></label>
           </div>

@@ -6,6 +6,7 @@ import { getErrorMessage } from '../../../api/errors';
 import { useCeApi } from '../../../app/AppProviders';
 import { CloseIcon, DateIcon, PlusIcon } from '../../../components/Icons';
 import { useDialogFocusTrap } from '../../../components/dialogs/useDialogFocusTrap';
+import { localDateInputValue } from '../../../lib/format';
 
 interface SigningRowState {
   uid: number;
@@ -127,7 +128,7 @@ export function SigningDatesDialog({
       ...prev,
       {
         uid: nextUidRef.current++,
-        signed_at: new Date().toISOString().slice(0, 10),
+        signed_at: localDateInputValue(),
         party_label: '',
         note: '',
         is_designated: prev.length === 0,

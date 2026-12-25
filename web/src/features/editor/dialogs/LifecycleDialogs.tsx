@@ -16,6 +16,7 @@ import {
   WarnIcon,
 } from '../../../components/Icons';
 import { useDialogFocusTrap } from '../../../components/dialogs/useDialogFocusTrap';
+import { localDateInputValue } from '../../../lib/format';
 import { fmtBytes, shortDate } from '../../../lib/format';
 
 /* ------------------------------------------------------------------ ApproveDialog */
@@ -614,7 +615,7 @@ export function IntegrationDialog({
   const refInputRef = useRef<HTMLInputElement | null>(null);
 
   const [refNo, setRefNo] = useState('');
-  const [refDate, setRefDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [refDate, setRefDate] = useState(() => localDateInputValue());
   const [officeName, setOfficeName] = useState('');
   const [tax, setTax] = useState('0');
   const [note, setNote] = useState('');
@@ -623,7 +624,7 @@ export function IntegrationDialog({
   useEffect(() => {
     if (!open) return;
     setRefNo('');
-    setRefDate(new Date().toISOString().slice(0, 10));
+    setRefDate(localDateInputValue());
     setOfficeName('');
     setTax('0');
     setNote('');
