@@ -42,7 +42,7 @@ describe('global popup notifications', () => {
       vi.advanceTimersByTime(2500);
     });
     expect(screen.queryByText('تم الحفظ بنجاح')).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent('تعذّر الحفظ');
+    expect(screen.getByRole('alert').textContent).toContain('تعذّر الحفظ');
 
     act(() => {
       vi.advanceTimersByTime(1700);
