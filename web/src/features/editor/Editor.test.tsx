@@ -648,6 +648,144 @@ describe('Matn React Editor Screen (Phase 4)', () => {
     await user.click(within(repDlg).getByRole('button', { name: 'إغلاق' }));
   });
 
+  it('previews a selected Word file, displays warnings, and applies the reviewed import through Python', async () => {
+    const { api, callSpy, detailState } = makeHarness(async (method) => {
+      if (method === 'docx_import_preview') {
+        return {
+          filename: 'import.docx',
+          clause_count: 3,
+          markdown: '# نص مستورد أولي',
+          warnings: ['تم تجاهل صورة غير مدعومة'],
+          diff: { summary: { added: 1, modified: 1, removed: 0 }, items: [] },
+        };
+      }
+      if (method === 'docx_import_apply') return detailState;
+      return undefined;
+    });
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+
+    await waitFor(() => expect(document.getElementById('toolImportDocx')).toBeTruthy());
+    await user.click(document.getElementById('toolImportDocx') as HTMLElement);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('استيراد Word: import.docx')).toBeTruthy();
+    expect(within(dialog).getByText('تم تجاهل صورة غير مدعومة')).toBeTruthy();
+
+    const reviewedText = within(dialog).getByLabelText(/النص المحوّل/) as HTMLTextAreaElement;
+    await user.clear(reviewedText);
+    await user.type(reviewedText, 'نص مستورد بعد المراجعة');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'اعتماد الاستيراد وحفظ لقطة' }),
+    );
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('docx_import_preview', {
+        filename: 'import.docx',
+        source_path: '/tmp/import.docx',
+        depot_id: 10,
+      });
+      expect(callSpy).toHaveBeenCalledWith('docx_import_apply', {
+        depot_id: 10,
+        markdown: 'نص مستورد بعد المراجعة',
+        filename: 'import.docx',
+      });
+    });
+    expect(api.adapter.pickOpenFile).toHaveBeenCalled();
+  });
+
+  it('loads snapshot differences and restores an earlier snapshot as a new revision', async () => {
+    const { api, callSpy, detailState } = makeHarness(async (method) => {
+      if (method === 'snapshot_diff') {
+        return {
+          from_rev: 1,
+          to_rev: 2,
+          summary: { added: 1, modified: 1, removed: 0 },
+          items: [
+            {
+              title: 'بند التسليم',
+              status: 'modified',
+              before: 'صياغة سابقة',
+              after: 'صياغة محدثة',
+            },
+          ],
+        };
+      }
+      if (method === 'restore_snapshot') return detailState;
+      return undefined;
+    });
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+
+    await user.click(document.getElementById('toolSnapshots') as HTMLElement);
+    const snapshots = await screen.findByRole('dialog');
+    expect(within(snapshots).getByText('سجل لقطات المسوّدة والمقارنة')).toBeTruthy();
+    await user.click(document.querySelector('[data-diff-snap="1"]') as HTMLElement);
+
+    const diff = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(diff).getByText('صياغة سابقة')).toBeTruthy();
+      expect(within(diff).getByText('صياغة محدثة')).toBeTruthy();
+    });
+    await user.click(within(diff).getByRole('button', { name: 'إغلاق النافذة' }));
+
+    await user.click(document.getElementById('toolSnapshots') as HTMLElement);
+    const restoreDialog = await screen.findByRole('dialog');
+    await user.click(document.querySelector('[data-restore-snap="1"]') as HTMLElement);
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('snapshot_diff', {
+        depot_id: 10,
+        from_rev: 1,
+      });
+      expect(callSpy).toHaveBeenCalledWith('restore_snapshot', {
+        depot_id: 10,
+        revision: 1,
+      });
+    });
+  });
+
+  it('shows variable occurrences and removes the chosen variable through the engine without losing editor context', async () => {
+    const { api, callSpy, detailState } = makeHarness(async (method) => {
+      if (method === 'var_occurrences') {
+        return {
+          items: [
+            { clause_pos: 1, clause_title: 'التسليم', snippet: 'يسلم [العقار] في الموعد المحدد' },
+          ],
+        };
+      }
+      if (method === 'var_remove') return { count: 1, view: detailState };
+      return undefined;
+    });
+    const user = userEvent.setup();
+    await openEditorScreen(user, api);
+
+    await user.click(document.querySelector('[aria-label="خصائص المتغير العقار"]') as HTMLElement);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('البند 2: التسليم')).toBeTruthy();
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('var_occurrences', {
+        depot_id: 10,
+        name: 'العقار',
+      });
+    });
+
+    await user.click(within(dialog).getByRole('button', { name: /البند 2: التسليم/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(document.querySelector('[aria-label="خصائص المتغير العقار"]') as HTMLElement);
+    const properties = await screen.findByRole('dialog');
+    await user.click(within(properties).getByRole('button', { name: 'حذف من النص' }));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith('var_remove', {
+        depot_id: 10,
+        name: 'العقار',
+        replace_with: '',
+      });
+    });
+    expect(screen.getByText('تمت إزالة المتغير من النص')).toBeTruthy();
+  });
+
   it('preserves user edits and shows error alert cleanly when saveDraft fails', async () => {
     const { api } = makeHarness(async (method) => {
       if (method === 'save_draft') {
