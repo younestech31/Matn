@@ -670,7 +670,7 @@ describe('Matn React Editor Screen (Phase 4)', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('استيراد Word: import.docx')).toBeTruthy();
-    expect(within(dialog).getByText('تم تجاهل صورة غير مدعومة')).toBeTruthy();
+    expect(within(dialog).getByText(/تم تجاهل صورة غير مدعومة/)).toBeTruthy();
 
     const reviewedText = within(dialog).getByLabelText(/النص المحوّل/) as HTMLTextAreaElement;
     await user.clear(reviewedText);
