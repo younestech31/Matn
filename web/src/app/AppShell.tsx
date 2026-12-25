@@ -9,6 +9,7 @@ import { Reception } from '../features/reception/Reception';
 import { Settings } from '../features/settings/Settings';
 import { ConfirmDeleteDialog } from '../components/dialogs/ConfirmDeleteDialog';
 import { useToast } from '../components/ToastProvider';
+import { HttpPreviewExports } from '../preview/HttpPreviewExports';
 import { useAppState } from '../state/appState';
 import { useSession } from '../state/sessionState';
 import { useCeApi } from './AppProviders';
@@ -228,6 +229,7 @@ export function AppShell() {
                 ? 'ترخيص مفعّل'
                 : 'غير مفعّل'}
           </span>
+          <HttpPreviewExports enabled={!api.adapter.isQt()} />
         </footer>
       ) : null}
     </div>

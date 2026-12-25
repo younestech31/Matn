@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
@@ -50,6 +51,7 @@ function createMatnServer(options = {}) {
   const reactShellPath = options.reactShellPath || path.join(path.dirname(vanillaShellPath), 'react-shell.html');
   const bridgeScript = path.join(rootDir, 'server', 'ce_bridge.py');
   const dataDir = options.dataDir || process.env.CE_DATA_DIR || path.join(rootDir, 'data', 'ce');
+  const workingCopiesDir = options.workingCopiesDir || path.join(os.homedir(), 'Documents', 'Matn', 'نسخ العمل');
   const accessFilePath = path.join(dataDir, '.access.json');
   const demoMode = options.demoMode != null
     ? Boolean(options.demoMode)
@@ -541,13 +543,155 @@ function createMatnServer(options = {}) {
 
   app.get('/api/files/download/:token', (req, res) => {
     const entry = downloadTokens.get(req.params.token);
-    downloadTokens.delete(req.params.token); // one-time, whatever happens next
     if (!entry || entry.expiresAt < Date.now() || !fs.existsSync(entry.absPath)) {
+      if (req.method === 'GET') downloadTokens.delete(req.params.token);
       res.status(404).type('text/plain').send('رابط التنزيل منتهٍ أو غير صالح');
       return;
     }
+    if (req.method === 'GET') {
+      downloadTokens.delete(req.params.token); // one-time, whatever happens next
+    }
+    res.setHeader('Cache-Control', 'no-store');
     res.download(entry.absPath, path.basename(entry.absPath));
   });
+
+  // === [HTTP PREVIEW ONLY — NOT PART OF PRODUCTION DESKTOP (PySide6/QWebChannel)] ===
+  // Lets browser preview users (including sandboxed iframes) list and explicitly
+  // download working copies and staged exports using the same Bearer auth and
+  // one-time download tokens, without exposing absolute paths or touching Qt/Python.
+  const PREVIEW_EXPORT_EXT = /\.(docx|pdf|zip|ceb|json|csv|txt)$/i;
+  const PREVIEW_EXPORT_MAX_ITEMS = 50;
+
+  function resolvePreviewExportRoot(kind) {
+    if (kind === 'working_copy') return path.resolve(workingCopiesDir);
+    if (kind === 'staged_download') return path.resolve(path.join(dataDir, 'downloads'));
+    return null;
+  }
+
+  function collectPreviewExports(kind, rootDirPath, out) {
+    if (!rootDirPath || !fs.existsSync(rootDirPath)) return;
+    let realRoot;
+    try {
+      realRoot = fs.realpathSync(rootDirPath);
+    } catch (_err) {
+      return;
+    }
+    function walk(currentDir, depth) {
+      if (depth > 5 || out.length >= PREVIEW_EXPORT_MAX_ITEMS) return;
+      let entries;
+      try {
+        entries = fs.readdirSync(currentDir, { withFileTypes: true });
+      } catch (_err) {
+        return;
+      }
+      for (const entry of entries) {
+        if (out.length >= PREVIEW_EXPORT_MAX_ITEMS) return;
+        if (!entry.name || entry.name.startsWith('.')) continue;
+        const full = path.join(currentDir, entry.name);
+        let realFull;
+        try {
+          realFull = fs.realpathSync(full);
+        } catch (_err) {
+          continue;
+        }
+        if (realFull !== realRoot && !realFull.startsWith(realRoot + path.sep)) continue;
+        let stat;
+        try {
+          stat = fs.statSync(realFull);
+        } catch (_err) {
+          continue;
+        }
+        if (stat.isDirectory()) {
+          walk(realFull, depth + 1);
+        } else if (stat.isFile() && PREVIEW_EXPORT_EXT.test(entry.name)) {
+          const rel = path.relative(realRoot, realFull).split(path.sep).join('/');
+          out.push({
+            id: `${kind}:${rel}`,
+            kind,
+            rel,
+            filename: entry.name,
+            size: stat.size,
+            mtime: stat.mtime.toISOString(),
+          });
+        }
+      }
+    }
+    walk(realRoot, 0);
+  }
+
+  // POST (not GET) because browsers omit the Origin header on same-origin GETs,
+  // and verifySameOrigin enforces an exact Origin check for API RPC endpoints.
+  app.post('/api/files/preview-exports', verifySameOrigin, (req, res) => {
+    if (!verifyBearerToken(extractBearer(req))) {
+      res.status(401).json({ ok: false, error: 'الجلسة غير مفتوحة — أدخل كلمة المرور أولًا', authRequired: true });
+      return;
+    }
+    const items = [];
+    collectPreviewExports('staged_download', resolvePreviewExportRoot('staged_download'), items);
+    collectPreviewExports('working_copy', resolvePreviewExportRoot('working_copy'), items);
+    items.sort((a, b) => (a.mtime < b.mtime ? 1 : -1));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Matn-Preview-Only', '1');
+    res.json({ ok: true, previewOnly: true, items: items.slice(0, PREVIEW_EXPORT_MAX_ITEMS) });
+  });
+
+  app.post('/api/files/preview-exports/prepare', verifySameOrigin, (req, res) => {
+    if (!verifyBearerToken(extractBearer(req))) {
+      res.status(401).json({ ok: false, error: 'الجلسة غير مفتوحة — أدخل كلمة المرور أولًا', authRequired: true });
+      return;
+    }
+    const kind = req.body && typeof req.body.kind === 'string' ? req.body.kind : '';
+    const rel = req.body && typeof req.body.rel === 'string' ? req.body.rel : '';
+    const rootDirPath = resolvePreviewExportRoot(kind);
+    if (!rootDirPath || !rel || path.isAbsolute(rel) || rel.includes('\0') || rel.split(/[\\/]/).some((s) => s === '..' || s.startsWith('.'))) {
+      res.status(400).json({ ok: false, error: 'طلب غير صالح' });
+      return;
+    }
+    if (!fs.existsSync(rootDirPath)) {
+      res.status(404).json({ ok: false, error: 'الملف غير موجود' });
+      return;
+    }
+    let realRoot;
+    let realTarget;
+    try {
+      realRoot = fs.realpathSync(rootDirPath);
+      realTarget = fs.realpathSync(path.resolve(realRoot, rel));
+    } catch (_err) {
+      res.status(404).json({ ok: false, error: 'الملف غير موجود' });
+      return;
+    }
+    if (realTarget === realRoot || !realTarget.startsWith(realRoot + path.sep) || !PREVIEW_EXPORT_EXT.test(realTarget)) {
+      res.status(403).json({ ok: false, error: 'المسار خارج نطاق ملفات المعاينة' });
+      return;
+    }
+    let stat;
+    try {
+      stat = fs.statSync(realTarget);
+    } catch (_err) {
+      res.status(404).json({ ok: false, error: 'الملف غير موجود' });
+      return;
+    }
+    if (!stat.isFile()) {
+      res.status(404).json({ ok: false, error: 'الملف غير موجود' });
+      return;
+    }
+    const now = Date.now();
+    for (const [token, entry] of downloadTokens) {
+      if (entry.expiresAt < now) downloadTokens.delete(token);
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    downloadTokens.set(token, { absPath: realTarget, expiresAt: now + 5 * 60 * 1000 });
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Matn-Preview-Only', '1');
+    res.json({
+      ok: true,
+      previewOnly: true,
+      token,
+      filename: path.basename(realTarget),
+      url: `/api/files/download/${encodeURIComponent(token)}`,
+    });
+  });
+  // === [END HTTP PREVIEW ONLY] ===
 
   app.use((req, res, next) => {
     if (req.path === '/api/ce' || req.path.startsWith('/api/auth/') || req.path.startsWith('/api/files/')) return next();

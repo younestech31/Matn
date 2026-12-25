@@ -24,6 +24,35 @@ export interface PickSaveFileOptions {
   filter?: string;
 }
 
+export interface PreviewExportItem {
+  id: string;
+  kind: 'working_copy' | 'staged_download';
+  rel: string;
+  filename: string;
+  size: number;
+  mtime: string;
+}
+
+export interface ReadyPreviewDownload {
+  id: string;
+  filename: string;
+  url: string;
+  stagedRel?: string;
+  autoTriggered?: boolean;
+  createdAt: string;
+}
+
+export function invokeBrowserDownload(url: string, filename: string): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 export interface MatnBridgeAdapter {
   readonly transportKind: () => BridgeTransportKind;
   readonly isQt: () => boolean;
@@ -38,6 +67,15 @@ export interface MatnBridgeAdapter {
   readonly pickSaveFile: (opts?: PickSaveFileOptions) => Promise<string | null>;
   readonly triggerStagedDownload: (stagedRel: string) => Promise<void>;
   readonly saveGeneratedFile: (generatedId: number) => Promise<SaveGeneratedFileResult>;
+  // HTTP preview only (no-ops / empty under production Qt QWebChannel).
+  readonly listPreviewExports?: () => Promise<PreviewExportItem[]>;
+  readonly preparePreviewExport?: (
+    kind: PreviewExportItem['kind'],
+    rel: string,
+  ) => Promise<{ url: string; filename: string } | null>;
+  readonly subscribePreviewDownloads?: (
+    listener: (item: ReadyPreviewDownload) => void,
+  ) => () => void;
 }
 
 interface PendingQtRequest {
@@ -420,6 +458,51 @@ export function createBridgeAdapter(hostOverride?: QtGlobalHost): MatnBridgeAdap
     return '';
   }
 
+  const previewDownloadListeners = new Set<(item: ReadyPreviewDownload) => void>();
+
+  function subscribePreviewDownloads(listener: (item: ReadyPreviewDownload) => void): () => void {
+    if (isQt()) return () => {};
+    previewDownloadListeners.add(listener);
+    return () => {
+      previewDownloadListeners.delete(listener);
+    };
+  }
+
+  async function listPreviewExports(): Promise<PreviewExportItem[]> {
+    if (isQt()) return [];
+    const res = await fetch('/api/files/preview-exports', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: '{}',
+    });
+    const data = (await res.json().catch(() => null)) as
+      | (BridgeEnvelope & { items?: PreviewExportItem[] })
+      | null;
+    if (!res.ok || !data || !data.ok) {
+      throw createBridgeError(data, 'تعذّر قراءة قائمة ملفات المعاينة');
+    }
+    return Array.isArray(data.items) ? data.items : [];
+  }
+
+  async function preparePreviewExport(
+    kind: PreviewExportItem['kind'],
+    rel: string,
+  ): Promise<{ url: string; filename: string } | null> {
+    if (isQt()) return null;
+    const res = await fetch('/api/files/preview-exports/prepare', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ kind, rel }),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | (BridgeEnvelope & { url?: string; filename?: string })
+      | null;
+    if (!res.ok || !data || !data.ok || !data.url) {
+      throw createBridgeError(data, 'تعذّر تجهيز رابط تنزيل الملف');
+    }
+    return { url: data.url, filename: data.filename || rel.split('/').pop() || 'download' };
+  }
+
   async function triggerStagedDownload(stagedRel: string): Promise<void> {
     if (!stagedRel || isQt()) return;
     const res = await fetch('/api/files/prepare-download', {
@@ -433,11 +516,24 @@ export function createBridgeAdapter(hostOverride?: QtGlobalHost): MatnBridgeAdap
     if (!res.ok || !data || !data.ok || !data.token) {
       throw createBridgeError(data, 'تعذّر تجهيز تنزيل الملف');
     }
-    const link = document.createElement('a');
-    link.href = `/api/files/download/${encodeURIComponent(data.token)}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const url = `/api/files/download/${encodeURIComponent(data.token)}`;
+    const filename = stagedRel.split(/[\\/]/).pop() || 'document';
+    // Invoke the browser's direct download immediately in HTTP preview mode
+    // (same-tab anchor click, no popup/target=_blank).
+    invokeBrowserDownload(url, filename);
+    if (previewDownloadListeners.size > 0) {
+      const ready: ReadyPreviewDownload = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        filename,
+        url,
+        stagedRel,
+        autoTriggered: true,
+        createdAt: new Date().toISOString(),
+      };
+      for (const listener of previewDownloadListeners) {
+        listener(ready);
+      }
+    }
   }
 
   async function saveGeneratedFile(generatedId: number): Promise<SaveGeneratedFileResult> {
@@ -479,6 +575,9 @@ export function createBridgeAdapter(hostOverride?: QtGlobalHost): MatnBridgeAdap
     pickSaveFile,
     triggerStagedDownload,
     saveGeneratedFile,
+    listPreviewExports,
+    preparePreviewExport,
+    subscribePreviewDownloads,
   };
 }
 
