@@ -1,20 +1,31 @@
 # مَتْن (Matn) — الدليل التقني المحدّث
 
-هذا المستند يصف الحالة الفعلية الحالية لفرع التشغيل:
+هذا المستند يصف الحالة المنفّذة في فرع `main`:
 
-1. **مصدر الحقيقة:** محرك `contract-engine` في `contract-engine/core/ce/` (SQLite + Repository + بوابات الاعتماد والتجميد + مكتبة رسمية واحدة من 17 قالب DOCX هي مصدر الإنتاج + خزنة الملفات).
-2. **الواجهة الموحّدة (`web/`):** واجهة Web عربية مبنية بـ JavaScript مباشرة (`web/js/bridge.js`, `ui.js`, `features.js`, `app.js`) و`web/shell.html`، تُبنى إلى `web/dist/index.html` عبر `python3 web/build_web.py` بتضمين الخطوط (`Amiri`, `IBM Plex Sans Arabic`) وحساب بصمة `sha256` لسكربت CSP بدون `'unsafe-inline'`.
-3. **مسار التثبيت الرسمي لسطح المكتب:** يبني `contract-engine/installer/install.sh` حزمة `web/dist/index.html`، ويتحقق من `PySide6 WebEngine`، ويشغّل `contract-engine/apps/desktop/web_main.py` عبر `QWebChannel` بلا خادم شبكة. الملف `contract-engine/apps/desktop/main.py` محفوظ كمرجع قديم مؤرشف (غير مستخدم في الإطلاق الرسمي ولا يُشغّل مباشرة إلا بمتغير `MATN_ALLOW_LEGACY_QT=1`).
-4. **مسار HTTP المحلي الاختياري (`server.js`):** مسار منفصل للمعاينة عبر المتصفح والربط المحلي فقط، وليس مطلوبًا للتثبيت المكتبي العادي ولا يُضمَّن في حزمة سطح المكتب. يحمي `/api/ce` بتوكن `Bearer` صادر من `/api/auth/setup` (تأمين أول تشغيل) أو `/api/auth/login` باستخدام `crypto.scryptSync` ومتغير `MATN_ACCESS_PASSCODE` في `.env`، مع قائمة عمليات صريحة `ALLOWED_CE_METHODS` وفحص `Origin`.
-5. **منتج أحادي المستخدم وترخيص مثبّت في النسخ المجمّعة:** ميزة المستخدمين والأدوار (RBAC) قدرة داخلية معطّلة افتراضيًا ومقفلة بصورة لا يمكن تفعيلها أو تجاوزها في النسخ المجمّعة (`is_frozen_build()`) وغير معروضة على الجسر (`server/ce_methods.json`). كما يُثبَّت مفتاح التحقق العمومي للترخيص (`DEFAULT_PUBLIC_KEY_B64`) ويُمنع تجاوز فرض الترخيص أو استبدال المفتاح أو مسار الترخيص عبر متغيرات البيئة في النسخ المجمّعة.
-6. **توزيع Windows:** سكربت `contract-engine/installer/windows/build_windows.ps1` يجعل التوقيع الرقمي (Authenticode) والتحقق منه (`signtool verify /pa /all`) إلزاميين افتراضيًا لإصدارات النشر (مع استثناء صريح `-AllowUnsignedDevBuild` لفحوص التطوير وCI غير الإصدارية فقط). المثبّت `matn.iss` يعتمد العربية (`RTL`) كلغة أساسية مع الإنجليزية ويؤكد الحفاظ على مجلدي `OfficeData` و`License` أثناء التحديث وإلغاء التثبيت.
-7. **نظافة البيانات عند الإقلاع:** يبدأ `server/ce_bridge.py` بقاعدة مكتب نظيفة خالية من العقود الوهمية ما لم يُمرّر `--demo` أو `MATN_DEMO_MODE=1`. كما يستبعد `.gitignore` مجلد `data/` وملفات `.db` و`.db-wal`.
+1. **مصدر الحقيقة:** محرك Python في `contract-engine/core/ce/`؛ يدير دورة حياة العقود والتحقق والتفقيط وتحليل بنية العقد وإدارة الملفات وDOCX/PDF وقاعدة SQLite. لا تنفّذ React قواعد الأعمال ولا تتصل بقاعدة البيانات مباشرةً.
+2. **واجهة الإنتاج:** React + TypeScript + Vite في `web/src/`. يُبنى Vite إلى IIFE ثم يغلّف `web/build_web.py --with-react-shell` الملفات داخل `web/dist/react-shell.html` المستقل، بحماية CSP وبصمة SHA-256 ودون أصول خارجية.
+3. **واجهة الرجوع:** ملفات Vanilla القديمة ما زالت محفوظة وتُبنى إلى `web/dist/index.html`. لا تُعد الواجهة الأساسية؛ تبقى للرجوع الصريح عبر `/vanilla-shell` حتى اعتماد مراجعة التكافؤ والحذف بشكل مستقل.
+4. **سطح المكتب:** `contract-engine/apps/desktop/web_main.py` يختار React أولًا ويحمّلها داخل PySide6 `QWebEngineView` عبر `file://`، مع `QWebChannel` إلى Python. التشغيل المثبّت لا يحتاج Node.js أو HTTP server.
+5. **معاينة HTTP:** `server.js` يخدم React افتراضيًا من `/` و`/index.html`، ويوفر `/react-shell` كمسار صريح و`/vanilla-shell` للرجوع. جسر `/api/ce` محمي بمصادقة Bearer وOrigin وقائمة عمليات مسموحة.
+6. **تثبيت Linux:** يبني `contract-engine/installer/install.sh` React وVanilla عند توفر Node.js 20+ وnpm داخل مجلد مؤقت، أو يستخدم الحزمتين المضمّنتين. يرفض التثبيت إذا غابت حزمة React.
+7. **Windows:** يضمّن PyInstaller واجهتي React وVanilla في `desktop_runtime/web/dist`، ثم ينشئ Inno Setup المثبّت. اختبارات CI تشغّل `Matn.exe` المجمّع وتفحص الجسر والترخيص والنسخ الاحتياطي والطباعة.
+8. **النطاق والأمان:** المنتج أحادي المستخدم. التشفير يغطي ملفات الخزنة والأعمدة الشخصية المصنّفة، ولا يعني تشفير ملف SQLite كاملًا. لا تُدرج بيانات تجريبية تلقائيًا.
 
-## أوامر الاختبار المعتمدة
+## أوامر البناء والاختبار
 
 ```bash
-python3 web/build_web.py
-python3 verify.py
+npm ci
+npm run typecheck
+npm run build
+python3 verify.py --strict --require-webengine
 ```
 
-راجع `contract-engine/docs/adr/ADR-017-unified-web-shell-and-server-security.md` للتفاصيل المعمارية ونموذج التهديد.
+تشغيل سطح المكتب بعد تثبيت متطلبات Python/Qt:
+
+```bash
+python3 contract-engine/apps/desktop/web_main.py
+```
+
+المعاينة عبر المتصفح: `npm start`؛ React من `/` وVanilla fallback من `/vanilla-shell`.
+
+القرارات المعمارية: [ADR-017](contract-engine/docs/adr/ADR-017-unified-web-shell-and-server-security.md) لتاريخ أمن HTTP، و[ADR-019](contract-engine/docs/adr/ADR-019-react-typescript-vite-ui.md) لواجهة الإنتاج الحالية.

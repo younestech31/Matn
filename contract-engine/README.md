@@ -4,8 +4,8 @@
 المرجعي (As‑Is)، ثم يُطبِّق التصميم المقترح (To‑Be) من الدراسة: بوّابات، قفل إصدار،
 تدقيق، أرقام فهرس سليمة، ومكتبة قوالب محفوظة **حرفيًا**.
 
-- **لا خادم ويب. لا اتصال شبكي. لا بصمة بيومترية. لا محاسبة.**
-- النواة مستقلة عن الواجهة (`core/ce`)، والواجهة سطح مكتب (PySide6).
+- لا يحتاج تشغيل سطح المكتب إلى خادم HTTP أو Node.js وقت التشغيل؛ يستضيف PySide6 واجهة React المحلية عبر QWebEngineView/QWebChannel. خادم Express اختياري للمعاينة.
+- النواة مستقلة عن الواجهة (`core/ce`)؛ Python هو مصدر الحقيقة لقواعد الأعمال والملفات وSQLite، وReact + TypeScript طبقة عرض وتفاعل فقط.
 - القوالب الرسمية **لا تُعدَّل ولا تُعاد صياغتها**؛ تُخزَّن بايتًا ببايت وتُتحقَّق بصمتها.
 
 لقطات الواجهة: `docs/screenshots/` · عيّنات إخراج: `docs/samples/`
@@ -69,7 +69,7 @@
 # متطلبات: Python 3.11+ (اختُبر على 3.13)
 python3 -m pip install -r requirements.txt      # PySide6 + PySide6-Addons (+ خيارات PDF)
 # للتثبيت القابل للتكرار (إصدارات مُثبَّتة): python3 -m pip install -r requirements.lock.txt
-python3 ../web/build_web.py                     # بناء الواجهة الموحّدة web/dist/index.html
+(cd .. && npm ci && npm run typecheck && npm run build)  # React + Vanilla fallback HTML
 python3 apps/desktop/web_main.py --data-dir ~/.local/share/contract-engine
 ```
 
@@ -79,7 +79,7 @@ python3 apps/desktop/web_main.py --data-dir ~/.local/share/contract-engine
 MATN_DEMO_MODE=1 python3 apps/desktop/web_main.py --data-dir /tmp/ce-demo
 ```
 
-> ملاحظة: نقطة الدخول الرسمية هي `apps/desktop/web_main.py` مع الواجهة الموحّدة (`web/` عبر `QWebChannel` دون خادم HTTP — انظر `ADR-017`). الملف `apps/desktop/main.py` مؤرشف كمرجع قديم (`legacy Qt widgets`) ومقفل عن التشغيل المباشر إلا عبر `MATN_ALLOW_LEGACY_QT=1`. كما أن خادم HTTP (`server.js` في جذر المستودع) اختياري للمعاينة والربط فقط وليس مطلوبًا للتثبيت المكتبي. نظام الأدوار والمستخدمين (RBAC) قدرة داخلية معطّلة افتراضيًا ومقفلة في النسخ المجمّعة (تطبيق أحادي المستخدم).
+> نقطة الدخول الرسمية هي `apps/desktop/web_main.py`: يحمّل `react-shell.html` أولًا عبر `QWebEngineView` و`QWebChannel`، ويحتفظ بـ`index.html` كواجهة Vanilla احتياطية. انظر `ADR-019`. خادم HTTP (`server.js`) اختياري للمعاينة؛ يعرض React افتراضيًا وVanilla عبر `/vanilla-shell`. الملف `apps/desktop/main.py` مؤرشف كمرجع Qt Widgets قديم ومقفل عن التشغيل المباشر إلا عبر `MATN_ALLOW_LEGACY_QT=1`. التطبيق أحادي المستخدم وميزة RBAC الداخلية معطّلة افتراضيًا ومقفلة في النسخ المجمّعة.
 
 سطر الأوامر (بلا واجهة):
 
@@ -130,9 +130,9 @@ contract-engine/
 │   ├── security.py          قفل التطبيق (PBKDF2) + سياسة CSP
 │   ├── ai.py                المساعد (معطّل افتراضيًا)
 │   └── service.py           الواجهة الوحيدة: Engine
-├── apps/desktop/            PySide6: 5 شاشات عربية RTL
+├── apps/desktop/            PySide6 + QWebEngineView + QWebChannel
 ├── tools/                   cli · verify_library · screenshot
-├── tests/                   589 اختبارًا (تشمل اختبارَي تكامل لتغليف React) + goldens
+├── tests/                   مجموعة الاختبارات الكاملة (تشمل اختبارَي تكامل لتغليف React) + goldens
 ├── docs/                    ADRs · تتبّع · مطابقة المكتبة · أسئلة مفتوحة · لقطات
 ├── installer/               تثبيت محلي + قائمة .desktop
 └── assets/templates/        القوالب الرسمية الـ17 (`matn/`) + بيانها `manifest_matn.json`
@@ -160,6 +160,9 @@ contract-engine/
 | [ADR-014](docs/adr/ADR-014-backup-snapshot-and-content-verification.md) | النسخة الاحتياطية: لقطة متسقة وتحقّق من المحتوى |
 | [ADR-015](docs/adr/ADR-015-trust-anchors.md) | مراسي الثقة: ختم الأرشيف ونقطة الترقيم والصلاحيات |
 | [ADR-016](docs/adr/ADR-016-storage-boundary-and-pii-inventory.md) | حدود الخزنة، ربط التشفير بالمسار، وجرد PII |
+| [ADR-017](docs/adr/ADR-017-unified-web-shell-and-server-security.md) | قرار تاريخي لأمن HTTP وفصل وضع التجربة |
+| [ADR-018](docs/adr/ADR-018-template-independence-and-dynamic-pagination.md) | استقلال القوالب والترقيم الديناميكي |
+| [ADR-019](docs/adr/ADR-019-react-typescript-vite-ui.md) | واجهة React + TypeScript + Vite ومسارات التشغيل
 
 تقارير: [التتبّع (26 متطلبًا)](docs/traceability.md) ·
 [**الرد على المراجعة**](docs/review-response.md) ·

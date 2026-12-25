@@ -5,10 +5,10 @@
 ## الحقيقة المعمارية الحالية
 
 - **نواة Python (`contract-engine/core/ce`):** مصدر الحقيقة الوحيد لدورة حياة العقود (11 حالة)، فهرسة الدفاتر، تجميد المسوّدات بعد الاعتماد ببصمة `SHA-256`، سلسلة التدقيق والترقيم، خزنة الوثائق، وجرد البيانات الشخصية (`PII_COLUMNS`).
-- **واجهة Web الموحّدة (`web/`):** مبنية بـ **HTML + CSS + Vanilla JavaScript** وتُجمّع عبر `python3 web/build_web.py` في حزمة واحدة (`web/dist/index.html`) محمية بوسم CSP يعتمد بصمة `sha256` للسكربت دون `'unsafe-inline'`. *(لا تستخدم النسخة الحالية React أو Tauri).*
+- **واجهة الإنتاج:** React + TypeScript + Vite في `web/src/`، تُبنى بصيغة IIFE ثم تُغلّف في `web/dist/react-shell.html` كملف محلي مستقل محمي بـCSP وبصمة SHA-256 دون أصول خارجية. تبقى Vanilla في `web/dist/index.html` كمسار رجوع صريح فقط (`/vanilla-shell`) ولا تُحذف قبل مراجعة التكافؤ.
 - **جسر التشغيل المزدوج:**
-  - **سطح المكتب المحلي (المسار الافتراضي للتثبيت):** `contract-engine/apps/desktop/web_main.py` يعرض `web/dist/index.html` داخل `PySide6 QWebEngineView` ويتواصل مع Python عبر `QWebChannel` دون خادم HTTP.
-  - **خادم المعاينة/الربط (`server.js`):** خادم Express يستدعي `server/ce_bridge.py` عبر `stdio` مع حماية إلزامية: مصادقة `scrypt` لكلمة مرور المكتب، رمز جلسة `Bearer` في الذاكرة فقط، قائمة عمليات مسموحة صريحة (`ALLOWED_CE_METHODS`)، فحص `Origin`، وحدّ لمحاولات الدخول الفاشلة.
+  - **سطح المكتب:** `contract-engine/apps/desktop/web_main.py` يختار `react-shell.html` أولًا داخل `PySide6 QWebEngineView` ويتواصل مع Python عبر `QWebChannel`؛ لا يحتاج التشغيل المثبّت إلى Node أو HTTP server.
+  - **المعاينة عبر المتصفح (`server.js`):** يخدم React افتراضيًا من `/`، ويوفر Vanilla عبر `/vanilla-shell`. يستدعي Express محرك Python عبر `stdio` مع حماية إلزامية: مصادقة `scrypt` لكلمة مرور المكتب، رمز جلسة `Bearer` في الذاكرة فقط، قائمة عمليات مسموحة صريحة (`ALLOWED_CE_METHODS`)، فحص `Origin`، وحدّ لمحاولات الدخول الفاشلة.
 - **نطاق الأمان والخصوصية المصرّح به:**
   - التطبيق مخصّص **لمستخدم واحد على حاسوب/مكتب واحد** دون أدوار أو تعدد حسابات (`ADR-010`).
   - تشفير `AES-256-GCM` يغطي ملفات الخزنة والأعمدة الشخصية المصنّفة (`PII_COLUMNS`) عند تثبيت حزمة `cryptography>=42`؛ ولا تستخدم النسخة تشفير SQLCipher الكامل لملف قاعدة البيانات (`ADR-011` و`ADR-016`).
@@ -19,16 +19,18 @@
 ```bash
 # 1. تثبيت الاعتماديات وبناء الواجهة
 npm ci
-python3 web/build_web.py
+npm run typecheck
+npm run build
 
 # 2. تشغيل كافة الفحوصات (الواجهة، أمان الخادم، التكافؤ، محرك Python، وOOXML)
-python3 verify.py                        # يتضمن مدقق Ruff للأخطاء الحقيقية عند تثبيت requirements-test.txt
+python3 verify.py --strict --require-webengine
 
-# 3. تشغيل تطبيق سطح المكتب الموحّد (يتطلب requirements.txt)
+# 3. تشغيل تطبيق سطح المكتب (React داخل QWebEngine)
 python3 contract-engine/apps/desktop/web_main.py
 
-# 4. أو تشغيل جسر HTTP المحلي على المنفذ 3000 (انظر .env.example)
+# 4. معاينة React عبر HTTP المحلي على 127.0.0.1:3000
 npm start
+# Vanilla fallback: /vanilla-shell
 ```
 
 ### حدود الأمان والنسخ
