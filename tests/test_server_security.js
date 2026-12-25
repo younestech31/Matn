@@ -30,6 +30,16 @@ async function startTempServer(opts = {}) {
   };
 }
 
+test('npm preview and start commands build both offline web shells before launching the server', () => {
+  const packageJson = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'),
+  );
+  assert.equal(packageJson.scripts.predev, 'npm run build');
+  assert.equal(packageJson.scripts.prestart, 'npm run build');
+  assert.match(packageJson.scripts.build, /build:ui/);
+  assert.match(packageJson.scripts.build, /build:html/);
+});
+
 test('HTTP server rejects unauthenticated /api/ce, enforces first-run passcode claim, clean DB start, method allowlist, CSP hash, and logout', async () => {
   assert.ok(ALLOWED_CE_METHODS.has('preview_draft_text'));
   assert.ok(ALLOWED_CE_METHODS.has('set_docs_complete'));

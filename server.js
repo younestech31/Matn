@@ -92,7 +92,7 @@ function createMatnServer(options = {}) {
       return true;
     }
     console.error(
-      `Missing prebuilt web bundle: ${selectedShell}. Run "npm ci && npm run build" before starting server.js.`,
+      `Missing prebuilt web bundle: ${selectedShell}. Start with "npm start" or "npm run dev" (both build React and Vanilla bundles first), or run "npm run build" before invoking server.js directly.`,
     );
     return false;
   }
@@ -569,7 +569,7 @@ function createMatnServer(options = {}) {
       res
         .status(500)
         .type('text/plain; charset=utf-8')
-        .send('Missing prebuilt React and Vanilla web bundles. Run "npm ci && npm run build" before starting the server.');
+        .send('Missing prebuilt React and Vanilla web bundles. Start with "npm start" or "npm run dev" to build them automatically, or run "npm run build" before invoking server.js directly.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -581,7 +581,7 @@ function createMatnServer(options = {}) {
       res
         .status(404)
         .type('text/plain; charset=utf-8')
-        .send('Missing prebuilt web/dist/react-shell.html. Run "npm ci && npm run build" before opening /react-shell.');
+        .send('Missing prebuilt web/dist/react-shell.html. Start with "npm start" or "npm run dev", or run "npm run build" before invoking server.js directly.');
       return;
     }
     res.setHeader('Cache-Control', 'no-store');

@@ -17,19 +17,22 @@
 ## التشغيل والتحقق محليًا
 
 ```bash
-# 1. تثبيت الاعتماديات وبناء الواجهة
+# 1. تثبيت الاعتماديات
 npm ci
 npm run typecheck
+
+# 2. بناء الواجهة يدويًا عند الحاجة (React + Vanilla offline shells)
 npm run build
 
-# 2. تشغيل كافة الفحوصات (الواجهة، أمان الخادم، التكافؤ، محرك Python، وOOXML)
+# 3. تشغيل كافة الفحوصات (الواجهة، أمان الخادم، التكافؤ، محرك Python، وOOXML)
 python3 verify.py --strict --require-webengine
 
-# 3. تشغيل تطبيق سطح المكتب (React داخل QWebEngine)
+# 4. تشغيل تطبيق سطح المكتب (React داخل QWebEngine)
 python3 contract-engine/apps/desktop/web_main.py
 
-# 4. معاينة React عبر HTTP المحلي على 127.0.0.1:3000
+# 5. معاينة React عبر HTTP المحلي على 127.0.0.1:3000
 npm start
+# npm start و npm run dev ينفّذان npm run build تلقائيًا قبل تشغيل server.js.
 # Vanilla fallback: /vanilla-shell
 ```
 

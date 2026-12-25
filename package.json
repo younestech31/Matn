@@ -6,6 +6,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "predev": "npm run build",
     "dev": "node server.js",
     "dev:ui": "vite --config vite.config.ts",
     "start": "node server.js",
@@ -15,7 +16,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:ui": "vitest run --config vitest.config.ts",
     "test:node": "node --test tests/test_server_security.js tests/test_bridge_qwebchannel.js tests/test_react_http_bridge.js",
-    "lint": "python3 verify.py"
+    "lint": "python3 verify.py",
+    "prestart": "npm run build"
   },
   "dependencies": {
     "@tanstack/react-query": "5.62.7",
