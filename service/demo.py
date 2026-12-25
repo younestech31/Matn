@@ -1,4 +1,4 @@
-"""Self-contained fictional demo, no server and no credentials."""
+"""Self-contained fictional demo for the standalone prototype in service/engine.py (not production ce.service.Engine)."""
 
 from pathlib import Path
 import argparse, json

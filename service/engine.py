@@ -1,4 +1,8 @@
-"""Local command and export experiment. No server, login service or network.
+"""Standalone local command and export prototype (NOT used by the Matn desktop app).
+
+Production Matn runtime uses ``contract-engine/core/ce/service.py`` (``ce.service.Engine``)
+and is bridged through ``server/ce_bridge.py``. Keep this module isolated as a reference
+experiment used only by ``service/demo.py`` and ``tests/test_engine.py``.
 
 Use one Engine per connection/thread. The calling application is responsible for
 establishing Actor independently of command data. The local demo seeds members.

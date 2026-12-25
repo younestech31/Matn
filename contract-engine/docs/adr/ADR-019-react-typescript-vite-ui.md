@@ -33,3 +33,13 @@ python3 verify.py --strict --require-webengine
 - تشغيل React داخل نسخة Windows مجمّعة اجتاز CI رقم 107 على الالتزام `f4c01294f913237b0d2f905fe33efd8704f9758d`.
 - تغييرات Express ومثبّت Linux اللاحقة تحتاج اعتماد آخر CI على آخر `main` قبل اعتبارها مثبتة.
 - لا توجد بعد ميزانيات أداء رقمية معتمدة لواجهة React؛ راجع `docs/performance.md` ولا تستنتج من قياسات محرك Python.
+
+## خطة إنهاء مسار التراجع `/vanilla-shell` (بوابة مستقلة)
+
+يبقى مسار Vanilla (`web/js/`, `web/dist/index.html`, `/vanilla-shell` في `server.js`) محفوظًا حتى تتحقق جميع الشروط التالية، ثم يُزال في PR مستقل:
+
+1. اجتياز اختبار قبول ميداني كامل لواجهة React على جهاز Windows مكتبي حقيقي بحساب مستخدم قياسي (بما يشمل QWebChannel، واختيار الملفات، والإشعارات عبر `ToastProvider`).
+2. مطابقة جميع الشاشات الخمس (`Dashboard`, `Reception`, `Editor`, `Models`, `Settings`) والنوافذ الحرجة مع نتائج اختبار التكافؤ السلوكي ومسارات الفشل.
+3. تحديث مسارات التحميل والاختبارات التي تذكر `index.html` أو `/vanilla-shell` (`apps/desktop/web_main.py`, `server.js`, `tests/test_web_e2e.py`, `tests/test_desktop_web_shell.py`, `tests/test_react_shell_qwebengine.py`, `tests/test_server_security.js`, `contract-engine/installer/install.sh`, `contract-engine/installer/matn_desktop.spec`).
+4. التحقق من بقاء فحوص `npm run typecheck` و`npm run test:ui` و`npm run build` و`verify.py` خضراء بالكامل بعد الإزالة.
+

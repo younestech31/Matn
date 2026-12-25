@@ -60,3 +60,10 @@ QWebEngineView → QWebChannel → QtCEBridge → SerialBridgeWorker → BridgeD
 - **سطح المكتب:** `QtCEBridge.pickOpenFile` / `pickSaveFile` في `contract-engine/apps/desktop/web_bridge.py` تفتحان `QFileDialog` على خيط GUI وتعيدان **المسار فقط**. قراءة/كتابة الملف تتم في `server/ce_bridge.py` (`source_path` / `dest_path`) بحد 64 MiB. الواجهة لا ترى البايتات أبدًا.
 - **معاينة HTTP (خادم Express):** بديل المواصلات فقط — المتصفح يبثّ الملف المنتقى جسمًا خامًا إلى `POST /api/files/upload` فيُمرحَل على القرص، ويقرأه Python بالمسار من مجلدات مرحّلة مقيدة (`uploads`/`downloads` في مجلد البيانات). التنزيل عبر `prepare-download` برمز لمرة واحدة. هذا المسار لا يُستخدم في نسخة سطح المكتب.
 - **بنود العقد:** يعيد Python مقاطع جاهزة للعرض (`segments` في `authoring.body_segments` + تصنيف المرشحات في `tokens.TAFQEET_KINDS`)؛ الواجهة تعرضها حرفيًا؛ لا محلل ثانٍ لصيغة `[متغير|مرشح]` في JavaScript، وتُحظر هذه الأنماط باختبارات `tests/test_frontend_architecture.py`.
+
+## تمييز محرك الإنتاج عن النموذج التجريبي (`service/`) ونطاق التشغيل
+
+- **محرك الإنتاج الوحيد:** `contract-engine/core/ce/` (`ce.service.Engine`). هو ما يشغّله تطبيق سطح المكتب وجسر `server/ce_bridge.py`.
+- **نموذج تجريبي مستقل (`service/`):** يحتوي `service/engine.py` و`service/schema.sql` و`service/demo.py` على تجربة منفصلة بمخطط مختلف لا يعتمد عليها التطبيق المثبّت. راجع `service/README.md` لتجنّب الخلط عند التطوير أو الصيانة.
+- **نطاق المنتج الحالي:** تطبيق مكتبي **أحادي المستخدم وأحادي المكتب** دون مزامنة سحابية أو مشاركة LAN متعددة الكتّاب. معاينة HTTP المحلية (`server.js`) ليست خادمًا متعدد المستخدمين ولا يجوز فتحها على الشبكة لتحرير متزامن.
+
