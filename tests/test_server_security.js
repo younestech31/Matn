@@ -428,7 +428,7 @@ test('server serves prebuilt web/dist without running build_web.py at runtime an
       assert.equal(vanillaRes.headers.get('cache-control'), 'no-store');
       assert.ok((await vanillaRes.text()).includes(vanillaMarker));
 
-      const cspMatch = reactHtmlFixture.match(/http-equiv="Content-Security-Policy"[\\s\\S]*?content="([^"]+)"/);
+      const cspMatch = reactHtmlFixture.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
       assert.ok(cspMatch, 'react-shell CSP meta tag missing');
       assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
       assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));

@@ -36,7 +36,7 @@ test('HTTP Bridge defaults to React and keeps authenticated HTTP bridge flow wor
     const reactAlias = await req('/react-shell');
     assert.equal(reactAlias.status, 200);
     assert.ok((await reactAlias.text()).includes('id="matn-react-root"'));
-    const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\\s\\S]*?content="([^"]+)"/);
+    const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
     assert.ok(cspMatch, 'CSP meta tag missing on the default React route');
     assert.ok(!/script-src[^;]*(unsafe-inline|unsafe-eval)/.test(cspMatch[1]));
     assert.ok(/script-src[^;]*'sha256-[A-Za-z0-9+/=]+'/.test(cspMatch[1]));
